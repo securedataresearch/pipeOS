@@ -596,6 +596,26 @@ req("/api/schedule/set", {"name": "skynet", "cron": "* * * * *", "prompt": "x", 
 req("/api/schedule/set", {"name": "sess", "cron": "* * * * *", "prompt": "x", "session": "forever"}, expect=400)
 assert [j["name"] for j in req("/api/schedule")["jobs"]] == ["nightly"]
 ok("schedule: hostile cron strings, names, prompts, a cwd outside /data, an unknown assistant and a bad session mode are all refused and change nothing")
+# script jobs: a command instead of a prompt; never set by a placement
+_before = json.load(open(webd.SCHEDULE_CONF))
+req("/api/schedule/set", {"name": "weekly", "kind": "script"}, expect=400)
+req("/api/schedule/set", {"name": "weekly", "kind": "robot", "command": "true"}, expect=400)
+req("/api/schedule/set", {"name": "weekly", "kind": "script", "command": "x" * 4001}, expect=400)
+req("/api/schedule/set", {"name": "weekly", "kind": "script", "command": "  "}, expect=400)
+req("/api/agent/start", {"name": "placed", "kind": "script", "command": "id"}, expect=400)
+req("/api/agent/start", {"name": "placed", "command": "id", "prompt": "p"}, expect=400)
+assert json.load(open(webd.SCHEDULE_CONF)) == _before
+r = req("/api/schedule/set", {"name": "weekly", "kind": "script", "cron": "0 23 * * fri", "command": "python3 update.py"})
+assert r["ok"] and r["job"]["kind"] == "script" and r["job"]["command"] == "python3 update.py" and r["job"]["prompt"] == "", r
+_row = next(j for j in req("/api/schedule")["jobs"] if j["name"] == "weekly")
+assert _row["kind"] == "script" and _row["command"] == "python3 update.py" and _row["paused"] == "", _row
+assert all(j["kind"] == "assistant" and j["command"] == "" for j in req("/api/schedule")["jobs"] if j["name"] != "weekly")
+r = req("/api/schedule/set", {"name": "weekly", "kind": "assistant", "prompt": "do it"})
+assert "kind" not in r["job"] and "command" not in r["job"] and r["job"]["prompt"] == "do it", r
+r = req("/api/schedule/set", {"name": "weekly", "kind": "script", "command": "true"})
+assert r["job"]["kind"] == "script" and r["job"]["prompt"] == "", r     # the prompt it had as an assistant job is not kept
+req("/api/schedule/del", {"name": "weekly"})
+ok("schedule: a script job carries a command instead of a prompt and is listed as one; no command, an unknown kind and an oversized command are refused; a placement cannot carry a command; switching back to the assistant drops the command, and switching to a script drops the prompt")
 # the handler detaches the runner (start_new_session); the probe wraps Popen
 # so the child is reaped before the row reads its record — a detached child
 # under a CI sandbox may not get scheduled until someone waits on it

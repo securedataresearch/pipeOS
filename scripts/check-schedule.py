@@ -370,6 +370,38 @@ check("20 two jobs sharing a minute both fire, in order (one detached shell runs
       fired() == ["start-two-a", "end-two-a", "start-two-b", "end-two-b"] and sm == [("mon-even", False), ("tue-odd", False), ("mon-odd", True)],
       "fired=%r sm=%r" % (fired(), sm))
 
+# ── 22-23. script jobs: a command, no assistant, no cap ──────────────────
+jobs({"name": "weekly", "kind": "script", "cron": "0 23 * * fri", "command": "echo from-script; pwd; echo out > made.txt", "notify": True},
+     {"name": "broken", "kind": "script", "cron": "manual", "command": "exit 4", "notify": False},
+     {"name": "empty", "kind": "script", "cron": "manual", "command": "", "notify": False})
+clear("claude"); clear("pipe")
+open(os.path.join(D, "rpaused"), "w").write("monthly cap USD 40 reached")
+rc_s, _ = runner("weekly")
+os.unlink(os.path.join(D, "rpaused"))
+try:
+    log_s = open(os.path.join(RLOGS, "schedule-weekly.log")).read()
+except OSError:
+    log_s = ""
+st_s = json.load(open(os.path.join(RSTATE, "state.json")))["jobs"].get("weekly", {})
+rc_b, _ = runner("broken")
+st_b = json.load(open(os.path.join(RSTATE, "state.json")))["jobs"].get("broken", {})
+rc_e, _ = runner("empty")
+runs = open(os.path.join(RSTATE, "runs.log")).read().splitlines()
+check("22 a script job runs its command by sh in its working dir with no assistant (no claude call, sid `-` in runs.log), even under the cap's pause marker; a failing command is failed(rc) and counts; no command is refused",
+      rc_s == 0 and not argv("claude") and "from-script" in log_s and os.path.join(WORK, "pipebox/jobs/weekly") in log_s
+      and os.path.exists(os.path.join(WORK, "pipebox/jobs/weekly/made.txt")) and st_s.get("last_status") == "ok" and "kind=script" in log_s
+      and any(l.endswith(" - weekly ok") for l in runs)
+      and rc_b == 1 and st_b.get("last_status") == "failed(4)" and st_b.get("consecutive_failures") == 1
+      and rc_e == 2, repr((rc_s, argv("claude"), st_s, rc_b, st_b, rc_e, log_s[-400:])))
+jobs({"name": "script-15", "kind": "script", "cron": "*/15 * * * *", "command": "true", "enabled": True},
+     {"name": "ai-15", "cron": "*/15 * * * *", "prompt": "p", "enabled": True})
+open(PAUSED, "w").write("monthly cap USD 40 reached 2026-09-10")
+b4 = fired()
+tick("2026-09-13T10:15")
+os.unlink(PAUSED)
+check("23 under the cap's pause marker the tick still fires a script job (it spends nothing) and skips the assistant job sharing its minute",
+      fired() == b4 + ["script-15"], "fired=%r before=%r" % (fired(), b4))
+
 # ── 21. the wiring ───────────────────────────────────────────────────────
 cron = open(os.path.join(REPO, "overlay/etc/crontabs/root")).read()
 lbu = [l.strip() for l in open(os.path.join(REPO, "overlay/etc/apk/protected_paths.d/lbu.list")) if not l.startswith("#")]

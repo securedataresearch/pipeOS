@@ -6,6 +6,9 @@
                         [--backend claude|hermes] [--notify on|off] [--cap N|none]
                         (no --cron = manual: runs only when started)
                         [--session fresh|continue]
+    pipeos schedule add NAME --command "python3 update.py" [--cron …] [--cwd DIR]
+                        (a script job: sh runs the command — no assistant, no
+                        tokens, never paused by a usage cap)
     pipeos schedule set NAME [the same flags — only the given ones change]
     pipeos schedule rm NAME
     pipeos schedule enable|disable NAME
@@ -35,6 +38,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import cronspec  # noqa: E402
+import jobspec  # noqa: E402  — prompt or command, the dashboard's own rules
 import ledger
 import vault  # noqa: E402  — NAME_RE/shareable for --needs (#319)
 
@@ -113,13 +117,18 @@ def apply(job, flags, new):
             job["cron"] = cronspec.parse_for_job(flags.get("cron"), new).text
         except cronspec.CronError as e:
             raise Refused("schedule: %s" % e)
-    if "prompt" in flags or new:
-        prompt = flags.get("prompt", "")
-        if not isinstance(prompt, str) or not prompt.strip():
-            raise Refused("the job needs a prompt")
-        if len(prompt) > 16384:
-            raise Refused("the prompt is too long (16 KB)")
-        job["prompt"] = prompt.strip()
+    if "command" in flags and "prompt" in flags:
+        raise Refused("--prompt or --command, not both")
+    fields = {k: flags[k] for k in ("prompt", "command") if k in flags}
+    if "command" in flags:
+        fields["kind"] = "script"           # a command makes it a script job
+    elif "prompt" in flags:
+        fields["kind"] = "assistant"        # and a prompt makes it the assistant's
+    if new and not fields:
+        raise Refused("the job needs a prompt (or --command for a script job)")
+    why = jobspec.apply(job, fields, prompt_max=16384)
+    if why:
+        raise Refused(why)
     if "cwd" in flags:
         cwd = flags["cwd"].strip()
         if cwd:
@@ -192,12 +201,13 @@ def cmd_ls():
         pw = ledger.why_paused(j["name"], PAUSED, PAUSED_JSON) if not gpaused else ""
         print("%-32s %-18s %-9s %-8s %-8s %s%s%s%s%s" % (
             j["name"], j.get("cron", ""), "enabled" if j.get("enabled", True) else "disabled",
-            j.get("backend", "claude"), j.get("session", "fresh"),
+            "script" if jobspec.is_script(j) else j.get("backend", "claude"), j.get("session", "fresh"),
             last, " (%d failures in a row)" % fails if fails else "",
             " cap USD %d" % j["cap_usd"] if j.get("cap_usd") else "",
             " needs %s" % ",".join(j["needs"]) if j.get("needs") else "",
             " PAUSED: %s" % pw if pw else ""))
-        print("    %s — %s" % (human, (j.get("prompt", "")[:70] + "…") if len(j.get("prompt", "")) > 70 else j.get("prompt", "")))
+        what = j.get("command", "") if jobspec.is_script(j) else j.get("prompt", "")
+        print("    %s — %s" % (human, (what[:70] + "…") if len(what) > 70 else what))
     return 0
 
 
@@ -207,7 +217,7 @@ def cmd_add_set(argv, new):
     name = argv[0].strip().lower()
     if not NAME_RE.match(name):
         raise Refused("job names: lowercase letters, digits and dashes, up to 32")
-    flags = parse_flags(argv[1:], ("cron", "prompt", "cwd", "backend", "notify", "session", "cap", "needs"))
+    flags = parse_flags(argv[1:], ("cron", "prompt", "command", "cwd", "backend", "notify", "session", "cap", "needs"))
     jobs = read_jobs()
     cur = next((j for j in jobs if j["name"] == name), None)
     if new and cur is not None:
@@ -277,7 +287,7 @@ def cmd_run(argv):
     if not job.get("enabled", True):
         raise Refused("%s is paused (disabled) — pipeos schedule enable %s first" % (name, name))
     # the runner refuses too (rc 75), but "started" would be a lie — the dashboard answers 409 here
-    why = ledger.why_paused(name, PAUSED, PAUSED_JSON)
+    why = "" if jobspec.is_script(job) else ledger.why_paused(name, PAUSED, PAUSED_JSON)
     if why:
         raise Refused("scheduled runs are paused — %s" % why)
     subprocess.Popen([RUN_BIN, name], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,

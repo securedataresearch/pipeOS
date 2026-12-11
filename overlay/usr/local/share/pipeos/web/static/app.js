@@ -1048,7 +1048,7 @@ async function dashboard() {
         <div id="schbanner"></div>
         <div class="card">
           <div class="cardhead"><h2>Jobs</h2><span class="note" id="schnote"></span></div>
-          <p class="note">This Machine runs these on its own, nobody attached: the assistant, headless, under the same fence as the pipe listener, one job at a time. Times are the box clock (UTC). Each run DMs you over pipe and lands in its own log.</p>
+          <p class="note">This Machine runs these on its own, nobody attached, one job at a time: the assistant, headless, under the same fence as the pipe listener — or a script, which uses no assistant and no tokens. Times are the box clock (UTC). Each run DMs you over pipe and lands in its own log.</p>
           <div id="schlist" class="note">loading…</div>
           <p class="err" id="scherr" hidden></p>
           <pre class="report" id="schlog" hidden></pre>
@@ -1061,18 +1061,32 @@ async function dashboard() {
           <div class="chips" id="schpresets"></div>
           <input id="schcron" type="text" autocomplete="off" placeholder="0 2 * * *  (minute hour day month weekday) — blank or manual: runs only when you press Run now">
           <p class="note" id="schnext"></p>
-          <label for="schprompt">Prompt</label>
-          <textarea id="schprompt" rows="4" style="width:100%;font-family:inherit" placeholder="What should the assistant do?"></textarea>
+          <label for="schkind">What it runs</label>
+          <select id="schkind">
+            <option value="assistant">the assistant — a prompt (uses tokens)</option>
+            <option value="script">a script — a command (no assistant, no tokens)</option>
+          </select>
+          <div id="schpromptbox">
+            <label for="schprompt">Prompt</label>
+            <textarea id="schprompt" rows="4" style="width:100%;font-family:inherit" placeholder="What should the assistant do?"></textarea>
+          </div>
+          <div id="schcommandbox" hidden>
+            <label for="schcommand">Command (run by sh in the working dir, as the box)</label>
+            <textarea id="schcommand" rows="2" style="width:100%;font-family:var(--mono)" placeholder="python3 update_streamlined.py" spellcheck="false"></textarea>
+            <p class="note">A script job is never paused by a usage cap — it spends nothing. It stops at the Machine's run budget like any job.</p>
+          </div>
           <label for="schcwd">Working dir (under /data; blank = /data/pipebox/jobs/&lt;name&gt;)</label>
           <input id="schcwd" type="text" autocomplete="off" placeholder="/data/repos/myproject">
-          <label for="schbackend">Assistant</label>
-          <select id="schbackend"></select>
-          <label for="schcap">This job's own monthly cap (USD; 0 = none — the Machine's cap still applies)</label>
-          <input id="schcap" type="number" min="0" max="100000" step="1" value="0">
+          <div id="schaibox">
+            <label for="schbackend">Assistant</label>
+            <select id="schbackend"></select>
+            <label for="schcap">This job's own monthly cap (USD; 0 = none — the Machine's cap still applies)</label>
+            <input id="schcap" type="number" min="0" max="100000" step="1" value="0">
+          </div>
           <label for="schneeds">Secrets this job needs (names, comma-separated — a missing one is asked for from the cluster and the run waits for your approval)</label>
           <input id="schneeds" type="text" placeholder="jobs.github_token, jobs.api_key" autocomplete="off">
           <label class="note" style="display:flex;align-items:center;gap:.5rem;margin-top:.6rem"><input id="schnotify" type="checkbox" checked style="width:auto"> DM me when it starts and finishes</label>
-          <label class="note" style="display:flex;align-items:center;gap:.5rem"><input id="schcontinue" type="checkbox" style="width:auto"> Continue the same conversation across runs (default: a fresh one each time)</label>
+          <label class="note" id="schcontbox" style="display:flex;align-items:center;gap:.5rem"><input id="schcontinue" type="checkbox" style="width:auto"> Continue the same conversation across runs (default: a fresh one each time)</label>
           <button id="schsave" type="button">Save job</button>
           <button id="schcancel" class="ghost" type="button" hidden>Cancel</button>
         </div>
@@ -2583,10 +2597,19 @@ async function dashboard() {
   const schForm = () => ({
     name: v.querySelector("#schname"), cron: v.querySelector("#schcron"), prompt: v.querySelector("#schprompt"),
     cwd: v.querySelector("#schcwd"), backend: v.querySelector("#schbackend"), notify: v.querySelector("#schnotify"),
-    cont: v.querySelector("#schcontinue"), cap: v.querySelector("#schcap"), needs: v.querySelector("#schneeds"), save: v.querySelector("#schsave"), cancel: v.querySelector("#schcancel"), head: v.querySelector("#schformhead"),
+    cont: v.querySelector("#schcontinue"), cap: v.querySelector("#schcap"), needs: v.querySelector("#schneeds"),
+    kind: v.querySelector("#schkind"), command: v.querySelector("#schcommand"), save: v.querySelector("#schsave"), cancel: v.querySelector("#schcancel"), head: v.querySelector("#schformhead"),
   });
+  // the form shows what the chosen kind needs and nothing else
+  const schKindSync = () => {
+    const f = schForm(); if (!f.kind) return;
+    const script = f.kind.value === "script";
+    v.querySelector("#schpromptbox").hidden = script; v.querySelector("#schcommandbox").hidden = !script;
+    v.querySelector("#schaibox").hidden = script; v.querySelector("#schcontbox").style.display = script ? "none" : "flex";
+  };
   const schReset = () => {
     const f = schForm(); if (!f.name) return;
+    f.kind.value = "assistant"; f.command.value = ""; schKindSync();
     schEditing = null; f.name.value = ""; f.name.disabled = false; f.cron.value = ""; f.prompt.value = ""; f.cwd.value = ""; if (f.cap) f.cap.value = 0; if (f.needs) f.needs.value = "";
     f.notify.checked = true; f.cont.checked = false; f.head.textContent = "Add a job"; f.save.textContent = "Save job"; f.cancel.hidden = true;
     v.querySelector("#schnext").textContent = "";
@@ -2612,7 +2635,7 @@ async function dashboard() {
         const when = l.last_end ? new Date(l.last_end * 1000).toLocaleString() : "";
         return `<div class="row${j.enabled ? "" : " off"}">
           <div><div class="name">${esc(j.name)} ${j.enabled ? "" : '<span class="pill">paused</span>'} <span class="pill ${cls}">${esc(st)}</span>${(l.consecutive_failures || 0) >= 3 ? ` <span class="pill status-bad">${l.consecutive_failures} failures in a row</span>` : ""}</div>
-          <div class="desc">${esc(j.human || j.cron)} · ${esc(j.backend || "claude")}${j.cap_usd ? " · cap $" + j.cap_usd : ""}${(j.needs || []).length ? " · needs " + esc(j.needs.join(", ")) : ""}${j.next_run ? " · next " + esc(j.next_run) : ""}${when ? " · last " + esc(when) : ""}${j.paused ? `<br><span class="status-bad">paused — ${esc(j.paused)}</span>` : ""}${st === "waiting" && l.last_error ? `<br><span class="status-warn">${esc(l.last_error)}</span>` : ""}</div></div>
+          <div class="desc">${esc(j.human || j.cron)} · ${j.kind === "script" ? "script, no tokens" : esc(j.backend || "claude")}${j.cap_usd ? " · cap $" + j.cap_usd : ""}${(j.needs || []).length ? " · needs " + esc(j.needs.join(", ")) : ""}${j.next_run ? " · next " + esc(j.next_run) : ""}${when ? " · last " + esc(when) : ""}${j.paused ? `<br><span class="status-bad">paused — ${esc(j.paused)}</span>` : ""}${st === "waiting" && l.last_error ? `<br><span class="status-warn">${esc(l.last_error)}</span>` : ""}</div></div>
           <div>
             <button class="btn ghost" type="button" data-schrun="${esc(j.name)}">Run now</button>
             <button class="btn ghost" type="button" data-schtoggle="${esc(j.name)}" data-on="${j.enabled ? 0 : 1}">${j.enabled ? "Pause" : "Resume"}</button>
@@ -2637,6 +2660,7 @@ async function dashboard() {
         if (f.backend) f.backend.value = j.backend || "claude"; f.notify.checked = j.notify !== false; f.cont.checked = j.session === "continue";
         if (f.cap) f.cap.value = j.cap_usd || 0;
         if (f.needs) f.needs.value = (j.needs || []).join(", ");
+        f.kind.value = j.kind === "script" ? "script" : "assistant"; f.command.value = j.command || ""; schKindSync();
         f.head.textContent = "Edit " + j.name; f.save.textContent = "Save changes"; f.cancel.hidden = false;
         f.name.scrollIntoView({ behavior: "smooth" });
       });
@@ -2647,10 +2671,13 @@ async function dashboard() {
     const box = v.querySelector("#schpresets");
     SCH_PRESETS.forEach(([label, cron]) => { const c = el(`<button type="button" class="chip">${esc(label)}</button>`); c.onclick = () => { schf.cron.value = cron; schf.cron.dispatchEvent(new Event("input")); }; box.appendChild(c); });
     schf.cron.addEventListener("input", () => { v.querySelector("#schnext").textContent = schf.cron.value.trim() ? "checked when you save" : ""; });
+    schf.kind.onchange = schKindSync;
     schf.save.onclick = async () => {
       const err = v.querySelector("#scherr"); err.hidden = true;
       try {
-        await api("/api/schedule/set", { name: schf.name.value.trim(), cron: schf.cron.value.trim(), prompt: schf.prompt.value, cwd: schf.cwd.value.trim(),
+        const script = schf.kind.value === "script";
+        await api("/api/schedule/set", { name: schf.name.value.trim(), cron: schf.cron.value.trim(), kind: schf.kind.value,
+          ...(script ? { command: schf.command.value } : { prompt: schf.prompt.value }), cwd: schf.cwd.value.trim(),
           backend: schf.backend.value || "claude", notify: schf.notify.checked, session: schf.cont.checked ? "continue" : "fresh",
           cap_usd: parseInt((schf.cap && schf.cap.value) || "0", 10) || 0,
           needs: (schf.needs && schf.needs.value) || "" });

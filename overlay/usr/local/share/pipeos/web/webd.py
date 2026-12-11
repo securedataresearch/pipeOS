@@ -58,6 +58,7 @@ import ledger  # noqa: E402  — every model call, costed (#246)
 import cluster  # noqa: E402  — membership over mutual TLS: a member's client certificate is a session (#222, #211)
 import lan  # noqa: E402  — the network map (#217)
 import updates  # noqa: E402  — this Machine's own update log (#335)
+import jobspec  # noqa: E402  — what a job runs: the assistant with a prompt, or a script
 
 ETC = "/etc/pipeos"
 ADMIN_CONF = ETC + "/web-admin.conf"
@@ -2629,7 +2630,9 @@ class Handler(BaseHTTPRequestHandler):
             row = {k: j.get(k) for k in ("name", "cron", "prompt", "cwd", "backend", "notify", "enabled", "session")}
             row["cap_usd"] = j.get("cap_usd") or 0
             row["needs"] = j.get("needs") or []
-            row["paused"] = paused_reason(j["name"])          # "" or the text of the cap that stops this one (#302)
+            row["kind"] = "script" if jobspec.is_script(j) else "assistant"
+            row["command"] = j.get("command") or ""
+            row["paused"] = "" if jobspec.is_script(j) else paused_reason(j["name"])   # "" or the text of the cap that stops this one (#302)
             try:
                 spec = cronspec.parse(j.get("cron", ""))
                 nxt = cronspec.next_run(spec, now) if j.get("enabled", True) else None
@@ -4831,11 +4834,9 @@ def schedule_upsert(body):
         except cronspec.CronError as e:
             return None, "schedule: %s" % e
         job["cron"] = spec.text
-    if "prompt" in body or not cur:
-        prompt = body.get("prompt")
-        if not isinstance(prompt, str) or not prompt.strip() or len(prompt) > 8000 or "\0" in prompt:
-            return None, "a prompt, up to 8000 characters"
-        job["prompt"] = prompt.strip()
+    why = jobspec.apply(job, {k: body[k] for k in ("kind", "command", "prompt") if k in body})
+    if why:
+        return None, why
     if "cwd" in body:
         cwd = (body.get("cwd") or "").strip()
         if cwd:
@@ -4903,7 +4904,7 @@ def schedule_start(name):
         return 409, "%s is paused (disabled) — resume it first (Schedule → Resume, pipeos schedule enable %s)" % (name, name)
     if schedule_running():
         return 409, "another job is running on this Machine — one at a time; try again when it finishes"
-    why = paused_reason(name)
+    why = "" if jobspec.is_script(job) else paused_reason(name)     # a script job spends nothing: no cap stops it
     if why:
         return 409, "%s is paused — %s" % (name, why)
     try:
@@ -4963,6 +4964,10 @@ def agent_start_here(body):
     `changed` says whether the job list moved, so the caller saves."""
     name = (body.get("name") or "").strip().lower()
     changed = False
+    if "kind" in body or "command" in body:
+        # a placement hands the fenced assistant a prompt; a command line run
+        # as the box is the owner's to type, on this Machine's own Schedule page
+        return 400, {"error": "a placement carries a prompt — a script job is made on the Machine's own Schedule page", "changed": False}
     if any(k in body for k in ("prompt", "cron", "cwd", "backend", "session", "notify", "cap_usd", "needs")):
         before = read_schedule()
         job, err = schedule_upsert(body)
@@ -5001,7 +5006,8 @@ def agents_here():
         last = st.get(j["name"], {})
         out.append({"name": j["name"], "cron": j.get("cron", ""), "backend": j.get("backend", "claude"),
                     "enabled": bool(j.get("enabled", True)),
-                    "cap_usd": j.get("cap_usd") or 0, "paused": paused_reason(j["name"]),
+                    "cap_usd": j.get("cap_usd") or 0,
+                    "paused": "" if jobspec.is_script(j) else paused_reason(j["name"]),
                     "running": bool(running and _alive(last.get("running_pid"))),
                     "last_status": last.get("last_status", ""), "last_start": last.get("last_start"),
                     "last_end": last.get("last_end")})

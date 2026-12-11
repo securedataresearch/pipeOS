@@ -107,8 +107,9 @@ def main():
             json.dump(state, f)
         os.replace(tmp, STATE)
     run = []
+    scripts = {j["name"] for j in jobs if j.get("kind") == "script"}     # no tokens, so no cap stops one
     for name in fire:
-        why = ledger.why_paused(name, PAUSED, PAUSED_JSON)     # the box's or cluster's marker, else this agent's own entry (#302)
+        why = "" if name in scripts else ledger.why_paused(name, PAUSED, PAUSED_JSON)     # the box's or cluster's marker, else this agent's own entry (#302)
         if why:
             log("skipped %s: scheduled runs are paused — %s" % (name, why), job=name)
         else:
