@@ -392,3 +392,8 @@ Sam, by answering questions.
    volume and how step 8 of an update puts the old set back.
 5. **Updates are built first** of the four parts of the first release.
 6. **The M920q is the only supported machine** in the first release (#404).
+7. **The installer and the slot switch are Rust**, part of the small
+   privileged program (`docs/core.md` section 8). The VM trial in section 10
+   used shell and is reference only.
+8. **Tool bundles are add-ons** and follow item 4: they update with the
+   system and the previous set is kept for a go-back.
