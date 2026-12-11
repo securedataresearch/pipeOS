@@ -163,7 +163,7 @@ current version is, and shown as a list. More may work and is not promised.
 
 | | |
 |---|---|
-| Carried | No head box; one cluster per box; nothing copied by itself; services and files per box; a box's own certificate authority as its identity; mutual TLS between members; discovery on the local network; one update at a time. |
+| Carried (as behaviour; the code is rewritten in Rust, `docs/core.md` section 8) | No head box; one cluster per box; nothing copied by itself; services and files per box; a box's own certificate authority as its identity; mutual TLS between members; discovery on the local network; one update at a time. |
 | Changed | One box answers `pipeos.local`, where every box did. A box's certificate is not an administrator. The member list has an order and keeps removals. Joining uses a code, not a password. Clustering is in the core, not something added. |
 | Dropped | Machine roles as part of the core (#214, later). Placing agents on other boxes. Toggling services on several boxes from one page. |
 

@@ -7,9 +7,13 @@ thing is not on this list it is an add-on, a lab tool, or gone. A single box
 and a cluster run the same core; a box by itself is a cluster of one
 (`docs/cluster.md`).
 
-How to read the "from today" columns: **carry** means today's code is brought
-in and reviewed as new code; **rebuild** means the part is written again and
-today's code is reference only; **new** means nothing exists; **drop** means it
+**The whole core is written in Rust (decided 2026-12-11, section 8).** None of
+today's Python or shell is brought in as code.
+
+How to read the "from today" columns: **carry** means the part keeps today's
+behaviour and is rewritten in Rust from today's code, which is the reference
+for what it must do; **rebuild** means the part is designed again and today's
+code is reference only; **new** means nothing exists; **drop** means it
 does not come along. Line counts are from the current version at commit
 `19c634b`. The fate of each file is a proposal based on the 2026-12-07 size
 research and the file's own description, not on a full read of every file.
@@ -40,7 +44,7 @@ Built in, and off until the owner turns it on:
 |---|---|---|
 | The assistant | Builds and tests a job from a form; called back when a job breaks (#387, #405). No chat. A box with no assistant chosen works fully; only the form is absent. | rebuild around a provider choice |
 | pipe | Messages to the owner, for owners who use pipe | carry the daemon; drop the agent loop |
-| A terminal | Behind an "advanced" switch (#395) | carry, off by default |
+| A terminal | Off. An Owner turns it on for a named person, who gets their own unprivileged user; never a root shell (#395) | rebuild |
 
 ## 2. Services
 
@@ -142,25 +146,53 @@ Each carried file is checked against the known defects of the frozen version
 
 ## 6. Packages
 
-Today's image lists 71 packages. Proposed rule: a package is in the core image
-only if a core part calls it.
+Today's image lists 71 packages. On 2026-12-10 the proposed rule was that a
+package is in the image only if a core part calls it. **That rule is replaced
+(2026-12-11).** It was written for a system that installs every package at
+each start-up. With the system as one read-only image, a tool costs a little
+space and nothing at start-up. There are now two lists.
 
-- **Stay:** the base system, `python3`, `openssl`, `ca-certificates`,
-  `chrony`, `nftables`, `rsync`, `samba-server`, `samba-common-tools`,
-  `e2fsprogs`, `sfdisk`, `partx`, `util-linux-misc`, `smartmontools`,
-  `nvme-cli`, `doas`, `curl`, `coreutils`, `pipe`.
-- **Built in with their part:** `claude-code` (the assistant), `ttyd` (the
-  terminal), `openssh`.
-- **Go with streaming:** `chromium`, `chromium-swiftshader`, `ffmpeg`, `xvfb`,
-  the fonts, `intel-media-driver`, `libva`, `libva-utils`,
-  `mesa-vulkan-intel`.
+**What the core depends on.** Small, and what the reliability promise covers:
+the base system, `openssl`, `ca-certificates`, `chrony`, `nftables`,
+`samba-server`, `samba-common-tools`, `e2fsprogs`, `sfdisk`, `partx`,
+`util-linux-misc`, `smartmontools`, `nvme-cli`, `doas`, `tpm2-tools`, `pipe`,
+and `openssh` (off). `ttyd` and `claude-code` come with the terminal and the
+assistant. Which of these the Rust programs still call, and which they
+replace, is settled part by part.
+
+**The toolbox.** A named, published list of tools every box has, for people
+in the terminal and for job scripts alike. Every release runs each tool once.
+A tool is added by a pull request that adds it to this list and to that test.
+
+| Group | Tools |
+|---|---|
+| Shell and text | `bash`, `jq`, `ripgrep`, `gawk`, `grep`, `sed`, `findutils`, `diffutils`, `coreutils`, `less`, `file`, `tree` |
+| Working in a terminal | `vim`, `tmux`, `htop`, `ncdu` |
+| Data and transfer | `python3`, `curl`, `rsync`, `sqlite`, `zip`, `unzip`, `zstd`, `openssl` |
+| Version control | `git`, `github-cli` |
+
+**Tool bundles.** More tools come as add-on bundles (section 8, item 6), each
+switched on by itself. *Proposed names and contents, not settled:*
+
+| Bundle | Tools |
+|---|---|
+| System tools | `strace`, `lsof`, `iotop`, `sysstat`, `pciutils`, `usbutils`, `dmidecode` |
+| Network tools | `nmap`, `tcpdump`, `mtr`, `iperf3`, `iftop`, `bind-tools`, `ethtool` |
+| Media tools | `ffmpeg`, `imagemagick`, `poppler`, `pandoc` |
+| Data science tools | R and Julia; not RStudio |
+| Build tools | a C compiler, `make`, the Rust toolchain |
+
+Still open: where `fd`, `fzf`, `bat`, `nano`, `pv` and `parallel` belong; who
+may switch on network tools; whether the bundles ship in the first release or
+follow it (assumed: follow it); and whether Julia is packaged for Alpine,
+which has not been checked.
+
+- **Go with streaming:** `chromium`, `chromium-swiftshader`, `ffmpeg`, `xvfb`, the
+  fonts, `intel-media-driver`, `libva`, `libva-utils`, `mesa-vulkan-intel`.
 - **Go:** `cmatrix`, `figlet`, `fortune`, `nethack`, `sl`; `netgaze` (network
-  view add-on); `hermes-agent`; `git`, `github-cli`.
-- **To check one by one against the rule:** `bash`, `jq`, `tmux`, `vim`,
-  `htop`, `iftop`, `iperf3`, `mtr`, `ncdu`, `nmap`, `tcpdump`, `bind-tools`,
-  `ethtool`, `pciutils`, `usbutils`, `dmidecode`, `tree`, `ripgrep`, `gawk`,
-  `less`, `file`, `findutils`, `diffutils`, `grep`, `sed`, `dbus`, `libgcc`,
-  `libstdc++`.
+  view add-on); `hermes-agent`.
+- `dbus`, `libgcc` and `libstdc++` are in the image only if something above
+  needs them.
 
 ## 7. Decided (2026-12-10)
 
@@ -176,8 +208,10 @@ Sam accepted these for now; any of them can be overturned in review.
    it exists to spare the stick. It is rebuilt with its known defect (#413)
    fixed and a test for it. Sam confirmed this the same day.
 4. **A support toolkit.** No diagnostic packages in the image. The health
-   check's report is what an owner sends.
-5. **Other assistants.** `hermes-agent` is gone. The assistant choice is
+   check's report is what an owner sends. (2026-12-11: the probing tools
+   become add-on bundles, section 6.)
+5. **Other assistants.** `hermes-agent` is gone. (`git` and `github-cli`,
+   listed as going on this date, are back in the toolbox as of 2026-12-11.) The assistant choice is
    Claude, Antigravity or a compatible endpoint (#405).
 
 ## 8. Decided (2026-12-11)
@@ -225,6 +259,32 @@ Sam, by answering questions.
      permission the Owner sees before switching it on.
    - A bundle is downloaded when the Owner switches the add-on on, or
      installed from a bundle file on a box with no internet.
-
-Not discussed yet: the visual design (#423), and the packages in section 6
-still to be checked against the rule.
+7. **Rust.** The whole core is written in Rust, with plain shell only in
+   the start-up image and service scripts. Nothing of today's code is carried
+   as code. Nothing moves out of the first release to pay for it.
+   - Outside libraries: a short reviewed list, each with a reason, with their
+     source kept in the repository and pinned, so a release builds with no
+     network.
+   - Two programs: a small privileged one (installing, slots, the vault,
+     users) and a larger unprivileged one (the dashboard and jobs) that asks
+     the first to act. This is how "not root" in item 4 is held.
+   - The uncommitted script-jobs work for the frozen version is the worked
+     example the Rust job rules are written from (#386).
+8. **The toolbox** (section 6). The package rule proposed on 2026-12-10 is
+   replaced by two lists. A job may be anything the toolbox runs.
+9. **The terminal.** Off by default. An Owner turns it on for a named
+   person, who gets their own unprivileged user in their own folder.
+10. **Look and feel** (#423). Recorded here; no style guide is written yet.
+    - A new look, not today's: comfortable, easy to trust and very easy to
+      use. The direction is quiet and solid: cool neutrals, firm edges,
+      strong contrast, little decoration. It is later applied to pipe
+      messaging and the website.
+    - The word is **box**.
+    - Voice: terse status. When something goes wrong, the status, then the
+      cause, then the one thing to do. "Backup failed 02:10. Drive not
+      found. Plug it in and press Back up now."
+    - The first screen is one verdict, then what needs the owner, then
+      one-click buttons: approve waiting results, run a job now, back up now,
+      and update or go back.
+    - Pages are plain HTML, CSS and JavaScript with no build step and nothing
+      fetched from outside the box.
