@@ -167,12 +167,18 @@ A tool is added by a pull request that adds it to this list and to that test.
 | Group | Tools |
 |---|---|
 | Shell and text | `bash`, `jq`, `ripgrep`, `gawk`, `grep`, `sed`, `findutils`, `diffutils`, `coreutils`, `less`, `file`, `tree` |
-| Working in a terminal | `vim`, `tmux`, `htop`, `ncdu` |
+| Working in a terminal | `vim`, `nano`, `tmux`, `htop`, `ncdu` |
+| Finding and viewing | `fd`, `fzf`, `bat`, `pv`, `parallel` |
 | Data and transfer | `python3`, `curl`, `rsync`, `sqlite`, `zip`, `unzip`, `zstd`, `openssl` |
 | Version control | `git`, `github-cli` |
 
 **Tool bundles.** More tools come as add-on bundles (section 8, item 6), each
-switched on by itself. *Proposed names and contents, not settled:*
+switched on by itself by an Owner. The add-on mechanism is built in the first
+release, and the system tools bundle ships with it as its first user; the
+other bundles follow. Switching on network tools shows a plain sentence about
+what they can see on the office network, and the bundle is listed on "what
+leaves this box" while it is on. *The names and contents are proposed, not
+settled:*
 
 | Bundle | Tools |
 |---|---|
@@ -182,10 +188,8 @@ switched on by itself. *Proposed names and contents, not settled:*
 | Data science tools | R and Julia; not RStudio |
 | Build tools | a C compiler, `make`, the Rust toolchain |
 
-Still open: where `fd`, `fzf`, `bat`, `nano`, `pv` and `parallel` belong; who
-may switch on network tools; whether the bundles ship in the first release or
-follow it (assumed: follow it); and whether Julia is packaged for Alpine,
-which has not been checked.
+Still open: the final names and contents of the bundles, and whether Julia
+is packaged for Alpine, which has not been checked.
 
 - **Go with streaming:** `chromium`, `chromium-swiftshader`, `ffmpeg`, `xvfb`, the
   fonts, `intel-media-driver`, `libva`, `libva-utils`, `mesa-vulkan-intel`.
@@ -240,10 +244,12 @@ Sam, by answering questions.
      after signed releases (#360).
    - The recovery phrase stays, and is the way in on a replacement machine
      or after a TPM is cleared.
-   - *Proposed:* the firmware TPM (Intel PTT) is used; a box whose TPM is off
-     or missing says so in the health check and seals as today, so no box is
-     unable to start; and every secret #361 lists as kept in the clear moves
-     into the vault.
+   - The firmware TPM (Intel PTT) is used, to be confirmed against what the
+     boxes are set to.
+   - Every secret #361 lists as kept in the clear moves into the vault.
+   - **There is no second way of sealing.** On a box whose TPM is off or
+     missing, setup stops and shows how to turn it on in the firmware
+     settings. (This replaces the fallback proposed earlier the same day.)
    - Not verified: that the TPM is on in the four boxes, and that sealing
      works from a stick-started system. Both are on the M920q list in
      `docs/boot-and-update.md`, section 10.
@@ -288,3 +294,22 @@ Sam, by answering questions.
       and update or go back.
     - Pages are plain HTML, CSS and JavaScript with no build step and nothing
       fetched from outside the box.
+11. **The add-on mechanism is built in the first release** (#399), with one
+    bundle, system tools, to prove it. An Owner may switch on any bundle;
+    network tools carries a warning.
+12. **The rest of the security audit (#361) is in the first release, as
+    rules for the rewrite**: terminals behind the sign-in, strict origin
+    checks, less in network announcements, limits on requests from people
+    not signed in, stricter web headers. They are requirements on the new
+    server and its tests, not a separate piece of work.
+13. **How it is built.**
+    - No date. Progress is counted in milestones: a full update in a VM
+      with real images (Milestone A), a single box complete, then the
+      cluster.
+    - Sam and Claude, one issue at a time, in the order of the dependencies
+      recorded on the issues.
+    - Today's boxes stay off until the next version. The frozen version gets
+      no more work; its known defects (#406 to #420) are closed by the
+      rewrite.
+    - One M920q has its firmware settings and TPM checked now; the other
+      three are checked when the first image exists (#404).
