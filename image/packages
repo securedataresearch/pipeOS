@@ -1,0 +1,70 @@
+# The Alpine packages the system image is made from. One name per line.
+#
+# This is the list people choose. image/packages.lock is everything it
+# resolves to, each with a checksum; scripts/lock-packages writes that file
+# from this one. Change this list and the lock in the same pull request.
+#
+# Not here because Alpine does not package them: pipe, claude-code. ttyd
+# comes with the terminal (#440).
+
+# the base system and the kernel
+alpine-base
+linux-lts
+# linux-lts would otherwise bring every firmware file Alpine has (112
+# packages). Which firmware the M920q needs is measured with the start-up
+# image, on the hardware (#404); until then, none.
+linux-firmware-none
+
+# what the core depends on (docs/core.md section 6)
+openssl
+ca-certificates
+chrony
+nftables
+samba-server
+samba-common-tools
+e2fsprogs
+sfdisk
+partx
+util-linux-misc
+smartmontools
+nvme-cli
+doas
+tpm2-tools
+openssh
+
+# the toolbox (docs/core.md section 6): shell and text
+bash
+jq
+ripgrep
+gawk
+grep
+sed
+findutils
+diffutils
+coreutils
+less
+file
+tree
+# the toolbox: working in a terminal
+vim
+nano
+tmux
+htop
+ncdu
+# the toolbox: finding and viewing
+fd
+fzf
+bat
+pv
+parallel
+# the toolbox: data and transfer
+python3
+curl
+rsync
+sqlite
+zip
+unzip
+zstd
+# the toolbox: version control
+git
+github-cli

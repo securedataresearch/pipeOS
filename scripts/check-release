@@ -4,7 +4,8 @@
 # or from a tree with uncommitted changes"; "The image contains only files
 # that are in the tagged commit"; "A box decides whether it is up to date by
 # comparing version numbers" — the comparing itself is tested in
-# crates/release.)
+# crates/release; "Every input to the build is pinned to a version and
+# checked" — the Alpine packages, by image/packages.lock.)
 #
 # Tried on a scratch repository made from the files here, so the tags and the
 # mess it makes never touch this one.
@@ -25,6 +26,15 @@ refused() { # refused OUT-NAME TAG WORDS: the build fails, says WORDS, builds no
 # the scratch repository: every file here that git would take, as one commit
 mkdir "$t/repo"
 git ls-files -z --cached --others --exclude-standard | tar --null -T - -c -f - | tar -x -f - -C "$t/repo"
+# two small files stand in for Alpine's packages, so that this check needs no
+# network: the scratch repository's lock names them, with their checksums
+mkdir "$t/mirror"
+echo "the first package" > "$t/mirror/one-1.0-r0.apk"
+echo "the second package" > "$t/mirror/two-2.0-r0.apk"
+fixture_lock() { # fixture_lock: a lock file for what is in the mirror now
+    for f in "$t"/mirror/*.apk; do echo "$(sha256sum "$f" | cut -d' ' -f1)  file://$f"; done
+}
+fixture_lock > "$t/repo/image/packages.lock"
 g() { git -C "$t/repo" -c user.name=check -c user.email=check@invalid -c init.defaultBranch=next "$@"; }
 g init -q
 g checkout -q -b next 2>/dev/null || true
@@ -40,6 +50,11 @@ g add side.txt
 g commit -q -m "a commit off the release branch"
 g tag v2027.04
 g checkout -q next
+# a later release whose lock gives a checksum no package has
+fixture_lock | sed '1s/^[0-9a-f]\{8\}/00000000/' > "$t/repo/image/packages.lock"
+g add image/packages.lock
+g commit -q -m "a lock with a wrong checksum"
+g tag v2027.05
 # and a mess in the tree: a changed file that would not even build, and a
 # file git has never seen
 echo "this is not Rust" >> "$t/repo/crates/pipeos/src/main.rs"
@@ -63,6 +78,40 @@ row "and each has the tagged commit's content" "$r"
 
 [ ! -e "$t/out/source/stray.txt" ] && ! grep -q "this is not Rust" "$t/out/source/crates/pipeos/src/main.rs" && r=ok || r=no
 row "an uncommitted change and an untracked file are not in it" "$r"
+
+find "$t/out/packages" -type f | sed 's|.*/||' | sort > "$t/fetched"
+printf 'one-1.0-r0.apk\ntwo-2.0-r0.apk\n' > "$t/locked"
+cmp -s "$t/fetched" "$t/locked" && cmp -s "$t/out/packages/one-1.0-r0.apk" "$t/mirror/one-1.0-r0.apk" && r=ok || r=no
+row "the packages it holds are the ones the tagged commit's lock names" "$r"
+
+refused wrongsum v2027.05 "has checksum" && [ -z "$(find "$t/wrongsum/packages" -type f 2>/dev/null)" ] && r=ok || r=no
+row "a lock whose checksum no package has: refused, and nothing is kept or built" "$r"
+
+echo "changed after it was locked" >> "$t/mirror/two-2.0-r0.apk"
+refused changed v2027.03 "two-2.0-r0.apk has checksum" && [ ! -e "$t/changed/packages/two-2.0-r0.apk" ] && r=ok || r=no
+row "a package that changed after it was locked is refused" "$r"
+
+mkdir -p "$t/stray" && echo "not in the lock" > "$t/stray/three-3.0-r0.apk"
+git -C "$t/repo" show v2027.03:image/packages.lock | head -1 > "$t/one.lock"
+if scripts/fetch-packages "$t/one.lock" "$t/stray" >"$t/stray.log" 2>&1; then r=no
+elif grep -q "does not name" "$t/stray.log"; then r=ok; else r=no; fi
+row "a package the lock does not name, found beside the others, is refused" "$r"
+
+# the real lock, as far as it can be judged without the network
+lines=$(grep -v '^#' image/packages.lock)
+bad=$(echo "$lines" | grep -Evc '^[0-9a-f]{64}  https://dl-cdn\.alpinelinux\.org/alpine/v[0-9]+\.[0-9]+/(main|community)/x86_64/[A-Za-z0-9._+-]+\.apk$' || true)
+[ "$bad" = 0 ] && [ "$(echo "$lines" | sort -u | wc -l)" = "$(echo "$lines" | wc -l)" ] && r=ok || r=no
+row "every line of image/packages.lock is a checksum and an Alpine address, once" "$r"
+
+r=ok
+grep -v '^[[:space:]]*#' image/packages | grep -v '^[[:space:]]*$' > "$t/chosen"
+while read -r name; do
+    echo "$lines" | grep -Eq "/$(echo "$name" | sed 's/[.+]/\\&/g')-[0-9][^/]*\.apk$" || { r=no; echo "  $name is in image/packages and not in the lock"; }
+done < "$t/chosen"
+row "every package in image/packages is in the lock" "$r"
+
+grep -v '^#' image/apk-tools | grep -Eq '^[0-9a-f]{64}  https://dl-cdn\.alpinelinux\.org/.*/apk-tools-static-[^/]*\.apk$' && r=ok || r=no
+row "the package tool is pinned by checksum" "$r"
 
 refused side v2027.04 "not on the release branch" && r=ok || r=no
 row "a tag on a commit that is not on the release branch is refused" "$r"

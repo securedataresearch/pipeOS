@@ -32,10 +32,32 @@ How a release is numbered and what it is built from (issue #380). Signing is
   if either does not then report it.
 - `scripts/check-release` tries all of this on a scratch repository.
 
+## Alpine packages
+
+- `image/packages` is the list people choose. `image/packages.lock` is every
+  package that list resolves to (200 today), each with its SHA-256 and the
+  address it is fetched from. Both are in the tagged commit.
+- `scripts/lock-packages` writes the lock. It reads Alpine's index, checks
+  the index and then every package against Alpine's public keys in
+  `image/keys`, and takes each checksum. A person runs it; the change to the
+  lock is reviewed with the change to the list.
+- A build downloads what the lock names and nothing else
+  (`scripts/fetch-packages`). A package whose checksum differs is deleted
+  and the build stops before anything is built.
+- The package tool used to resolve the list is itself pinned by checksum, in
+  `image/apk-tools`.
+- Packages are not kept in the repository. The cost: Alpine removes a
+  version from its mirrors when it publishes a newer one, so an old lock can
+  stop downloading. The fix is to run `scripts/lock-packages` and review what
+  changed.
+- Firmware: the kernel package would bring all 112 of Alpine's firmware
+  packages. The list takes none until the start-up image is tried on an
+  M920q (#404).
+
 ## Not yet
 
-- The system image (the squashfs a slot holds) and the pinned list of Alpine
-  packages it is made from.
+- The system image itself (the squashfs a slot holds), made from the locked
+  packages and the two programs, and the start-up image.
 - The release workflow on GitHub's builders. When it exists it publishes a
   pre-release that is never marked latest (`CLAUDE.md`,
   `scripts/check-release-channel`).
