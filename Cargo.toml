@@ -1,0 +1,31 @@
+[workspace]
+resolver = "3"
+members = ["crates/door", "crates/pipeos", "crates/pipeosd"]
+
+[workspace.package]
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.100"
+license = "Apache-2.0"
+publish = false
+
+# Every outside library is listed in docs/libraries.md with the reason it is
+# allowed, and its source is in vendor/. scripts/check-libraries fails on one
+# that is not listed.
+[workspace.dependencies]
+door = { path = "crates/door" }
+libc = "0.2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[workspace.lints.rust]
+unsafe_code = "deny"
+missing_docs = "warn"
+
+[workspace.lints.clippy]
+all = { level = "deny", priority = -1 }
+
+[profile.release]
+panic = "abort"
+overflow-checks = true
+strip = true

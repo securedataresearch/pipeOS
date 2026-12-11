@@ -1,0 +1,9 @@
+# Libraries are built from vendor/, never fetched. See docs/libraries.md.
+[source.crates-io]
+replace-with = "vendored-sources"
+
+[source.vendored-sources]
+directory = "vendor"
+
+[net]
+offline = true

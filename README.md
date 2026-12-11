@@ -1,6 +1,7 @@
-# pipeOS, next version
+# pipeOS W27
 
-This branch (`next`) is where the next version of pipeOS is built. It started
+This branch (`next`) is where the next version of pipeOS is built. It is named
+W27, for the Winter 2027 release. It started
 empty on 2026-12-10. Parts of the current version are brought in one at a time,
 each reviewed as new code, when the issue that needs them is worked.
 
@@ -21,6 +22,12 @@ update from that branch's releases.
 
 - `docs/` holds the designs. Start with `docs/core.md` (what is in the core)
   and `docs/cluster.md` (what a cluster is).
+- `crates/` holds the code, one Rust workspace. `pipeos` is the unprivileged
+  program and the command people type. `pipeosd` is the small privileged one.
+  `door` is the fixed list of things the first may ask of the second.
+- `vendor/` holds the source of every outside library, and
+  `docs/libraries.md` says why each is allowed. A build fetches nothing.
+- `scripts/check-*` are the tests CI runs; `sh scripts/ci.sh` runs them all.
 - The work is tracked in the `next` milestone of this repository's issues.
 
 ## Licence

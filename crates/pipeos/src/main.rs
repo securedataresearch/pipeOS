@@ -1,0 +1,80 @@
+//! `pipeos`, the unprivileged program and the command people type.
+//!
+//! It has no privilege of its own. What needs root it asks of `pipeosd`,
+//! through the door.
+
+use std::path::PathBuf;
+use std::process::ExitCode;
+
+use door::{Request, Response};
+
+const USAGE: &str = "usage: pipeos [--socket PATH] COMMAND
+
+  version     the version of this program and of pipeosd
+  hardware    what this box's hardware says it is
+
+  --socket PATH   where pipeosd listens (default /run/pipeos/door.sock)";
+
+fn main() -> ExitCode {
+    let mut socket = PathBuf::from(door::DEFAULT_SOCKET);
+    let mut command = None;
+    let mut args = std::env::args().skip(1);
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "--socket" => match args.next() {
+                Some(path) => socket = path.into(),
+                None => return usage("--socket needs a value"),
+            },
+            "-h" | "--help" => {
+                println!("{USAGE}");
+                return ExitCode::SUCCESS;
+            }
+            _ if command.is_none() => command = Some(arg),
+            other => return usage(&format!("unexpected argument '{other}'")),
+        }
+    }
+    match command.as_deref() {
+        Some("version") => {
+            println!("pipeos {}", env!("CARGO_PKG_VERSION"));
+            match door::ask(&socket, &Request::Version {}) {
+                Ok(Response::Version { version }) => println!("pipeosd {version}"),
+                Ok(other) => return unexpected(other),
+                Err(e) => println!("pipeosd not reached: {e}"),
+            }
+            ExitCode::SUCCESS
+        }
+        Some("hardware") => match door::ask(&socket, &Request::HardwareFacts {}) {
+            Ok(Response::HardwareFacts {
+                model,
+                serial,
+                firmware,
+            }) => {
+                let show = |fact: Option<String>| fact.unwrap_or_else(|| "not given".into());
+                println!("model     {}", show(model));
+                println!("serial    {}", show(serial));
+                println!("firmware  {}", show(firmware));
+                ExitCode::SUCCESS
+            }
+            Ok(other) => unexpected(other),
+            Err(e) => {
+                eprintln!("pipeos: pipeosd not reached at {}: {e}", socket.display());
+                ExitCode::FAILURE
+            }
+        },
+        Some(other) => usage(&format!("unknown command '{other}'")),
+        None => usage("no command given"),
+    }
+}
+
+fn usage(why: &str) -> ExitCode {
+    eprintln!("pipeos: {why}\n{USAGE}");
+    ExitCode::from(2)
+}
+
+fn unexpected(response: Response) -> ExitCode {
+    match response {
+        Response::Refused { reason } => eprintln!("pipeos: refused: {reason}"),
+        other => eprintln!("pipeos: pipeosd gave an answer to a different question: {other:?}"),
+    }
+    ExitCode::FAILURE
+}
