@@ -23,7 +23,9 @@ start() { # start UID
     "$bin/pipeosd" --allow-uid "$1" --socket "$t/door.sock" --sys-root "$t/sys" 2>"$t/daemon.log" &
     pid=$!
     i=0
-    until "$bin/pipeos" --socket "$t/door.sock" version 2>/dev/null | grep -q '^pipeosd [0-9]\|^pipeos [0-9]' && [ -S "$t/door.sock" ]; do
+    # the version is a number for a release and "unreleased" for a build
+    # like this one
+    until "$bin/pipeos" --socket "$t/door.sock" version 2>/dev/null | grep -q '^pipeosd [0-9u]\|^pipeos [0-9u]' && [ -S "$t/door.sock" ]; do
         i=$((i + 1)); [ "$i" -lt 100 ] || { echo "check-door: pipeosd did not start"; cat "$t/daemon.log"; exit 1; }
         sleep 0.05
     done

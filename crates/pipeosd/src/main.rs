@@ -68,7 +68,7 @@ fn main() -> ExitCode {
     let settings = match parse_args(std::env::args().skip(1)) {
         Ok(Some(settings)) => settings,
         Ok(None) => {
-            println!("pipeosd {}", env!("CARGO_PKG_VERSION"));
+            println!("pipeosd {}", release::Version::built_as_text());
             return ExitCode::SUCCESS;
         }
         Err(why) => {
@@ -178,7 +178,7 @@ fn refuse(stream: &UnixStream, reason: &str) {
 fn carry_out(request: &Request, settings: &Settings) -> Response {
     match request {
         Request::Version {} => Response::Version {
-            version: env!("CARGO_PKG_VERSION").into(),
+            version: release::Version::built_as_text(),
         },
         Request::HardwareFacts {} => hardware::facts(&settings.sys_root),
     }
