@@ -1,0 +1,172 @@
+# What a cluster is
+
+Status: **draft for review** (issue #400, with #428, #430, #359). Nothing here
+is built. Lines marked *proposed* are mine; everything else is decided, with
+the issue it is recorded on.
+
+## 1. In one paragraph
+
+Several pipeOS boxes on one network that an Owner has joined together are a
+cluster. Every box in it is equal: none is in charge. The boxes share one
+thing, the list of members. Each box keeps its own users, jobs, secrets,
+settings and files. One address, `pipeos.local`, is answered by one box at a
+time, and by another when that box goes down. A box by itself is a cluster of
+one and runs the same code; nothing on its pages mentions clusters.
+
+## 2. What is shared and what is not
+
+| | Shared by every member | Stays on its own box |
+|---|---|---|
+| The member list | yes | |
+| Users and passwords | | yes, unless an Owner copies an account (#430) |
+| Jobs, schedules, results, the review queue | | yes |
+| Secrets | | yes, unless an Owner shares one with chosen boxes, as today |
+| Settings, add-ons, the assistant sign-in, pipe | | yes |
+| Files and the storage share | | yes; other boxes can see an index (#220) |
+| Backups | | yes; another box may be the place a backup is kept (#433) |
+
+A box that dies takes its jobs and files with it. The cluster keeps the
+address alive; backup keeps the work alive (#433).
+
+## 3. Identity and trust
+
+- Each box has an id it never loses, from its hardware, and a name its Owner
+  gives it. Both are carried from the current version.
+- Each box has its own certificate authority, made at setup. That authority
+  is the box's identity in a cluster. Boxes talk to each other over mutual
+  TLS, each checking the other against the member list. This is the current
+  version's mechanism (`web/cluster.py`) and is carried.
+- **A box is never a person.** A box's certificate lets it ask another box
+  for the things in section 6 and nothing else. It is never treated as an
+  Owner session. The current version treats a member's certificate as a
+  signed-in administrator; that is not carried (#391).
+
+## 4. The member list
+
+One record per box:
+
+| Field | Meaning |
+|---|---|
+| id | the box's permanent id |
+| name | the name its Owner gave it |
+| authority | the fingerprint of the box's certificate authority |
+| joined | the box's place in the join order: 1 for the box the cluster started on, then 2, 3, … |
+| removed | set when an Owner removes the box; the record is kept so the removal cannot be undone by an old copy of the list |
+
+Rules:
+
+- Only an Owner, signed in on a member, changes the list: add, remove, rename.
+- A change is sent at once to every member that is up. A member that was down
+  takes the list from any member when it comes back.
+- *Proposed:* two copies of the list are merged record by record. A record
+  present in either copy is kept; "removed" wins over "not removed"; the
+  place in the join order never changes once given. If two boxes are added at
+  the same moment on two halves of a split network and get the same place,
+  the lower id goes first. No box's copy is the master.
+- A box that finds itself marked removed becomes a cluster of one, keeps its
+  own data, and tells its Owner.
+- A box that stops answering stays in the list, shown as not answering, until
+  it returns or an Owner removes it. Nothing expires by itself.
+
+## 5. Joining and leaving
+
+Three ways in. In none of them does a password cross between boxes (#359).
+
+1. **Installed by a member** (#431). The Owner opens "add a machine" on a
+   member; the member installs the blank machine and hands it a membership
+   made for it during the install. The new box arrives joined.
+2. **A new box during its setup** (#398). Setup sees a cluster on the network
+   and offers to join it. *Proposed:* the new box shows a short code; an Owner
+   signed in on a member sees the waiting box and types the code. That proves
+   to each box that the other is the one the Owner means.
+3. **A box already in use.** The same code exchange, with an Owner signed in
+   on both.
+
+Leaving: an Owner removes a box from any member. The others stop accepting
+its certificate at once. Accounts and secrets that were copied to it from
+other boxes are listed for the Owner, since a box that has been taken away
+still holds them (#430).
+
+## 6. What one box may ask another
+
+Read only, and only these:
+
+- its health verdict, version and whether an update is under way;
+- for the cluster page (#429): its jobs and next runs, what is waiting for
+  review, its notices;
+- for the file index (#220): the names and sizes of its files, never their
+  contents;
+- the member list.
+
+What a person sees of this on the cluster page is limited by that person's
+role on the box the data came from. Doing anything on another box (approving
+a result, running a job, changing a setting) happens on that box's own
+dashboard, signed in there.
+
+The exceptions, each started by an Owner and recorded on both boxes: copying
+an account (#430), sharing a secret, keeping a backup on another box (#433),
+and the member list itself.
+
+## 7. The name `pipeos.local` (#428)
+
+- One member answers the name. Each box also answers its own name always.
+- The holder is decided by join order among the boxes that are up. **The
+  holder keeps the name until it goes down**; a box earlier in the order that
+  comes back waits its turn.
+- *Proposed mechanism:* the holder says so to the other members every few
+  seconds over the same mutual-TLS link. When a member has not heard from the
+  holder for a set time, the earliest box in the join order that is up takes
+  the name and announces it on the network. Before a planned restart or an
+  update, the holder hands the name on first (#432).
+- If the network splits, each half ends up with a holder. Nothing is shared
+  beyond the member list, so both halves keep working; when the network
+  heals, the later holder gives the name up.
+- A box that has not joined never answers `pipeos.local` while a cluster on
+  the same network does.
+- How long a phone or laptop keeps the old address is to be measured; the
+  target is that a person waits no more than a stated time (to set in #428).
+
+## 8. Signing in across boxes (#430)
+
+- Accounts belong to a box. An Owner can copy a chosen account to chosen
+  boxes in one action and remove it from all of them.
+- Two Owners at most, per box.
+- When the name moves, a person is talking to a different box. If their
+  account was copied there, they sign in again; if not, the page says which
+  box they were on and links to it by its own name.
+- *Still to design:* what the browser shows about the connection when the
+  name moves between boxes that each have their own certificate authority.
+
+## 9. Versions and updates (#432)
+
+- Boxes one version apart work together fully. The member list and the
+  questions in section 6 carry a format number so that a box can tell.
+- A cluster updates one box at a time, each only when the others are up and
+  healthy. No box directs the order; each checks the member list before it
+  goes, as in the current version.
+- The verdict that keeps or rejects an update on a box is that box's own.
+
+## 10. Size
+
+*Proposed:* designed and tested for up to four boxes on one network, as the
+current version is, and shown as a list. More may work and is not promised.
+
+## 11. From the current version
+
+| | |
+|---|---|
+| Carried | No head box; one cluster per box; nothing copied by itself; services and files per box; a box's own certificate authority as its identity; mutual TLS between members; discovery on the local network; one update at a time. |
+| Changed | One box answers `pipeos.local`, where every box did. A box's certificate is not an administrator. The member list has an order and keeps removals. Joining uses a code, not a password. Clustering is in the core, not something added. |
+| Dropped | Machine roles as part of the core (#214, later). Placing agents on other boxes. Toggling services on several boxes from one page. |
+
+## 12. Questions for Sam
+
+1. **Joining by code** (section 5). Is a short code shown on the new box and
+   typed on a member acceptable for an office, or should it be a QR code
+   scanned by phone as well?
+2. **Size** (section 10). Is four the number to promise?
+3. **Merging the list** (section 4). The rule that a removal always wins
+   means a box removed by mistake has to be joined again. Acceptable?
+4. **Dropped** (section 11). Running a job on another box from one page, and
+   switching a service on several boxes at once, exist today. Both are left
+   out of the first release. Agreed?
