@@ -1,0 +1,21 @@
+name: ci-next
+
+# Checks for the next version. Runs on pull requests into `next` only; the
+# current version's CI lives on `main` and is not touched by this file.
+on:
+  pull_request:
+    branches: ["next"]
+
+concurrency:
+  group: ci-next-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: sh scripts/ci.sh
