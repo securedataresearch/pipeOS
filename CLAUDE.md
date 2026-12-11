@@ -23,8 +23,12 @@ belongs to the whole repository, not to a branch.
 - Changes arrive by pull request into `next`, one issue at a time.
 - Each "Done when" line of an issue becomes a test in an executable
   `scripts/check-*`; a check proves itself by breaking the thing it guards.
-- **Before every push: `sh scripts/ci.sh`.** It runs every `scripts/check-*`,
-  which is all CI runs.
+- **Before every push: `sh scripts/ci.sh`, and then
+  `taskset -c 0 sh scripts/ci.sh`.** It runs every `scripts/check-*`, which
+  is all CI runs. The second run is on one CPU because GitHub's builder is a
+  small machine: on 2026-12-11 a test that passed here every time failed
+  there, on a race only a slow machine loses. A failed run on GitHub costs
+  money and power; a push goes up only when both runs pass here.
 - A build fetches nothing. A new outside library needs its source in
   `vendor/` and a row with a reason in `docs/libraries.md`
   (`scripts/check-libraries`).
