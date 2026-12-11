@@ -1,0 +1,4 @@
+# Alpine's own package tool, as one program that needs nothing installed.
+# scripts/lock-packages uses it to work out what image/packages resolves to.
+# It is downloaded from this address and refused unless it has this checksum.
+a29b3998d0c6e12203ec3dcb77c7341560ba378395c8d7b109273bd11a9d3ade  https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/apk-tools-static-3.0.12-r0.apk

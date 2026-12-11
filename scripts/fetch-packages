@@ -1,0 +1,48 @@
+#!/bin/sh
+# Download what a lock file names, and refuse anything that differs.
+#
+#   scripts/fetch-packages LOCK DEST
+#
+# LOCK has one line per file: a SHA-256 checksum, then the address. Lines
+# starting with # are comments. Each file is downloaded into DEST and its
+# checksum compared; one that differs is deleted and the run fails. DEST
+# ends up holding exactly the files the lock names, or the run fails.
+set -eu
+[ $# -eq 2 ] || { echo "usage: scripts/fetch-packages LOCK DEST" >&2; exit 2; }
+lock=$1
+dest=$2
+no() { echo "fetch-packages: refused: $*" >&2; exit 1; }
+[ -r "$lock" ] || no "cannot read $lock"
+mkdir -p "$dest"
+
+t=$(mktemp -d)
+trap 'rm -rf "$t"' EXIT
+grep -v '^[[:space:]]*#' "$lock" | grep -v '^[[:space:]]*$' > "$t/lines" || true
+[ -s "$t/lines" ] || no "$lock names nothing"
+if grep -Evq '^[0-9a-f]{64}  [^[:space:]]+$' "$t/lines"; then
+    no "$lock has a line that is not a checksum, two spaces and an address"
+fi
+sed 's|.*/||' "$t/lines" | sort > "$t/names"
+[ -z "$(uniq -d "$t/names")" ] || no "$lock names $(uniq -d "$t/names" | head -1) twice"
+
+while read -r want url; do
+    name=${url##*/}
+    f=$dest/$name
+    # a file already there with the right checksum is not downloaded again
+    if [ -f "$f" ] && [ "$(sha256sum "$f" | cut -d' ' -f1)" = "$want" ]; then continue; fi
+    rm -f "$f"
+    curl --fail --silent --show-error --location --retry 3 --max-time 600 -o "$f.part" "$url" \
+        || { rm -f "$f.part"; no "could not download $url"; }
+    have=$(sha256sum "$f.part" | cut -d' ' -f1)
+    if [ "$have" != "$want" ]; then
+        rm -f "$f.part"
+        no "$name has checksum $have, and $lock says $want"
+    fi
+    mv "$f.part" "$f"
+done < "$t/lines"
+
+# nothing else may be in DEST: what is there is what the lock names
+find "$dest" -mindepth 1 -maxdepth 1 | sed 's|.*/||' | sort > "$t/there"
+extra=$(comm -13 "$t/names" "$t/there" | head -1)
+[ -z "$extra" ] || no "$dest holds $extra, which $lock does not name"
+echo "fetch-packages: $(wc -l < "$t/names") files in $dest, each with the checksum $lock gives"

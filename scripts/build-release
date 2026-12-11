@@ -10,7 +10,12 @@
 # left by an earlier build. The version number is the tag's, and the programs
 # are told it as they are built.
 #
-# Leaves in OUT: source/ (the export), pipeos and pipeosd, and VERSION.
+# The Alpine packages the image is made from are the ones the tagged
+# commit's image/packages.lock names: each is downloaded and refused unless
+# its checksum is the one in the lock.
+#
+# Leaves in OUT: source/ (the export), packages/ (the locked packages),
+# pipeos and pipeosd, and VERSION.
 #
 # Two options exist for scripts/check-release, which tries this on a scratch
 # repository. A release is made with neither.
@@ -54,6 +59,10 @@ fi
 mkdir -p "$out/source"
 out=$(cd "$out" && pwd)
 git -C "$repo" archive --format=tar "$commit" | tar -x -f - -C "$out/source"
+
+# the locked packages, before anything is built: a release with a package
+# that is not the reviewed one is not a release
+"$out/source/scripts/fetch-packages" "$out/source/image/packages.lock" "$out/packages"
 
 # an empty cargo home and no network: only vendor/ can supply a library
 CARGO_HOME=$(mktemp -d)

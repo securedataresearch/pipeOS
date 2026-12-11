@@ -1,0 +1,54 @@
+#!/bin/sh
+# Work out every Alpine package image/packages resolves to, and write
+# image/packages.lock: one line per package, its SHA-256 and its address.
+#
+#   scripts/lock-packages [CACHE]
+#
+# Run by a person when image/packages changes or when Alpine has replaced a
+# version the lock names. It needs the network and downloads every package
+# (to CACHE, default a scratch directory) to take its checksum. The change
+# to image/packages.lock is what gets reviewed.
+#
+# Alpine's index, and then each package, is checked against Alpine's public
+# keys in image/keys; a package that fails is not locked.
+set -eu
+cd "$(dirname "$0")/.."
+t=$(mktemp -d)
+trap 'rm -rf "$t"' EXIT
+cache=${1:-$t/cache}
+mkdir -p "$cache" "$t/tool" "$t/root"
+
+# the package tool itself, pinned
+scripts/fetch-packages image/apk-tools "$t/tool" >/dev/null
+tar -xzf "$t"/tool/*.apk -C "$t/tool" sbin/apk.static 2>/dev/null
+apk() {
+    "$t/tool/sbin/apk.static" --root "$t/root" --arch x86_64 \
+        --keys-dir "$PWD/image/keys" --repositories-file "$PWD/image/repositories" "$@"
+}
+apk add --initdb --usermode >/dev/null
+apk update >/dev/null
+
+names=$(grep -v '^[[:space:]]*#' image/packages | grep -v '^[[:space:]]*$')
+# shellcheck disable=SC2086  # one argument per package name
+apk fetch --simulate --recursive --url $names > "$t/urls"
+if grep -qv '^https://' "$t/urls"; then
+    echo "lock-packages: the package tool said something that is not an address:" >&2
+    grep -v '^https://' "$t/urls" >&2
+    exit 1
+fi
+
+sort -u "$t/urls" | while read -r url; do
+    f=$cache/${url##*/}
+    [ -f "$f" ] || curl --fail --silent --show-error --location --retry 3 --max-time 600 -o "$f" "$url"
+    # only a package Alpine signed is given a line
+    apk verify "$f" 2>&1 | grep -q ': OK$' || { echo "lock-packages: $f is not signed by a key in image/keys" >&2; exit 1; }
+    echo "$(sha256sum "$f" | cut -d' ' -f1)  $url"
+done > "$t/lock"
+[ "$(wc -l < "$t/lock")" = "$(sort -u "$t/urls" | wc -l)" ] || { echo "lock-packages: not every package was locked" >&2; exit 1; }
+
+{
+    echo "# Written by scripts/lock-packages from image/packages. Do not edit by hand."
+    echo "# Every package the system image is made from: SHA-256, then where it is fetched from."
+    cat "$t/lock"
+} > image/packages.lock
+echo "lock-packages: $(wc -l < "$t/lock") packages locked in image/packages.lock"
