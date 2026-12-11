@@ -48,7 +48,7 @@ read.
 - The slot size is a placeholder. Today's single boot partition is 3.6 GB and
   nobody has measured how full it is (#372). The real size is set once the
   first image is built, with room for the system to double.
-- One stick in use is known to be 31 GB (a comment in today's `grow.sh`). On
+- Shipped boxes use a 32 GB stick. On
   such a stick this layout leaves about 25 GB for data, where today's leaves
   about 27 GB.
 - **Why a slot is a partition and not a file.** If both versions were files on
@@ -62,7 +62,7 @@ read.
 
 ## 4. What is in a slot
 
-*Proposed:* the released file is a read-only compressed filesystem image
+The released file is a read-only compressed filesystem image
 (squashfs) of the complete installed system: kernel, start-up image, kernel
 modules, every package, and pipeOS's own code. A detached signature is
 released beside it (#360). The installer writes the file's bytes to the slot
@@ -155,7 +155,7 @@ Getting back needs a restart, and three things provide one:
   is fed only while the box is healthy.
 - The health check has a deadline; missing it is a fail.
 
-*Proposed:* one try per update. A version that fails once is not tried again
+One try per update. A version that fails once is not tried again
 until the Owner asks.
 
 ### Going back by button (#377)
@@ -233,15 +233,13 @@ What it does, however it was started:
 
 Three ways to start it:
 
-- **From a workstation**, to make the first stick: the release includes a
-  small bootable installer image that is written to any stick with an ordinary
-  tool; started in the machine, it installs onto a second stick. *Proposed
-  simpler path for the first release:* a script that runs on a Linux
-  workstation and writes the stick directly, as `scripts/70-flash.sh` does
-  today, using the same installer program.
+- **From a bootable installer**, to make the first stick: the release
+  includes a small installer image that anyone can write to a stick with an
+  ordinary tool. Started in the machine, it installs onto a second, blank
+  stick. No Linux workstation is needed.
 - **From a running box**: put a blank stick in a spare port and choose "make
-  a stick" on the dashboard. *Proposed;* it is nearly free once the installer
-  is in the image, and it is how a replacement stick would be made on site.
+  a stick" on the dashboard. In the first release; it is how a spare or a
+  replacement stick is made on site.
 - **Over the network** (#431): the new machine starts the same image from a
   member, runs the same installer against the blank stick in it, and fetches
   the image from that member. Phase 4.
@@ -320,18 +318,17 @@ after the write may leave saves unprotected (#415), "rolled back" logged when no
 was (#406), a box reinstalling daily (#414), a save that saved nothing (#419).
 Each still gets a test in the new code, per the plan's rule 5.
 
-## 12. Questions for Sam
+## 12. Decided (2026-12-10)
 
-1. **The image as the system** (section 4). This drops Alpine's
-   install-packages-at-start-up way of running, which is what "diskless
-   Alpine" has meant for pipeOS so far. I think it is the right trade for
-   updates an office can trust, but it is the decision in this document that
-   is hardest to undo. Agreed?
-2. **"Make a stick" from the dashboard** (section 8). In the first release, or
-   later?
-3. **The first stick** (section 8). A script on a Linux workstation, as today,
-   or a bootable installer anyone can write with an ordinary tool? The second
-   matters once someone other than you makes sticks.
-4. **One try per update** (section 5). Or should a version that failed be
-   tried a second time before the box gives up on it?
-5. **Stick size.** Is 32 GB the size you intend to ship, or larger?
+Sam, by answering questions on this draft.
+
+1. **The system is one image** (section 4). Each slot holds one read-only
+   image of the whole installed system, built by CI. Installing packages at
+   start-up is dropped.
+2. **The first stick is made with a bootable installer** (section 8), not a
+   workstation script.
+3. **"Make a stick" from the dashboard** is in the first release.
+4. **One try per update** (section 5).
+5. **Shipped sticks are 32 GB.**
+6. The in-memory working set stays, rebuilt with #413 fixed (confirmed; see
+   `docs/core.md`).
