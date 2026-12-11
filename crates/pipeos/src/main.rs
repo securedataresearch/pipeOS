@@ -35,7 +35,7 @@ fn main() -> ExitCode {
     }
     match command.as_deref() {
         Some("version") => {
-            println!("pipeos {}", env!("CARGO_PKG_VERSION"));
+            println!("pipeos {}", release::Version::built_as_text());
             match door::ask(&socket, &Request::Version {}) {
                 Ok(Response::Version { version }) => println!("pipeosd {version}"),
                 Ok(other) => return unexpected(other),

@@ -9,6 +9,7 @@ publish.workspace = true
 
 [dependencies]
 door.workspace = true
+release.workspace = true
 libc.workspace = true
 
 [lints]

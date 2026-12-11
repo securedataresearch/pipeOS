@@ -1,0 +1,11 @@
+[package]
+name = "release"
+description = "What a release is called: its version number, and how two are compared"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true

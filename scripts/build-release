@@ -1,0 +1,77 @@
+#!/bin/sh
+# Build a release from its tag, and from nothing else.
+#
+#   scripts/build-release TAG OUT
+#
+# TAG is a release tag, `v2027.03` or `v2027.03.1`, on a commit that is on
+# the release branch (`next`). The tagged commit is exported into OUT/source
+# and built there, so a file that is not in that commit cannot be in the
+# release: not an uncommitted change, not an untracked file, not something
+# left by an earlier build. The version number is the tag's, and the programs
+# are told it as they are built.
+#
+# Leaves in OUT: source/ (the export), pipeos and pipeosd, and VERSION.
+#
+# Two options exist for scripts/check-release, which tries this on a scratch
+# repository. A release is made with neither.
+#   --repo DIR     the repository to read the tag from (default: this one)
+#   --branch REF   the release branch (default: refs/remotes/origin/next)
+set -eu
+
+repo=$(cd "$(dirname "$0")/.." && pwd)
+branch=refs/remotes/origin/next
+tag=
+out=
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --repo) repo=$2; shift 2 ;;
+        --branch) branch=$2; shift 2 ;;
+        -*) echo "build-release: unknown option $1" >&2; exit 2 ;;
+        *) if [ -z "$tag" ]; then tag=$1; elif [ -z "$out" ]; then out=$1
+           else echo "build-release: unexpected argument $1" >&2; exit 2; fi
+           shift ;;
+    esac
+done
+if [ -z "$tag" ] || [ -z "$out" ]; then echo "usage: scripts/build-release TAG OUT" >&2; exit 2; fi
+no() { echo "build-release: refused: $*" >&2; exit 1; }
+
+# the tag is the version: year.month, and a fix adds a third number from 1.
+# crates/release reads the same form, and each version has one spelling.
+echo "$tag" | grep -Eq '^v[2-9][0-9]{3}\.(0[1-9]|1[0-2])(\.[1-9][0-9]{0,3})?$' \
+    || no "'$tag' is not a release tag (expected v2027.03 or v2027.03.1)"
+version=${tag#v}
+
+commit=$(git -C "$repo" rev-parse -q --verify "refs/tags/$tag^{commit}") \
+    || no "there is no tag '$tag' in $repo"
+git -C "$repo" rev-parse -q --verify "$branch^{commit}" >/dev/null \
+    || no "the release branch $branch is not known here"
+git -C "$repo" merge-base --is-ancestor "$commit" "$branch" \
+    || no "tag '$tag' is on a commit that is not on the release branch ($branch)"
+
+if [ -e "$out" ] && [ -n "$(ls -A "$out" 2>/dev/null)" ]; then
+    no "$out already has something in it"
+fi
+mkdir -p "$out/source"
+out=$(cd "$out" && pwd)
+git -C "$repo" archive --format=tar "$commit" | tar -x -f - -C "$out/source"
+
+# an empty cargo home and no network: only vendor/ can supply a library
+CARGO_HOME=$(mktemp -d)
+trap 'rm -rf "$CARGO_HOME"' EXIT
+export CARGO_HOME
+export CARGO_NET_OFFLINE=true
+export CARGO_TARGET_DIR="$out/target"
+export PIPEOS_VERSION="$version"
+target=x86_64-unknown-linux-musl
+( cd "$out/source" && cargo build --locked --release --target "$target" )
+
+for bin in pipeos pipeosd; do
+    cp "$out/target/$target/release/$bin" "$out/$bin"
+done
+# the programs must say the version they were built as
+said=$("$out/pipeosd" --version)
+[ "$said" = "pipeosd $version" ] || no "pipeosd says '$said', not 'pipeosd $version'"
+said=$("$out/pipeos" --socket "$out/no-such-socket" version | head -1)
+[ "$said" = "pipeos $version" ] || no "pipeos says '$said', not 'pipeos $version'"
+echo "$version" > "$out/VERSION"
+echo "build-release: $version built from $commit into $out"

@@ -1,0 +1,91 @@
+#!/bin/sh
+# A release is built from its tag and from nothing else, and carries the
+# tag's version number. (#380: "A release cannot be published from a branch
+# or from a tree with uncommitted changes"; "The image contains only files
+# that are in the tagged commit"; "A box decides whether it is up to date by
+# comparing version numbers" — the comparing itself is tested in
+# crates/release.)
+#
+# Tried on a scratch repository made from the files here, so the tags and the
+# mess it makes never touch this one.
+set -eu
+cd "$(dirname "$0")/.."
+here=$PWD
+t=$(mktemp -d)
+trap 'rm -rf "$t"' EXIT
+
+n=0; fail=0
+row() { n=$((n + 1)); if [ "$2" = ok ]; then echo "PASS $n $1"; else echo "FAIL $n $1"; fail=1; fi; }
+build() { "$here/scripts/build-release" --repo "$t/repo" --branch refs/heads/next "$@"; }
+refused() { # refused OUT-NAME TAG WORDS: the build fails, says WORDS, builds nothing
+    if build "$2" "$t/$1" >"$t/$1.log" 2>&1; then return 1; fi
+    grep -q "$3" "$t/$1.log" && [ ! -e "$t/$1/pipeos" ]
+}
+
+# the scratch repository: every file here that git would take, as one commit
+mkdir "$t/repo"
+git ls-files -z --cached --others --exclude-standard | tar --null -T - -c -f - | tar -x -f - -C "$t/repo"
+g() { git -C "$t/repo" -c user.name=check -c user.email=check@invalid -c init.defaultBranch=next "$@"; }
+g init -q
+g checkout -q -b next 2>/dev/null || true
+g add -A
+g commit -q -m "the release"
+g tag v2027.03
+# tags that are not versions, on the same commit
+for bad in v2027.3 2027.03 v2027.13 v2027.03.0 v27.03 release-1; do g tag "$bad"; done
+# a commit that is not on the release branch, with a tag that looks right
+g checkout -q -b side
+echo "not reviewed" > "$t/repo/side.txt"
+g add side.txt
+g commit -q -m "a commit off the release branch"
+g tag v2027.04
+g checkout -q next
+# and a mess in the tree: a changed file that would not even build, and a
+# file git has never seen
+echo "this is not Rust" >> "$t/repo/crates/pipeos/src/main.rs"
+echo "left lying about" > "$t/repo/stray.txt"
+
+if build v2027.03 "$t/out" >"$t/out.log" 2>&1; then r=ok; else r=no; cat "$t/out.log"; fi
+row "a tag on the release branch is built" "$r"
+
+[ "$("$t/out/pipeosd" --version 2>&1)" = "pipeosd 2027.03" ] \
+    && [ "$("$t/out/pipeos" --socket "$t/none" version 2>&1 | head -1)" = "pipeos 2027.03" ] \
+    && [ "$(cat "$t/out/VERSION")" = "2027.03" ] && r=ok || r=no
+row "both programs say the tag's version" "$r"
+
+( cd "$t/out/source" && find . ! -type d | sed 's|^\./||' | sort ) > "$t/built-from"
+g ls-tree -r --name-only v2027.03 | sort > "$t/in-commit"
+cmp -s "$t/built-from" "$t/in-commit" && r=ok || r=no
+row "what was built from is the tagged commit's files: no more, no fewer" "$r"
+
+g --work-tree="$t/out/source" diff --quiet v2027.03 -- && r=ok || r=no
+row "and each has the tagged commit's content" "$r"
+
+[ ! -e "$t/out/source/stray.txt" ] && ! grep -q "this is not Rust" "$t/out/source/crates/pipeos/src/main.rs" && r=ok || r=no
+row "an uncommitted change and an untracked file are not in it" "$r"
+
+refused side v2027.04 "not on the release branch" && r=ok || r=no
+row "a tag on a commit that is not on the release branch is refused" "$r"
+
+r=ok
+for bad in v2027.3 2027.03 v2027.13 v2027.03.0 v27.03 release-1; do
+    refused "bad-$bad" "$bad" "not a release tag" || { r=no; echo "  $bad was not refused"; }
+done
+row "a tag that is not a version number is refused" "$r"
+
+refused branch next "not a release tag" && refused nosuch v2031.01 "no tag" && r=ok || r=no
+row "a branch name, or a tag that does not exist, is refused" "$r"
+
+before=$(cat "$t/out/VERSION"; ls "$t/out")
+if build v2027.03 "$t/out" >"$t/again.log" 2>&1; then r=no
+elif grep -q "already has something in it" "$t/again.log" && [ "$before" = "$(cat "$t/out/VERSION"; ls "$t/out")" ]; then r=ok
+else r=no; fi
+row "a build directory that is not empty is refused" "$r"
+
+target=x86_64-unknown-linux-musl
+CARGO_NET_OFFLINE=true cargo build --locked --release --target "$target" >/dev/null 2>&1
+[ "$("target/$target/release/pipeosd" --version)" = "pipeosd unreleased" ] && r=ok || r=no
+row "a build that is not from a tag calls itself unreleased" "$r"
+
+echo "$n rows run"
+exit "$fail"

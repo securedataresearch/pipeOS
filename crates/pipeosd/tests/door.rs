@@ -87,7 +87,7 @@ fn the_allowed_user_is_answered() {
     assert_eq!(
         door::ask(&daemon.socket, &Request::Version {}).unwrap(),
         Response::Version {
-            version: env!("CARGO_PKG_VERSION").into()
+            version: release::Version::built_as_text()
         }
     );
 }
