@@ -272,17 +272,39 @@ Stated plainly, because the decision was made knowing some of it and not all:
 
 ## 10. Not yet known
 
-To be tried in a VM (I can do these on the workstation):
+Tried in a VM on 2026-12-10 (QEMU with UEFI firmware, Debian's GRUB 2.12,
+Alpine 3.24 kernels, a toy system in each slot; the disk attached once as a
+plain disk and once as a USB stick):
 
-- [ ] That GRUB reads a kernel out of a squashfs image written straight to a
-      partition, and with which compression.
-- [ ] That Alpine's start-up image can mount that image read-only with a
-      memory layer on top, or how much of a custom one is needed.
-- [ ] That GRUB saves its settings file on the FAT partition under UEFI.
-- [ ] How large the image is, to set the slot size.
+- [x] GRUB reads the kernel and start-up image out of a squashfs image
+      written straight to a partition. It works with xz, gzip and lzo
+      compression. **It does not work with zstd or lz4**: GRUB reports an
+      unknown filesystem. The image is built with xz.
+- [x] Alpine's own start-up image mounts the slot read-only with a memory
+      layer on top (`overlaytmpfs=yes`). Two limits were found:
+      it cannot find the slot by partition ID, only by device name; and the
+      start-up image Alpine publishes for network boot has no USB disk
+      driver. The release build therefore makes its own start-up image, with
+      the disk driver in it and a small change to find the slot by ID.
+      Finding it by device name is not good enough: with two sticks in a
+      machine the names are not fixed.
+- [x] GRUB reads and saves its settings file on the FAT partition under
+      UEFI, on a plain disk and on a USB disk.
+- [x] Try once, healthy: the new slot starts, marks itself good, and is the
+      slot started from then on.
+- [x] Try once, broken on purpose (the system panics): the box restarts by
+      itself into the old slot.
+- [x] Settings file filled with garbage: GRUB starts slot A.
+
+Still to be tried in a VM:
+
+- [ ] How large the real image is, to set the slot size. (The toy image with
+      Alpine's full hardware kernel and every module is 140 MB.)
 - [ ] How much memory the running system takes compared with today's.
-- [ ] Steps 1 to 8 of an update, with a version that is broken on purpose
-      (this is Milestone A).
+- [ ] The second copy of the settings on the data volume, and the repair
+      when the two disagree.
+- [ ] A hang, as opposed to a panic: the watchdog path.
+- [ ] The whole of an update, steps 1 to 8, with real images (Milestone A).
 
 To be measured on an M920q (#404; needs Sam's hands):
 
