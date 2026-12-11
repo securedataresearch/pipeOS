@@ -313,3 +313,58 @@ Sam, by answering questions.
       rewrite.
     - One M920q has its firmware settings and TPM checked now; the other
       three are checked when the first image exists (#404).
+
+## 9. Cryptography: post-quantum from the first release
+
+Decided 2026-12-11 by Sam, except lines marked *proposed* or *to check*.
+
+**The rule.** Everything pipeOS designs is hybrid post-quantum from the first
+release: a classical algorithm and a post-quantum one together, so the result
+is never weaker than the classical one alone. Classical-only is refused
+between our own components. Where a part we do not control cannot comply, it
+is in the list of exceptions below, with what it exposes and what would
+remove it.
+
+| Use | What is used |
+|---|---|
+| Release signatures: the image, the version list, add-on bundles (#360) | Two signatures, Ed25519 and ML-DSA-87. Both must verify. The image carries both public keys from the first build. |
+| The link between boxes (#359) | Hybrid key exchange, and post-quantum certificates (ML-DSA-87). A peer that offers classical only is refused. |
+| Browser to dashboard | Hybrid key exchange (X25519 with ML-KEM-768), which current browsers use when the server offers it. The certificate is classical; see the exceptions. |
+| The vault, saved state and backups (#439, #243) | Symmetric encryption with 256-bit keys, in an authenticated mode. A backup that must be encrypted to a public key uses a hybrid scheme. |
+
+- **Strength.** The highest level (ML-KEM-1024, ML-DSA-87) wherever both
+  ends are ours; the level browsers use (ML-KEM-768) where a browser is the
+  other end.
+- **Key exchange between boxes** is X25519 with ML-KEM-768 until the
+  standard group at the highest level (P-384 with ML-KEM-1024) is confirmed
+  available in the TLS library, and moves up then. *To check.*
+- **Every signed or sealed format carries an algorithm identifier** beside
+  its format number, so an algorithm is replaced by an ordinary update.
+- **One module.** All cryptography in both programs goes through one small
+  module of the workspace (#436). Behind it is aws-lc, through the Rust TLS
+  library. It is C code, and the one stated exception to "the whole core is
+  Rust": no Rust implementation of ML-KEM and ML-DSA has had an independent
+  review (RustCrypto's says so itself; libcrux verifies only parts of ML-DSA
+  and had a flaw in signature checking in 2026, RUSTSEC-2026-0077). The
+  choice is looked at again at each release. No Rust replacement is being
+  built by us.
+- **Release keys.** The Ed25519 key is on a hardware key and cannot be
+  copied off it. The ML-DSA key is an encrypted file on the build machine,
+  unlocked for each release. Both signatures are required, so neither key
+  alone can sign a release.
+
+*To check before this is relied on:* that ML-DSA certificates are a stable
+feature of the TLS library and not behind an "unstable" switch; and how the
+link between boxes stays hybrid for proving identity, since one certificate
+carries one kind of signature. *Proposed:* each box holds an Ed25519 and an
+ML-DSA certificate, and the member list records both.
+
+**Exceptions.** These are also shown on the box, on the "what leaves this
+box" page (#397).
+
+| Exception | Why | What it exposes | Removed when |
+|---|---|---|---|
+| The dashboard's certificate, as a browser sees it | Browsers accept no post-quantum certificates | A future forger could pass as a box to a browser. Recorded traffic stays safe, because the key exchange is hybrid. | Browsers accept them |
+| The M920q's TPM | The chip predates post-quantum TPMs | *To check.* If sealed data is protected by symmetric keys inside the chip, this row is struck. | The TPM specification is read (#439) |
+| Sign-in keys for ssh | No post-quantum signatures in common use | Future impersonation only; ssh's key exchange is already hybrid | OpenSSH ships them |
+| Outside services: the assistant's provider, GitHub | Their servers choose | Whatever they do not protect | They change |
