@@ -188,8 +188,10 @@ settled:*
 | Data science tools | R and Julia; not RStudio |
 | Build tools | a C compiler, `make`, the Rust toolchain |
 
-Still open: the final names and contents of the bundles, and whether Julia
-is packaged for Alpine, which has not been checked.
+Still open: the final names and contents of the bundles. Checked 2026-12-11
+against Alpine 3.24's package index: R is packaged (in `community`) and
+Julia is not, so a Julia in the data science bundle would have to come from
+somewhere else, which is not decided.
 
 - **Go with streaming:** `chromium`, `chromium-swiftshader`, `ffmpeg`, `xvfb`, the
   fonts, `intel-media-driver`, `libva`, `libva-utils`, `mesa-vulkan-intel`.
