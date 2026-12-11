@@ -51,7 +51,7 @@ One record per box:
 |---|---|
 | id | the box's permanent id |
 | name | the name its Owner gave it |
-| authority | the fingerprint of the box's certificate authority |
+| authority | the fingerprints of the box's certificate authority, one for its Ed25519 certificates and one for its ML-DSA-87 certificates (`docs/core.md` section 9) |
 | joined | the box's place in the join order: 1 for the box the cluster started on, then 2, 3, … |
 | removed | set when an Owner removes the box; the record is kept so the removal cannot be undone by an old copy of the list |
 
@@ -149,8 +149,10 @@ and the member list itself.
   link, and kept in that member's vault. Any member can then sign for a new
   one, and losing any box loses nothing. This key is the one secret members
   share, a stated exception to "only the member list is shared".
-- *Still to design:* what happens to the cluster authority when a box is
-  removed, since a removed box still holds the key.
+- **Removing a box replaces the cluster authority**, since the removed box
+  still holds the old key. The remaining boxes make a new one and get new
+  certificates for the name by themselves. Each person's device is asked to
+  trust the new authority the next time it visits.
 
 ## 9. Versions and updates (#432)
 
@@ -203,3 +205,9 @@ Sam, by answering questions.
    box's own authority, and every member signing every other.
 6. **A box whose TPM is off does not finish setup** (`docs/core.md` section
    8), so every member can hold that key sealed.
+7. **Removing a box replaces the cluster authority** (section 8). Not
+   chosen: asking the Owner whether the box was lost or only retired, and
+   keeping the authority after telling the removed box to erase its copy.
+8. **Two certificates per box**, Ed25519 and ML-DSA-87, both recorded in the
+   member list (section 4). The key exchange between boxes is P-384 with
+   ML-KEM-1024.

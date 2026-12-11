@@ -328,16 +328,18 @@ remove it.
 | Use | What is used |
 |---|---|
 | Release signatures: the image, the version list, add-on bundles (#360) | Two signatures, Ed25519 and ML-DSA-87. Both must verify. The image carries both public keys from the first build. |
-| The link between boxes (#359) | Hybrid key exchange, and post-quantum certificates (ML-DSA-87). A peer that offers classical only is refused. |
+| The link between boxes (#359) | Hybrid key exchange (P-384 with ML-KEM-1024). Each box proves who it is twice, with an Ed25519 certificate and an ML-DSA-87 certificate; both must check. A peer that offers classical only is refused. |
 | Browser to dashboard | Hybrid key exchange (X25519 with ML-KEM-768), which current browsers use when the server offers it. The certificate is classical; see the exceptions. |
 | The vault, saved state and backups (#439, #243) | Symmetric encryption with 256-bit keys, in an authenticated mode. A backup that must be encrypted to a public key uses a hybrid scheme. |
 
 - **Strength.** The highest level (ML-KEM-1024, ML-DSA-87) wherever both
   ends are ours; the level browsers use (ML-KEM-768) where a browser is the
   other end.
-- **Key exchange between boxes** is X25519 with ML-KEM-768 until the
-  standard group at the highest level (P-384 with ML-KEM-1024) is confirmed
-  available in the TLS library, and moves up then. *To check.*
+- **Key exchange between boxes** is P-384 with ML-KEM-1024. Checked
+  2026-12-11: the TLS library (rustls) supports that group with aws-lc from
+  version 0.23.49. It is not in the library's default list, so the
+  cryptography module turns it on for the link between boxes and offers
+  nothing else there.
 - **Every signed or sealed format carries an algorithm identifier** beside
   its format number, so an algorithm is replaced by an ordinary update.
 - **One module.** All cryptography in both programs goes through one small
@@ -353,11 +355,15 @@ remove it.
   unlocked for each release. Both signatures are required, so neither key
   alone can sign a release.
 
-*To check before this is relied on:* that ML-DSA certificates are a stable
-feature of the TLS library and not behind an "unstable" switch; and how the
-link between boxes stays hybrid for proving identity, since one certificate
-carries one kind of signature. *Proposed:* each box holds an Ed25519 and an
-ML-DSA certificate, and the member list records both.
+- **Two certificates per box.** One certificate carries one kind of
+  signature, so each box holds an Ed25519 and an ML-DSA-87 certificate. The
+  link is made with one and the other is checked straight after; the member
+  list records both (`docs/cluster.md` section 4).
+- **ML-DSA certificates are a stable part of the TLS library.** Checked
+  2026-12-11: on by default with aws-lc since rustls 0.23.44, for private
+  certificate hierarchies, and ML-DSA-87 is among the signature schemes.
+  Not yet checked by running it: signing and verifying with ML-DSA-87
+  specifically. The library is pinned at 0.23.49 or later (#436).
 
 **Exceptions.** These are also shown on the box, on the "what leaves this
 box" page (#397).
@@ -365,6 +371,15 @@ box" page (#397).
 | Exception | Why | What it exposes | Removed when |
 |---|---|---|---|
 | The dashboard's certificate, as a browser sees it | Browsers accept no post-quantum certificates | A future forger could pass as a box to a browser. Recorded traffic stays safe, because the key exchange is hybrid. | Browsers accept them |
-| The M920q's TPM | The chip predates post-quantum TPMs | *To check.* If sealed data is protected by symmetric keys inside the chip, this row is struck. | The TPM specification is read (#439) |
 | Sign-in keys for ssh | No post-quantum signatures in common use | Future impersonation only; ssh's key exchange is already hybrid | OpenSSH ships them |
 | Outside services: the assistant's provider, GitHub | Their servers choose | Whatever they do not protect | They change |
+
+**The TPM is not an exception.** Checked 2026-12-11 against the TPM 2.0
+reference implementation (`Object_spt.c` in `microsoft/ms-tpm-20-ref`): the
+private part of a sealed object is encrypted with a symmetric key, and
+protected by an HMAC key, both derived inside the chip from the parent key's
+secret seed. The parent's RSA or elliptic-curve key takes no part, so
+breaking that key does not open a sealed vault key. Two limits on that
+statement: it is read from the reference code, not from the specification's
+text or from Intel's firmware TPM itself; and the sealing code must not rely
+on a session whose secrecy rests on the TPM's public key (#439).
