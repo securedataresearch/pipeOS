@@ -1,0 +1,113 @@
+#!/bin/sh
+# Nothing on this branch can reach a box running the current version.
+#
+# Those boxes ask GitHub for the repository's "latest" release and fetch three
+# files from it by name. "Latest" belongs to the whole repository, not to a
+# branch, so a release made from here and marked latest would be offered to
+# every one of them. This check fails when anything outside docs/ and vendor/:
+#
+#   1. creates a GitHub release without both --prerelease and --latest=false;
+#   2. marks a release latest in any other way, or uses a release action
+#      (those mark a release latest unless told otherwise);
+#   3. names one of the three files a current box fetches.
+#
+# It then proves each rule by breaking it in a scratch tree. (README: "Nothing
+# here may reach a box running the current version.")
+# The test rows below hold commands as text; nothing in them is meant to expand.
+# shellcheck disable=SC2016
+set -eu
+cd "$(dirname "$0")/.."
+self=scripts/check-release-channel
+
+# the file names a current box fetches from the latest release
+old_names='SHA256SUMS
+pipeos-repo.tar.gz
+pipeos-usb.img.xz'
+
+# scan DIR: print one line per finding, nothing when clean
+scan() {
+    ( cd "$1"
+      find . -type f ! -path './.git/*' ! -path './vendor/*' ! -path './docs/*' \
+             ! -path './target/*' ! -path "./$self" ! -name '*.md' | sort |
+      while read -r f; do
+          # one logical line per command: join lines that end in a backslash
+          awk -v f="${f#./}" '
+              { line = line $0 }
+              /\\$/ { sub(/\\$/, " ", line); next }
+              {
+                  if (line ~ /gh[ \t]+release[ \t]+create/) {
+                      if (line !~ /--prerelease/) print f ": a release is created without --prerelease"
+                      if (line !~ /--latest=false/) print f ": a release is created without --latest=false"
+                  }
+                  if (line ~ /gh[ \t]+release[ \t]+edit/ && line ~ /--latest/ && line !~ /--latest=false/)
+                      print f ": a release is edited to be latest"
+                  t = line; gsub(/--latest=false/, "", t)
+                  if (t ~ /--latest/ && line !~ /gh[ \t]+release[ \t]+(create|edit)/)
+                      print f ": --latest is used"
+                  if (line ~ /make_latest/ && line !~ /make_latest:[ \t]*["\047]?false/)
+                      print f ": make_latest is not false"
+                  if (line ~ /uses:.*release/) print f ": a release action is used; use gh release create"
+                  line = ""
+              }' "$f"
+          echo "$old_names" | while read -r n; do
+              if grep -qF -- "$n" "$f"; then echo "${f#./}: names $n, a file current boxes fetch"; fi
+          done
+      done )
+}
+
+fail=0
+found=$(scan .)
+if [ -n "$found" ]; then
+    echo "$found" | sed 's/^/check-release-channel: /'
+    fail=1
+fi
+
+# each rule, broken on purpose: the scan must report it
+t=$(mktemp -d)
+trap 'rm -rf "$t"' EXIT
+n=0
+row() { # row NAME EXPECT(clean|caught) CONTENT
+    n=$((n + 1))
+    rm -rf "$t/tree"; mkdir -p "$t/tree/scripts"
+    printf '%s\n' "$3" > "$t/tree/scripts/release"
+    got=clean; [ -z "$(scan "$t/tree")" ] || got=caught
+    if [ "$got" = "$2" ]; then echo "PASS $n $1"; else echo "FAIL $n $1 (expected $2, was $got)"; fail=1; fi
+}
+row "a pre-release that is not latest is allowed" clean \
+    'gh release create "$tag" image.squashfs --prerelease --latest=false'
+row "the same across continued lines is allowed" clean \
+    'gh release create "$tag" image.squashfs \
+    --prerelease \
+    --latest=false'
+row "a release with neither flag is caught" caught \
+    'gh release create "$tag" image.squashfs'
+row "a pre-release without --latest=false is caught" caught \
+    'gh release create "$tag" image.squashfs --prerelease'
+row "a release that is not a pre-release is caught" caught \
+    'gh release create "$tag" image.squashfs --latest=false'
+row "a release marked latest is caught" caught \
+    'gh release create "$tag" image.squashfs --prerelease --latest'
+row "editing a release to be latest is caught" caught \
+    'gh release edit "$tag" --latest'
+row "a release action is caught" caught \
+    '      - uses: softprops/action-gh-release@v2'
+row "make_latest: true is caught" caught \
+    '          make_latest: true'
+i=0
+echo "$old_names" | while read -r name; do
+    i=$((i + 1))
+    rm -rf "$t/tree"; mkdir -p "$t/tree/scripts"
+    echo "cp out \"$name\"" > "$t/tree/scripts/release"
+    if [ -n "$(scan "$t/tree")" ]; then echo "PASS name $i a file named $name is caught"
+    else echo "FAIL name $i a file named $name is not caught"; touch "$t/namefail"; fi
+done
+[ ! -e "$t/namefail" ] || fail=1
+# docs and vendored source may say anything
+rm -rf "$t/tree"; mkdir -p "$t/tree/docs" "$t/tree/vendor/x"
+echo 'gh release create v1 --latest' > "$t/tree/docs/how.md"
+echo 'gh release create v1 --latest' > "$t/tree/vendor/x/release.sh"
+if [ -z "$(scan "$t/tree")" ]; then echo "PASS docs and vendor are not scanned"
+else echo "FAIL docs or vendor were scanned"; fail=1; fi
+
+[ "$fail" -eq 0 ] && echo "check-release-channel: nothing here publishes a release a current box would take"
+exit "$fail"
