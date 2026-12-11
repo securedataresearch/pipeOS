@@ -113,7 +113,7 @@ and the member list itself.
 - The holder is decided by join order among the boxes that are up. **The
   holder keeps the name until it goes down**; a box earlier in the order that
   comes back waits its turn.
-- *Proposed mechanism:* the holder says so to the other members every few
+- The holder says so to the other members every few
   seconds over the same mutual-TLS link. When a member has not heard from the
   holder for a set time, the earliest box in the join order that is up takes
   the name and announces it on the network. Before a planned restart or an
@@ -123,8 +123,10 @@ and the member list itself.
   heals, the later holder gives the name up.
 - A box that has not joined never answers `pipeos.local` while a cluster on
   the same network does.
-- How long a phone or laptop keeps the old address is to be measured; the
-  target is that a person waits no more than a stated time (to set in #428).
+- **The target is under one minute** from the holder going down to the name
+  answering again from another box. How long a phone or laptop keeps the old
+  address is outside the box's control and is to be measured with real
+  devices; the timeouts are set from that measurement.
 
 ## 8. Signing in across boxes (#430)
 
@@ -134,8 +136,14 @@ and the member list itself.
 - When the name moves, a person is talking to a different box. If their
   account was copied there, they sign in again; if not, the page says which
   box they were on and links to it by its own name.
-- *Still to design:* what the browser shows about the connection when the
-  name moves between boxes that each have their own certificate authority.
+- **Members sign each other for the name.** At join, an existing member's
+  authority signs the new box's certificate for `pipeos.local`. A device that
+  has trusted the cluster once then trusts whichever box holds the name, and
+  the browser shows no warning when it moves. No private key leaves a box, so
+  the rule in section 2 holds. Each box's certificate for its own name stays
+  signed by its own authority.
+- *Still to design:* which authority a device is asked to trust, and what
+  happens to the certificates it signed when that box is removed or dies.
 
 ## 9. Versions and updates (#432)
 
@@ -170,3 +178,16 @@ Sam accepted these for now; any of them can be overturned in review.
    by mistake has to be joined again.
 4. **Left out of the first release** (section 11). Running a job on another
    box from one page, and switching a service on several boxes at once.
+
+## 13. Decided (2026-12-11)
+
+Sam, by answering questions.
+
+1. **The takeover mechanism in section 7 is accepted**, with a target of
+   under one minute, to be measured with real phones and laptops (#428).
+2. **Members sign each other's certificate for `pipeos.local`** (section 8,
+   #430). Not chosen: one trust file listing every member's authority, and a
+   key for the name copied to every member.
+3. **Cluster join trust (#359) is in the first release.**
+4. **Clustering is built last** of the four parts of the first release:
+   updates, then the core, then the first hour, then clustering.

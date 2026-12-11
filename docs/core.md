@@ -22,7 +22,7 @@ research and the file's own description, not on a full read of every file.
 | 2 | Review and requests | Results wait for a Reviewer; staff ask for jobs (#389, #390) | new |
 | 3 | Storage share | Inputs read from the office's server, read-only; approved results on the box's own share (#393) | carry |
 | 4 | Users, roles and sign-in | Owner, Reviewer, Viewer; two Owners at most per box; a recovery code (#391) | rebuild |
-| 5 | Secrets vault | Secrets for jobs, kept encrypted | carry |
+| 5 | Secrets vault | Secrets for jobs, kept encrypted; the key is sealed to the machine's TPM (#361) | carry, change how it is sealed |
 | 6 | Usage and spending caps | What the assistant has cost, and a cap that never stops a script job | carry |
 | 7 | Files browser | Look at what is on the box from the dashboard | carry |
 | 8 | Backup | To a USB drive, a folder on the office's server, or a second disk (#243) | carry, re-scoped |
@@ -38,7 +38,7 @@ Built in, and off until the owner turns it on:
 
 | Part | What it is | From today |
 |---|---|---|
-| The assistant | Builds and tests a job from a form; called back when a job breaks (#387, #405). No chat. | rebuild around a provider choice |
+| The assistant | Builds and tests a job from a form; called back when a job breaks (#387, #405). No chat. A box with no assistant chosen works fully; only the form is absent. | rebuild around a provider choice |
 | pipe | Messages to the owner, for owners who use pipe | carry the daemon; drop the agent loop |
 | A terminal | Behind an "advanced" switch (#395) | carry, off by default |
 
@@ -50,7 +50,7 @@ Built in, and off until the owner turns it on:
 | `pipeos-identity` | core, carry | The box's permanent id from its hardware. |
 | `pipeos-firewall` | core, carry | Local network only. |
 | `pipeos-mdns` | core, carry and change | Announces the box's own name; `pipeos.local` by one holder (#428). |
-| `pipeos-vault` | core, carry | |
+| `pipeos-vault` | core, carry and change | Sealed to the TPM, not to values read from the hardware (#361). |
 | `pipeos-nas` | core, carry | The storage share; runs when the share is on. |
 | `pipeos-workspace` | core, carry | Mounts the data volume. |
 | `watchdog` | core, change | Fed only while the box is healthy, so a hang leads to a restart (#375). |
@@ -179,3 +179,52 @@ Sam accepted these for now; any of them can be overturned in review.
    check's report is what an owner sends.
 5. **Other assistants.** `hermes-agent` is gone. The assistant choice is
    Claude, Antigravity or a compatible endpoint (#405).
+
+## 8. Decided (2026-12-11)
+
+Sam, by answering questions.
+
+1. **Build order.** Updates first (#368), then the core (#369), then the
+   first hour (#370), then clustering (#425). A single box is complete before
+   clustering is built.
+2. **Hardware.** The M920q is the only machine pipeOS is shipped on and
+   tested on in the first release (#404). Anything else is best effort.
+3. **The assistant is optional in fact** (#405). Script jobs, schedules,
+   review and the share all work on a box with no assistant chosen. Setup
+   does not ask for one.
+4. **Security in the first release** (#361, #360, #359): secrets encrypted at
+   rest, the assistant and jobs not running as root, signed releases, and
+   cluster join trust.
+5. **Secrets are sealed to the machine's TPM.**
+   - The vault's key is sealed by the TPM and the sealed copy is kept on the
+     stick. The box unlocks its secrets at start-up with nobody present. A
+     stick taken out of the box cannot be opened, even by someone who has
+     seen the machine's label. Today's key is derived from the MAC address
+     and serial number, which a person can read off the machine.
+   - The seal is not tied to how the machine started, so an update or a
+     go-back never locks the vault. Tying it to Secure Boot is a later step,
+     after signed releases (#360).
+   - The recovery phrase stays, and is the way in on a replacement machine
+     or after a TPM is cleared.
+   - *Proposed:* the firmware TPM (Intel PTT) is used; a box whose TPM is off
+     or missing says so in the health check and seals as today, so no box is
+     unable to start; and every secret #361 lists as kept in the clear moves
+     into the vault.
+   - Not verified: that the TPM is on in the four boxes, and that sealing
+     works from a stick-started system. Both are on the M920q list in
+     `docs/boot-and-update.md`, section 10.
+6. **Add-ons** (#399), which shape what the core must leave room for:
+   - An add-on is one signed, read-only bundle on the data volume, with its
+     own data folder. No containers, and no system packages.
+   - Add-ons are released in lockstep with the core: every core release
+     comes with a matching build of every add-on, and an update swaps both.
+   - An update keeps the previous add-on bundle until the next update, so a
+     go-back needs no download.
+   - An add-on runs as its own unprivileged user, writes only its own
+     folder, and opens only the ports it declares. Anything more is a named
+     permission the Owner sees before switching it on.
+   - A bundle is downloaded when the Owner switches the add-on on, or
+     installed from a bundle file on a box with no internet.
+
+Not discussed yet: the visual design (#423), and the packages in section 6
+still to be checked against the rule.
