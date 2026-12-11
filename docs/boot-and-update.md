@@ -33,6 +33,11 @@ read.
   (#376, #378). Going back is a button (#377) and also happens unattended when
   the new version is not healthy (#375).
 - Today's boxes move on new sticks; no stick is converted in place (#384).
+- A release is offered to every box at once. The protection is that updates
+  ask first and that a release can be withdrawn from the signed version list
+  (#382).
+- The M920q is the only machine the promises in this document are measured
+  on (#404).
 
 ## 3. The stick
 
@@ -315,6 +320,15 @@ To be measured on an M920q (#404; needs Sam's hands):
       of GRUB's settings.
 - [ ] How long start-up and an update take from the sticks actually used, and
       the sizes of those sticks.
+- [ ] That the TPM is switched on in each box, and whether it is set to the
+      discrete chip or to Intel PTT ("Security Chip" in the firmware
+      settings).
+- [ ] That a stick-started system can seal a key to the TPM and unseal it
+      after a restart, and what happens to the seal when the stick moves to
+      another M920q (`docs/core.md`, section 8).
+- [ ] The firmware settings to record on each box while it is open: Secure
+      Boot on or off, "after power loss" set to power on, whether a "boot
+      once" choice exists, and the firmware version.
 
 If the firmware will not let GRUB write to the stick, the fallback is the
 firmware's own "start this once" setting, which lives in the machine rather
@@ -354,3 +368,27 @@ Sam, by answering questions on this draft.
 5. **Shipped sticks are 32 GB.**
 6. The in-memory working set stays, rebuilt with #413 fixed (confirmed; see
    `docs/core.md`).
+
+## 13. Decided (2026-12-11)
+
+Sam, by answering questions.
+
+1. **A release is offered to every box at once** (#382). There is one
+   version list. Not chosen: listing a release for the lab's boxes first, and
+   offering it to a growing share of boxes over days. Testing before
+   publishing is #381 and #427.
+2. **A box moves to the next version by importing from its old stick**
+   (#384). The box starts from the new stick with the old one also plugged
+   in. The installer reads the old stick read-only, converts the saved state
+   and copies the data. The old stick is never written, so it is the way
+   back. Not chosen: a backup and restore, and converting at the lab before
+   the visit.
+3. **Every box gets its own new stick** (#384). At a site with several
+   boxes, none is installed over the network during the move.
+4. **Add-ons update with the system** (#399, `docs/core.md` section 8). An
+   update swaps the add-on bundles with the slot and keeps the previous
+   bundles until the next update, so a go-back restores both without a
+   download. *Still to design:* where the two sets of bundles sit on the data
+   volume and how step 8 of an update puts the old set back.
+5. **Updates are built first** of the four parts of the first release.
+6. **The M920q is the only supported machine** in the first release (#404).
