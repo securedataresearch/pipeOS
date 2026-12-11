@@ -135,8 +135,16 @@ pub fn ask(socket: &Path, request: &Request) -> Result<Response, DoorError> {
     let stream = UnixStream::connect(socket)?;
     stream.set_read_timeout(Some(TIMEOUT))?;
     stream.set_write_timeout(Some(TIMEOUT))?;
-    write_frame(&stream, request)?;
-    let line = read_frame(&stream)?;
+    // `pipeosd` may refuse and close before it has read the request: then
+    // the write can fail, and the refusal is still there to be read. The
+    // answer is what the caller came for, so a failed write is reported only
+    // when no answer arrived.
+    let sent = write_frame(&stream, request);
+    let line = match (read_frame(&stream), sent) {
+        (Ok(line), _) => line,
+        (Err(_), Err(not_sent)) => return Err(not_sent),
+        (Err(no_answer), Ok(())) => return Err(no_answer),
+    };
     serde_json::from_slice(&line).map_err(|e| DoorError::Malformed(e.to_string()))
 }
 
@@ -197,5 +205,33 @@ mod tests {
         let mut exact = vec![b'a'; MAX_FRAME - 1];
         exact.push(b'\n');
         assert_eq!(read_frame(exact.as_slice()).unwrap().len(), MAX_FRAME - 1);
+    }
+
+    #[test]
+    fn a_refusal_sent_before_the_request_was_read_is_still_heard() {
+        use std::os::unix::net::UnixListener;
+
+        let dir = std::env::temp_dir().join(format!("door-refusal-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let socket = dir.join("door.sock");
+        let _ = std::fs::remove_file(&socket);
+        let listener = UnixListener::bind(&socket).unwrap();
+        const TIMES: usize = 200;
+        // answers without reading, then closes: what pipeosd does to a
+        // caller it will not serve
+        let server = std::thread::spawn(move || {
+            for stream in listener.incoming().take(TIMES) {
+                let refusal = Response::Refused { reason: "no".into() };
+                write_frame(&stream.unwrap(), &refusal).unwrap();
+            }
+        });
+        // many times, because which side gets there first is a race, and
+        // the answer must be heard either way
+        for _ in 0..TIMES {
+            let answer = ask(&socket, &Request::Version {});
+            assert!(matches!(answer, Ok(Response::Refused { .. })), "{answer:?}");
+        }
+        server.join().unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
