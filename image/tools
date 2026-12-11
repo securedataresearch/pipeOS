@@ -1,0 +1,7 @@
+# Alpine packages the release build runs on the build machine. They are not
+# in the image. Locked in image/tools.lock, by scripts/lock-packages, so that
+# the bytes of a release do not depend on what the build machine has
+# installed.
+
+# packs the system into the one file a slot holds
+squashfs-tools

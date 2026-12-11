@@ -1,0 +1,100 @@
+#!/bin/sh
+# The system image is the locked packages, our two programs and nothing
+# else, and building it twice gives the same file. (#380: "The image
+# contains only files that are in the tagged commit"; "Every input to the
+# build is pinned to a version and checked".)
+#
+# This builds the real image, from the real lock, on a scratch repository.
+# The packages are downloaded once and kept in PIPEOS_PACKAGE_CACHE (default
+# ~/.cache/pipeos/packages); every use compares the checksum again. It needs
+# what scripts/build-release needs for the image step: root, newuidmap or
+# sudo.
+set -eu
+cd "$(dirname "$0")/.."
+here=$PWD
+PIPEOS_PACKAGE_CACHE=${PIPEOS_PACKAGE_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/pipeos/packages}
+export PIPEOS_PACKAGE_CACHE
+t=$(mktemp -d)
+trap 'rm -rf "$t"' EXIT
+
+n=0; fail=0
+row() { n=$((n + 1)); if [ "$2" = ok ]; then echo "PASS $n $1"; else echo "FAIL $n $1"; fail=1; fi; }
+
+# the scratch repository: every file here that git would take, as one commit
+mkdir "$t/repo"
+git ls-files -z --cached --others --exclude-standard | tar --null -T - -c -f - | tar -x -f - -C "$t/repo"
+g() { git -C "$t/repo" -c user.name=check -c user.email=check@invalid -c init.defaultBranch=next "$@"; }
+g init -q
+g checkout -q -b next 2>/dev/null || true
+g add -A
+g commit -q -m "the release"
+g tag v2027.03
+build() { "$here/scripts/build-release" --repo "$t/repo" --branch refs/heads/next v2027.03 "$1"; }
+
+if build "$t/a" >"$t/a.log" 2>&1; then r=ok; else r=no; tail -30 "$t/a.log"; fi
+row "the image is built from a tag" "$r"
+img=$t/a/pipeos-2027.03.squashfs
+[ -s "$img" ] || { echo "check-image: no image to look at"; exit 1; }
+
+# read the image with the locked unsquashfs, not this machine's
+mkdir "$t/tools"
+for p in "$t"/a/tool-packages/*.apk; do tar -xzf "$p" -C "$t/tools" 2>/dev/null; done
+unsq() { "$t/tools/lib/ld-musl-x86_64.so.1" --library-path "$t/tools/lib:$t/tools/usr/lib" "$t/tools/usr/bin/unsquashfs" "$@"; }
+# every entry: type-and-mode, owner/group as numbers, path
+unsq -lln "$img" | awk '$NF ~ /^squashfs-root\// || / -> / {
+        path=$0; sub(/^.*squashfs-root\//, "", path); sub(/ -> .*$/, "", path)
+        print substr($1,1,1), $1, $2, path }' > "$t/entries"
+unsq -q -n -d "$t/x" "$img" usr/bin/pipeos usr/sbin/pipeosd etc/pipeos-release \
+    etc/group etc/apk/world lib/apk/db/installed >/dev/null 2>&1 || true
+
+cmp -s "$t/x/usr/bin/pipeos" "$t/a/pipeos" && cmp -s "$t/x/usr/sbin/pipeosd" "$t/a/pipeosd" && r=ok || r=no
+row "it holds the two programs that were built from the tag" "$r"
+
+[ "$(cat "$t/x/etc/pipeos-release")" = "2027.03" ] && [ "$("$t/x/usr/sbin/pipeosd" --version)" = "pipeosd 2027.03" ] && r=ok || r=no
+row "it carries the tag's version, and the program inside says the same" "$r"
+
+# the packages installed in it are the ones the lock names, each at the
+# locked version: no more, no fewer
+awk '/^P:/{p=substr($0,3)} /^V:/{print p "-" substr($0,3)}' "$t/x/lib/apk/db/installed" | sort > "$t/installed"
+grep -v '^#' image/packages.lock | sed 's|.*/||; s|\.apk$||' | sort > "$t/locked"
+if cmp -s "$t/installed" "$t/locked"; then r=ok; else r=no; diff "$t/installed" "$t/locked" | head -5; fi
+row "the packages installed in it are exactly the locked ones" "$r"
+
+grep -v '^[[:space:]]*#' image/packages | grep -v '^[[:space:]]*$' | sort > "$t/chosen"
+cmp -s "$t/chosen" "$t/x/etc/apk/world" && r=ok || r=no
+row "its own list of packages is image/packages" "$r"
+
+# every file is a locked package's, or ours, or on the short list of files
+# package scripts write; links need no owner
+awk '/^F:/{d=substr($0,3)} /^R:/{print (d==""?"":d"/") substr($0,3)}' "$t/x/lib/apk/db/installed" | sort -u > "$t/owned"
+printf '%s\n' usr/bin/pipeos usr/sbin/pipeosd etc/pipeos-release > "$t/ours"
+strays() { # strays GENERATED-LIST: files nobody accounts for
+    grep -v '^[[:space:]]*#' "$1" | grep -v '^[[:space:]]*$' | sed 's/[.+]/\\&/g; s/\*/[^\/]*/g; s/^/^/; s/$/$/' > "$t/generated.re"
+    awk '$1 == "-" { print $4 }' "$t/entries" | sort | comm -23 - "$t/owned" | grep -v -x -F -f "$t/ours" | grep -v -E -f "$t/generated.re" || true
+}
+found=$(strays image/generated)
+if [ -z "$found" ] && [ "$(awk '$1 == "-"' "$t/entries" | wc -l)" -gt 5000 ]; then r=ok; else r=no; echo "$found" | head -5; fi
+row "every file in it comes from a locked package, from us, or is on the list in image/generated" "$r"
+
+sed '/etc\/apk\/world/d' image/generated > "$t/shorter"
+[ "$(strays "$t/shorter")" = "etc/apk/world" ] && r=ok || r=no
+row "a file that nothing accounts for is found (tried by taking one off the list)" "$r"
+
+# owners and modes are the packages', not the build machine's
+shadow=$(awk -F: '$1 == "shadow" { print $3 }' "$t/x/etc/group")
+awk -v g="$shadow" '$4 == "etc/shadow" && $2 == "-rw-r-----" && $3 == "0/" g { ok++ }
+     $4 == "usr/bin/doas" && $2 == "-rwsr-xr-x" && $3 == "0/0" { ok++ }
+     END { exit ok == 2 ? 0 : 1 }' "$t/entries" && r=ok || r=no
+row "owners and modes are kept: the password file is root and shadow only, doas is setuid root" "$r"
+
+grep -q ' boot/vmlinuz-lts$' "$t/entries" && ! grep -q ' boot/initramfs-lts$' "$t/entries" \
+    && ! grep -q ' var/log/apk.log$' "$t/entries" && r=ok || r=no
+row "it has the kernel, and not the two files that differ from one build to the next" "$r"
+
+first=$(sha256sum "$img" | cut -d' ' -f1)
+rm -rf "$t/a" "$t/x"
+if build "$t/b" >"$t/b.log" 2>&1 && [ "$(sha256sum "$t/b/pipeos-2027.03.squashfs" | cut -d' ' -f1)" = "$first" ]; then r=ok; else r=no; tail -5 "$t/b.log"; fi
+row "built a second time, in another place, it is the same file byte for byte" "$r"
+
+echo "$n rows run; image $first"
+exit "$fail"

@@ -14,23 +14,32 @@
 # commit's image/packages.lock names: each is downloaded and refused unless
 # its checksum is the one in the lock.
 #
-# Leaves in OUT: source/ (the export), packages/ (the locked packages),
-# pipeos and pipeosd, and VERSION.
+# The image, pipeos-<version>.squashfs, is those packages installed into an
+# empty root, with the two programs, packed by scripts/assemble-image. That
+# step installs files with their real owners, so it runs as root: directly,
+# or as root in a user namespace (needs newuidmap), or through sudo.
+#
+# Leaves in OUT: source/ (the export), packages/ and tool-packages/ (the
+# locked packages), pipeos and pipeosd, VERSION, and the image.
 #
 # Two options exist for scripts/check-release, which tries this on a scratch
 # repository. A release is made with neither.
 #   --repo DIR     the repository to read the tag from (default: this one)
 #   --branch REF   the release branch (default: refs/remotes/origin/next)
+#   --no-image     stop after the programs (the check's stand-in packages
+#                  cannot be installed)
 set -eu
 
 repo=$(cd "$(dirname "$0")/.." && pwd)
 branch=refs/remotes/origin/next
 tag=
 out=
+image=yes
 while [ $# -gt 0 ]; do
     case "$1" in
         --repo) repo=$2; shift 2 ;;
         --branch) branch=$2; shift 2 ;;
+        --no-image) image=no; shift ;;
         -*) echo "build-release: unknown option $1" >&2; exit 2 ;;
         *) if [ -z "$tag" ]; then tag=$1; elif [ -z "$out" ]; then out=$1
            else echo "build-release: unexpected argument $1" >&2; exit 2; fi
@@ -63,6 +72,13 @@ git -C "$repo" archive --format=tar "$commit" | tar -x -f - -C "$out/source"
 # the locked packages, before anything is built: a release with a package
 # that is not the reviewed one is not a release
 "$out/source/scripts/fetch-packages" "$out/source/image/packages.lock" "$out/packages"
+if [ "$image" = yes ]; then
+    "$out/source/scripts/fetch-packages" "$out/source/image/tools.lock" "$out/tool-packages"
+    "$out/source/scripts/fetch-packages" "$out/source/image/apk-tools" "$out/apk-tools"
+    tar -xzf "$out"/apk-tools/*.apk -C "$out/apk-tools" sbin/apk.static 2>/dev/null
+    mv "$out/apk-tools/sbin/apk.static" "$out/apk.static"
+    rm -rf "$out/apk-tools"
+fi
 
 # an empty cargo home and no network: only vendor/ can supply a library
 CARGO_HOME=$(mktemp -d)
@@ -71,6 +87,8 @@ export CARGO_HOME
 export CARGO_NET_OFFLINE=true
 export CARGO_TARGET_DIR="$out/target"
 export PIPEOS_VERSION="$version"
+# the programs must not record where on this machine they were built
+export RUSTFLAGS="--remap-path-prefix=$out/source=/pipeos"
 target=x86_64-unknown-linux-musl
 ( cd "$out/source" && cargo build --locked --release --target "$target" )
 
@@ -83,4 +101,27 @@ said=$("$out/pipeosd" --version)
 said=$("$out/pipeos" --socket "$out/no-such-socket" version | head -1)
 [ "$said" = "pipeos $version" ] || no "pipeos says '$said', not 'pipeos $version'"
 echo "$version" > "$out/VERSION"
+
+if [ "$image" = yes ]; then
+    # a user namespace is used only if, inside it, a file can be given
+    # another owner: some systems let the namespace be made and then allow
+    # nothing in it
+    userns_works() {
+        # shellcheck disable=SC2016  # $1 is for the inner shell
+        unshare --map-auto --map-root-user sh -c \
+            'f=$1/owner-probe && : > "$f" && chown 1:1 "$f" && rm -f "$f"' sh "$out" 2>/dev/null
+    }
+    as_root() {
+        if [ "$(id -u)" = 0 ]; then "$@"
+        elif userns_works; then unshare --map-auto --map-root-user "$@"
+        elif sudo -n true 2>/dev/null; then sudo -n "$@"
+        else no "the image step needs root: run as root, install newuidmap (package uidmap), or allow sudo"
+        fi
+    }
+    epoch=$(git -C "$repo" log -1 --format=%ct "$commit")
+    : > "$out/pipeos-$version.squashfs"
+    as_root sh "$out/source/scripts/assemble-image" "$out/source" "$out" "$version" "$epoch" "$out/pipeos-$version.squashfs"
+    [ -s "$out/pipeos-$version.squashfs" ] || no "the image was not written"
+    echo "build-release: image $(sha256sum "$out/pipeos-$version.squashfs" | cut -d' ' -f1)  pipeos-$version.squashfs"
+fi
 echo "build-release: $version built from $commit into $out"

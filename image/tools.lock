@@ -1,0 +1,9 @@
+# Written by scripts/lock-packages from image/tools. Do not edit by hand.
+# Every package the release build runs on the build machine: SHA-256, then where it is fetched from.
+3ad4912ab8ecf5f6236fdb751f88243006b3a8f152684e455b781e16284dd298  https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/lz4-libs-1.10.0-r1.apk
+a7705056c24a8f37bd22eb8cc5a1f7713de7cd06d294baaa34ba148cbc0bbd2a  https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/lzo-2.10-r5.apk
+e142255d0fa397f14318996bc10378093dcc069dc3dd1b6818c8f28a789c21da  https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/musl-1.2.6-r3.apk
+a267a4eafd78492c98978bb8d919f6047444cde0e938d3e7ea0383cf2b5e4fd0  https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/squashfs-tools-4.7.5-r0.apk
+5cd1ac132a17db86562fa5858331739d54e07186981595dd7e878e25f9f7af2c  https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/xz-libs-5.8.5-r0.apk
+7b05bc778b8b25cd880835b40114182bd4d1581717504d0129c810c0a14291cb  https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/zlib-1.4-r0.apk
+69243fd7b0633f20fee47ccf566ecfe2802a7a9d18700f10abc54aa8060774ab  https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/zstd-libs-1.6.0-r1.apk

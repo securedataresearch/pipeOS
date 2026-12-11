@@ -1,0 +1,56 @@
+#!/bin/sh
+# Make the system image from packages and programs already fetched and built.
+# Run by scripts/build-release, as root or as root inside a user namespace:
+# packages are installed with their real owners and modes, and that needs
+# root. Nothing here reads the network.
+#
+#   scripts/assemble-image SOURCE OUT VERSION EPOCH IMAGE
+#
+# SOURCE is the exported tagged commit. OUT holds packages/ (the image's
+# packages), tool-packages/ (the build's own tools), apk.static, pipeos and
+# pipeosd. IMAGE is the file to write; it must exist already, so that it
+# stays owned by whoever asked. Every file in the image is given the time
+# EPOCH, which is the tagged commit's.
+set -eu
+[ $# -eq 5 ] || { echo "usage: scripts/assemble-image SOURCE OUT VERSION EPOCH IMAGE" >&2; exit 2; }
+source=$1 out=$2 version=$3 epoch=$4 image=$5
+[ "$(id -u)" = 0 ] || { echo "assemble-image: must run as root, or as root in a user namespace" >&2; exit 1; }
+[ -f "$image" ] || { echo "assemble-image: $image must exist before this runs" >&2; exit 1; }
+
+work=$out/assemble
+rm -rf "$work"
+mkdir -p "$work/root" "$work/tools"
+trap 'rm -rf "$work"' EXIT
+
+install_into() { # install_into ROOT PACKAGE-DIR: every package there, nothing else
+    "$out/apk.static" --root "$1" --arch x86_64 --keys-dir "$source/image/keys" \
+        --repositories-file /dev/null --no-network --no-cache \
+        add --initdb "$2"/*.apk > "$work/apk.log" 2>&1 \
+        || { cat "$work/apk.log" >&2; echo "assemble-image: installing into $1 failed" >&2; exit 1; }
+}
+install_into "$work/tools" "$out/tool-packages"
+install_into "$work/root" "$out/packages"
+root=$work/root
+
+# what the package tool leaves that depends on when or how it ran
+rm -f "$root/var/log/apk.log"
+# Alpine's own start-up image: built by a package script, different on every
+# run, and not the one a box starts from. The release build makes its own.
+rm -f "$root/boot/initramfs-lts"
+# the list of what is installed, as names: the tool records each package by
+# the checksum of the file it came from, which nothing later needs
+grep -v '^[[:space:]]*#' "$source/image/packages" | grep -v '^[[:space:]]*$' | sort > "$root/etc/apk/world"
+
+# our own two programs, and the version they and the image carry
+install -m 0755 -o 0 -g 0 "$out/pipeos" "$root/usr/bin/pipeos"
+install -m 0755 -o 0 -g 0 "$out/pipeosd" "$root/usr/sbin/pipeosd"
+echo "$version" > "$root/etc/pipeos-release"
+chmod 0644 "$root/etc/pipeos-release"
+
+# packed by the locked mksquashfs, run through its own loader and libraries,
+# so that the build machine's copy is never used. xz, because GRUB reads it.
+tools=$work/tools
+"$tools/lib/ld-musl-x86_64.so.1" --library-path "$tools/lib:$tools/usr/lib" \
+    "$tools/usr/bin/mksquashfs" "$root" "$image" -comp xz -noappend -no-progress \
+    -all-time "$epoch" -mkfs-time "$epoch" > "$work/mksquashfs.log" 2>&1 \
+    || { cat "$work/mksquashfs.log" >&2; echo "assemble-image: packing failed" >&2; exit 1; }
