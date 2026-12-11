@@ -1,0 +1,35 @@
+#!/bin/sh
+# Every outside library is listed in docs/libraries.md with a reason, is in
+# vendor/, and is pinned by Cargo.lock; and nothing is in one of those three
+# places without being in the other two. (#436: "A written list names every
+# outside library with the reason it is allowed; CI fails on one that is not
+# listed.")
+set -eu
+cd "$(dirname "$0")/.."
+t=$(mktemp -d)
+trap 'rm -rf "$t"' EXIT
+
+# rows of the table: | `name` | used by | runs on the box | why |
+awk -F'|' '/^\| `/ { n=$2; gsub(/[ `]/, "", n); w=$5; gsub(/^ +| +$/, "", w); print n "\t" w }' docs/libraries.md > "$t/rows"
+cut -f1 "$t/rows" | sort > "$t/listed"
+# packages that come from outside: the ones Cargo.lock gives a source for
+awk '/^\[\[package\]\]/ { name="" } /^name = / { gsub(/"/, "", $3); name=$3 } /^source = / { print name }' Cargo.lock | sort -u > "$t/locked"
+ls vendor | sort > "$t/vendored"
+
+fail=0
+say() { echo "check-libraries: $*"; fail=1; }
+[ -s "$t/listed" ] || say "docs/libraries.md lists nothing"
+[ "$(sort -u "$t/listed" | wc -l)" = "$(wc -l < "$t/listed")" ] || say "a library is listed twice"
+for n in $(comm -13 "$t/listed" "$t/locked"); do say "$n is in Cargo.lock and not in docs/libraries.md"; done
+for n in $(comm -23 "$t/listed" "$t/locked"); do say "$n is in docs/libraries.md and not in Cargo.lock"; done
+for n in $(comm -13 "$t/locked" "$t/vendored"); do say "$n is in vendor/ and not in Cargo.lock"; done
+for n in $(comm -23 "$t/locked" "$t/vendored"); do say "$n is in Cargo.lock and not in vendor/"; done
+while IFS="$(printf '\t')" read -r n why; do
+    [ "${#why}" -ge 20 ] || say "$n has no reason in docs/libraries.md"
+done < "$t/rows"
+# the build must not be able to fetch anything
+grep -q 'replace-with = "vendored-sources"' .cargo/config.toml || say ".cargo/config.toml does not send crates.io to vendor/"
+grep -q '^offline = true' .cargo/config.toml || say ".cargo/config.toml does not set offline"
+
+[ "$fail" -eq 0 ] && echo "check-libraries: $(wc -l < "$t/listed") libraries, each listed, vendored and pinned"
+exit "$fail"

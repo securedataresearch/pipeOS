@@ -1,0 +1,62 @@
+#!/bin/sh
+# The two programs, end to end, as built for the box: pipeos asks pipeosd
+# through the door and prints the answer; a user who is not the allowed one
+# is refused; with no pipeosd, pipeos says so and fails. (#436: "The
+# unprivileged program cannot do a privileged action except by asking the
+# privileged one, and each thing it may ask is listed and tested.")
+set -eu
+cd "$(dirname "$0")/.."
+target=x86_64-unknown-linux-musl
+CARGO_NET_OFFLINE=true cargo build --locked --release --target "$target" >/dev/null 2>&1
+bin=$PWD/target/$target/release
+t=$(mktemp -d)
+pid=
+trap '[ -z "$pid" ] || kill "$pid" 2>/dev/null; rm -rf "$t"' EXIT
+mkdir -p "$t/sys/class/dmi/id"
+printf 'ThinkCentre M920q\n' > "$t/sys/class/dmi/id/product_name"
+printf 'MJ0TEST1\n' > "$t/sys/class/dmi/id/product_serial"
+printf 'M1UKT77A\n' > "$t/sys/class/dmi/id/bios_version"
+
+n=0; fail=0
+row() { n=$((n + 1)); if [ "$2" = ok ]; then echo "PASS $n $1"; else echo "FAIL $n $1"; fail=1; fi; }
+start() { # start UID
+    "$bin/pipeosd" --allow-uid "$1" --socket "$t/door.sock" --sys-root "$t/sys" 2>"$t/daemon.log" &
+    pid=$!
+    i=0
+    until "$bin/pipeos" --socket "$t/door.sock" version 2>/dev/null | grep -q '^pipeosd [0-9]\|^pipeos [0-9]' && [ -S "$t/door.sock" ]; do
+        i=$((i + 1)); [ "$i" -lt 100 ] || { echo "check-door: pipeosd did not start"; cat "$t/daemon.log"; exit 1; }
+        sleep 0.05
+    done
+}
+stop() { kill "$pid" 2>/dev/null || true; wait "$pid" 2>/dev/null || true; pid=; }
+
+out=$("$bin/pipeos" --socket "$t/door.sock" hardware 2>&1) && rc=0 || rc=$?
+[ "$rc" = 1 ] && echo "$out" | grep -q 'pipeosd not reached' && r=ok || r=no
+row "with no pipeosd, pipeos says it was not reached and fails" "$r"
+
+start "$(id -u)"
+out=$("$bin/pipeos" --socket "$t/door.sock" hardware 2>&1) && rc=0 || rc=$?
+want='model     ThinkCentre M920q
+serial    MJ0TEST1
+firmware  M1UKT77A'
+[ "$rc" = 0 ] && [ "$out" = "$want" ] && r=ok || r=no
+row "the allowed user asks for the hardware facts and gets them" "$r"
+out=$("$bin/pipeos" --socket "$t/door.sock" version 2>&1)
+echo "$out" | grep -q '^pipeos ' && echo "$out" | grep -q '^pipeosd ' && r=ok || r=no
+row "version reports both programs" "$r"
+stop
+
+start "$(($(id -u) + 1))"
+out=$("$bin/pipeos" --socket "$t/door.sock" hardware 2>&1) && rc=0 || rc=$?
+[ "$rc" = 1 ] && echo "$out" | grep -q 'refused: this user may not ask' && ! echo "$out" | grep -q MJ0TEST1 && r=ok || r=no
+row "a user who is not the allowed one is refused and learns nothing" "$r"
+grep -q "refused user $(id -u)" "$t/daemon.log" && r=ok || r=no
+row "pipeosd records whom it refused" "$r"
+stop
+
+"$bin/pipeos" bogus >/dev/null 2>&1 && rc=0 || rc=$?
+[ "$rc" = 2 ] && r=ok || r=no
+row "an unknown command is a usage error" "$r"
+
+echo "$((n))/$n rows run"
+exit "$fail"

@@ -1,0 +1,15 @@
+[package]
+name = "pipeosd"
+description = "The privileged program: does the few things that need root, on request, from a fixed list"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+door.workspace = true
+libc.workspace = true
+
+[lints]
+workspace = true

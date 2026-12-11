@@ -1,0 +1,201 @@
+//! The door between the two programs.
+//!
+//! `pipeos` runs without privilege. Anything that needs root is done by
+//! `pipeosd`, and only when asked through this door. The list of things that
+//! can be asked is [`Request`]: it is fixed at build time, and `pipeosd`
+//! refuses anything that is not on it.
+//!
+//! One request and one answer per connection, each a single line of JSON
+//! ending in a newline, over a local socket.
+
+use std::io::{self, BufRead, BufReader, Read, Write};
+use std::os::unix::net::UnixStream;
+use std::path::Path;
+use std::time::Duration;
+
+use serde::{Deserialize, Serialize};
+
+/// Where `pipeosd` listens unless told otherwise.
+pub const DEFAULT_SOCKET: &str = "/run/pipeos/door.sock";
+
+/// The largest request or answer, in bytes, newline included. A longer line
+/// is refused without being parsed.
+pub const MAX_FRAME: usize = 64 * 1024;
+
+/// How long either side waits for the other before giving up.
+pub const TIMEOUT: Duration = Duration::from_secs(5);
+
+/// Everything `pipeos` may ask `pipeosd` to do. Adding a line here is how a
+/// new privileged action comes to exist, and each one gets a test.
+///
+/// A request that carries nothing is still written with braces, `Version {}`:
+/// that is what makes the parser refuse a field it does not know.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "request", rename_all = "kebab-case", deny_unknown_fields)]
+pub enum Request {
+    /// Which version of `pipeosd` is running.
+    Version {},
+    /// What the hardware says it is. The serial number is readable only by
+    /// root, which is why this goes through the door.
+    HardwareFacts {},
+}
+
+/// What `pipeosd` says back.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "answer", rename_all = "kebab-case", deny_unknown_fields)]
+pub enum Response {
+    /// The answer to [`Request::Version`].
+    Version {
+        /// The version `pipeosd` was built as.
+        version: String,
+    },
+    /// The answer to [`Request::HardwareFacts`]. A fact the hardware does
+    /// not give is `None`.
+    HardwareFacts {
+        /// The model name, such as "ThinkCentre M920q".
+        model: Option<String>,
+        /// The machine's serial number.
+        serial: Option<String>,
+        /// The firmware (BIOS) version.
+        firmware: Option<String>,
+    },
+    /// The request was not carried out.
+    Refused {
+        /// Why, in words a person can read.
+        reason: String,
+    },
+}
+
+/// What can go wrong when asking.
+#[derive(Debug)]
+pub enum DoorError {
+    /// The socket could not be reached, or the connection broke.
+    Io(io::Error),
+    /// A line was longer than [`MAX_FRAME`].
+    TooLong,
+    /// The other side closed the connection without a full line.
+    Closed,
+    /// The line was not a request or an answer this build knows.
+    Malformed(String),
+}
+
+impl std::fmt::Display for DoorError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            DoorError::Io(e) => write!(f, "{e}"),
+            DoorError::TooLong => write!(f, "the message is longer than {MAX_FRAME} bytes"),
+            DoorError::Closed => write!(f, "the connection closed before a full message arrived"),
+            DoorError::Malformed(why) => write!(f, "not a message this version knows: {why}"),
+        }
+    }
+}
+
+impl std::error::Error for DoorError {}
+
+impl From<io::Error> for DoorError {
+    fn from(e: io::Error) -> Self {
+        DoorError::Io(e)
+    }
+}
+
+/// Reads one line of at most [`MAX_FRAME`] bytes, without its newline.
+///
+/// Never holds more than `MAX_FRAME` bytes, however much the other side
+/// sends.
+pub fn read_frame(stream: impl Read) -> Result<Vec<u8>, DoorError> {
+    let mut line = Vec::new();
+    let mut limited = BufReader::new(stream.take(MAX_FRAME as u64));
+    limited.read_until(b'\n', &mut line)?;
+    match line.pop() {
+        Some(b'\n') => Ok(line),
+        Some(_) if line.len() + 1 >= MAX_FRAME => Err(DoorError::TooLong),
+        _ => Err(DoorError::Closed),
+    }
+}
+
+/// Writes one message as a line of JSON.
+pub fn write_frame(mut stream: impl Write, message: &impl Serialize) -> Result<(), DoorError> {
+    let mut line = serde_json::to_vec(message).map_err(|e| DoorError::Malformed(e.to_string()))?;
+    line.push(b'\n');
+    if line.len() > MAX_FRAME {
+        return Err(DoorError::TooLong);
+    }
+    stream.write_all(&line)?;
+    stream.flush()?;
+    Ok(())
+}
+
+/// Turns one line into a request, or says why it is not one.
+pub fn parse_request(line: &[u8]) -> Result<Request, DoorError> {
+    serde_json::from_slice(line).map_err(|e| DoorError::Malformed(e.to_string()))
+}
+
+/// Asks `pipeosd`, listening at `socket`, to carry out `request`.
+pub fn ask(socket: &Path, request: &Request) -> Result<Response, DoorError> {
+    let stream = UnixStream::connect(socket)?;
+    stream.set_read_timeout(Some(TIMEOUT))?;
+    stream.set_write_timeout(Some(TIMEOUT))?;
+    write_frame(&stream, request)?;
+    let line = read_frame(&stream)?;
+    serde_json::from_slice(&line).map_err(|e| DoorError::Malformed(e.to_string()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_request_is_one_short_line() {
+        let mut out = Vec::new();
+        write_frame(&mut out, &Request::HardwareFacts {}).unwrap();
+        assert_eq!(out, b"{\"request\":\"hardware-facts\"}\n");
+    }
+
+    #[test]
+    fn every_request_survives_the_trip() {
+        for request in [Request::Version {}, Request::HardwareFacts {}] {
+            let mut out = Vec::new();
+            write_frame(&mut out, &request).unwrap();
+            let line = read_frame(out.as_slice()).unwrap();
+            assert_eq!(parse_request(&line).unwrap(), request);
+        }
+    }
+
+    #[test]
+    fn a_request_not_on_the_list_is_not_a_request() {
+        assert!(matches!(
+            parse_request(br#"{"request":"run","command":"id"}"#),
+            Err(DoorError::Malformed(_))
+        ));
+    }
+
+    #[test]
+    fn an_extra_field_is_refused() {
+        assert!(matches!(
+            parse_request(br#"{"request":"version","as":"root"}"#),
+            Err(DoorError::Malformed(_))
+        ));
+    }
+
+    #[test]
+    fn a_line_over_the_limit_is_refused_unparsed() {
+        let long = vec![b'a'; MAX_FRAME * 2];
+        assert!(matches!(read_frame(long.as_slice()), Err(DoorError::TooLong)));
+    }
+
+    #[test]
+    fn a_line_cut_short_is_not_accepted() {
+        assert!(matches!(
+            read_frame(&b"{\"request\":\"version\"}"[..]),
+            Err(DoorError::Closed)
+        ));
+        assert!(matches!(read_frame(&b""[..]), Err(DoorError::Closed)));
+    }
+
+    #[test]
+    fn a_line_of_exactly_the_limit_is_read() {
+        let mut exact = vec![b'a'; MAX_FRAME - 1];
+        exact.push(b'\n');
+        assert_eq!(read_frame(exact.as_slice()).unwrap().len(), MAX_FRAME - 1);
+    }
+}
