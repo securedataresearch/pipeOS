@@ -59,8 +59,8 @@ Built in, and off until the owner turns it on:
 | notices, review | core, new | |
 | `pipe-daemon` | built in, off | |
 | `pipeos-terminals` | built in, off | |
-| `sshd` | built in, off (proposed) | See question 1. |
-| `pipeos-hot` | drop (proposed) | See question 3. |
+| `sshd` | built in, off | The Owner turns it on behind the advanced switch. |
+| `pipeos-hot` | core, rebuild | The in-memory working set stays because boxes still run from a stick. Rebuilt with #413 fixed. |
 | `pipeos-assistant` | drop | The assistant chat is not in the core. |
 | `pipebox-listener` | drop | An agent answering pipe messages is a lab tool. |
 | `pipeos-stream` | add-on, later | |
@@ -110,7 +110,7 @@ On-box scripts (`overlay/usr/local/bin`, 8,807 lines):
 | `pipeos-user`, `pipeos-firewall`, `pipeos-tls-init` | 356 | carry |
 | `pipebox-setup` | 201 | rebuild as the first hour |
 | `pipebox-card` | 802 | drop; settings replace the card |
-| `pipeos-work` | 176 | drop with the hot set (question 3) |
+| `pipeos-work` | 176 | rebuild with the hot set (#413) |
 | `pipebox-cohort-watch`, `pipebox-listener`, `pipebox-gh-notify`, `pipebox-claude-trust`, `pipeos-claude-attach` | 1,753 | drop; lab agent tools |
 | `pipeos-assistant-run`, `pipeos-assistant-claude` | 126 | drop with the chat |
 | `pipeos-stream-run` | 261 | add-on, later |
@@ -118,8 +118,9 @@ On-box scripts (`overlay/usr/local/bin`, 8,807 lines):
 | `pipeos-term-run`, `pipeos-serial-getty`, `pipeos-reboot-firmware` | 74 | carry |
 
 Timed jobs: `pipeos-gc`, `pipeos-worksweep`, `pipeos-checkout-refresh`,
-`pipebox-report`, `pipebox-gh-notify`, `pipeos-autosave` and
-`pipeos-work-flush` are dropped. Log rotation and the backup schedule stay.
+`pipebox-report`, `pipebox-gh-notify` and `pipeos-autosave` are dropped. Log
+rotation, the backup schedule and the working set's hourly write-out
+(`pipeos-work-flush`) stay.
 
 Web layer (`overlay/usr/local/share/pipeos/web`, 14,251 lines):
 
@@ -161,25 +162,21 @@ only if a core part calls it.
   `less`, `file`, `findutils`, `diffutils`, `grep`, `sed`, `dbus`, `libgcc`,
   `libstdc++`.
 
-## 7. Questions for Sam
+## 7. Decided (2026-12-10)
 
-1. **ssh.** Today management prefers ssh keys. Proposed: `sshd` is in the
-   image and off; the Owner turns it on behind the advanced switch.
-2. **Where the system lives: a USB stick or the internal drive.** Today a box
-   runs from a USB stick, and the data volume is the rest of that stick. The
-   decisions so far say today's boxes move "on new USB sticks" (#384) and that
-   the previous version stays "on the boot media" (#374). The network install
-   (#431) and the installer (#426) were written as installing onto "the
-   machine's own disk", which has not been decided. Proposed: on shipped
-   boxes the system and the data live on the internal drive, and a stick is
-   only how the installer arrives. This settles the boot design, so it needs
-   an answer before that document is written.
-3. **The in-memory working set** (`pipeos-hot`, `pipeos-work`). It keeps logs
-   and state in memory and writes them out hourly, to spare the stick. It
-   carries a known defect (#413). Proposed: drop it if the answer to question
-   2 is the internal drive; keep and fix it if boxes still run from a stick.
-4. **A support toolkit.** The diagnostic packages are useful when something is
-   wrong and nobody can log in to add them. Proposed: none in the image; the
-   health check's report is what an owner sends.
-5. **Other assistants.** `hermes-agent` is in today's image. Proposed: gone;
-   the assistant choice is Claude, Antigravity or a compatible endpoint (#405).
+Sam accepted these for now; any of them can be overturned in review.
+
+1. **ssh.** `sshd` is in the image and off. The Owner turns it on behind the
+   advanced switch.
+2. **Where the system lives.** On a USB stick, as today. Both system slots
+   (#374) and the data live on the stick; the internal drive is not used. The
+   installer (#426) and the network install (#431) write to a stick in the
+   machine.
+3. **The in-memory working set** (`pipeos-hot`, `pipeos-work`) stays, because
+   it exists to spare the stick. It is rebuilt with its known defect (#413)
+   fixed and a test for it. *This one is my reading, not Sam's words: the
+   proposal was to drop it only if boxes moved to the internal drive.*
+4. **A support toolkit.** No diagnostic packages in the image. The health
+   check's report is what an owner sends.
+5. **Other assistants.** `hermes-agent` is gone. The assistant choice is
+   Claude, Antigravity or a compatible endpoint (#405).

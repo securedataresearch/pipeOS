@@ -58,7 +58,7 @@ Rules:
 - Only an Owner, signed in on a member, changes the list: add, remove, rename.
 - A change is sent at once to every member that is up. A member that was down
   takes the list from any member when it comes back.
-- *Proposed:* two copies of the list are merged record by record. A record
+- Two copies of the list are merged record by record. A record
   present in either copy is kept; "removed" wins over "not removed"; the
   place in the join order never changes once given. If two boxes are added at
   the same moment on two halves of a split network and get the same place,
@@ -76,7 +76,7 @@ Three ways in. In none of them does a password cross between boxes (#359).
    member; the member installs the blank machine and hands it a membership
    made for it during the install. The new box arrives joined.
 2. **A new box during its setup** (#398). Setup sees a cluster on the network
-   and offers to join it. *Proposed:* the new box shows a short code; an Owner
+   and offers to join it. The new box shows a short code; an Owner
    signed in on a member sees the waiting box and types the code. That proves
    to each box that the other is the one the Owner means.
 3. **A box already in use.** The same code exchange, with an Owner signed in
@@ -148,7 +148,7 @@ and the member list itself.
 
 ## 10. Size
 
-*Proposed:* designed and tested for up to four boxes on one network, as the
+Designed and tested for up to four boxes on one network, as the
 current version is, and shown as a list. More may work and is not promised.
 
 ## 11. From the current version
@@ -159,14 +159,14 @@ current version is, and shown as a list. More may work and is not promised.
 | Changed | One box answers `pipeos.local`, where every box did. A box's certificate is not an administrator. The member list has an order and keeps removals. Joining uses a code, not a password. Clustering is in the core, not something added. |
 | Dropped | Machine roles as part of the core (#214, later). Placing agents on other boxes. Toggling services on several boxes from one page. |
 
-## 12. Questions for Sam
+## 12. Decided (2026-12-10)
 
-1. **Joining by code** (section 5). Is a short code shown on the new box and
-   typed on a member acceptable for an office, or should it be a QR code
-   scanned by phone as well?
-2. **Size** (section 10). Is four the number to promise?
-3. **Merging the list** (section 4). The rule that a removal always wins
-   means a box removed by mistake has to be joined again. Acceptable?
-4. **Dropped** (section 11). Running a job on another box from one page, and
-   switching a service on several boxes at once, exist today. Both are left
-   out of the first release. Agreed?
+Sam accepted these for now; any of them can be overturned in review.
+
+1. **Joining by code** (section 5). A short code shown on the new box and
+   typed on a member. No QR code in the first release.
+2. **Size** (section 10). Four boxes is the number promised.
+3. **Merging the list** (section 4). A removal always wins, so a box removed
+   by mistake has to be joined again.
+4. **Left out of the first release** (section 11). Running a job on another
+   box from one page, and switching a service on several boxes at once.
