@@ -175,9 +175,34 @@ fn a_caller_that_leaves_mid_request_does_no_harm() {
 #[test]
 fn more_callers_than_it_serves_at_once_are_told_to_try_again() {
     let daemon = Daemon::start("crowd", me());
-    let crowd: Vec<UnixStream> = (0..16).map(|_| UnixStream::connect(&daemon.socket).unwrap()).collect();
-    // give the daemon a moment to take all sixteen
-    std::thread::sleep(Duration::from_millis(300));
+    // Sixteen callers that say nothing, each one being served. A caller the
+    // daemon turned away is replaced: on a slow machine the connection that
+    // `Daemon::start` made to see the socket was up can still be counted
+    // when the first of these arrive, and one of them is refused in its
+    // place.
+    let mut crowd: Vec<UnixStream> = Vec::new();
+    let filling = Instant::now();
+    while crowd.len() < 16 {
+        assert!(
+            filling.elapsed() < Duration::from_secs(10),
+            "the daemon never held sixteen callers"
+        );
+        while crowd.len() < 16 {
+            crowd.push(UnixStream::connect(&daemon.socket).unwrap());
+        }
+        // give the daemon a moment to take them, then keep the ones it has
+        // said nothing to: a refusal, or a close, is something to read
+        std::thread::sleep(Duration::from_millis(200));
+        crowd.retain(|caller| {
+            caller.set_nonblocking(true).unwrap();
+            let waiting = matches!(
+                (&*caller).read(&mut [0u8; 1]),
+                Err(ref e) if e.kind() == std::io::ErrorKind::WouldBlock
+            );
+            caller.set_nonblocking(false).unwrap();
+            waiting
+        });
+    }
     let Response::Refused { reason } = door::ask(&daemon.socket, &Request::Version {}).unwrap() else {
         panic!("the seventeenth caller was served");
     };
