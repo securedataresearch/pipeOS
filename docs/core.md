@@ -174,8 +174,7 @@ Sam accepted these for now; any of them can be overturned in review.
    machine.
 3. **The in-memory working set** (`pipeos-hot`, `pipeos-work`) stays, because
    it exists to spare the stick. It is rebuilt with its known defect (#413)
-   fixed and a test for it. *This one is my reading, not Sam's words: the
-   proposal was to drop it only if boxes moved to the internal drive.*
+   fixed and a test for it. Sam confirmed this the same day.
 4. **A support toolkit.** No diagnostic packages in the image. The health
    check's report is what an owner sends.
 5. **Other assistants.** `hermes-agent` is gone. The assistant choice is
