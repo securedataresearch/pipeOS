@@ -7,8 +7,9 @@ the issue it is recorded on.
 ## 1. In one paragraph
 
 Several pipeOS boxes on one network that an Owner has joined together are a
-cluster. Every box in it is equal: none is in charge. The boxes share one
-thing, the list of members. Each box keeps its own users, jobs, secrets,
+cluster. Every box in it is equal: none is in charge. The boxes share two
+things: the list of members, and the authority that signs for the name
+`pipeos.local` (section 8). Each box keeps its own users, jobs, secrets,
 settings and files. One address, `pipeos.local`, is answered by one box at a
 time, and by another when that box goes down. A box by itself is a cluster of
 one and runs the same code; nothing on its pages mentions clusters.
@@ -18,6 +19,7 @@ one and runs the same code; nothing on its pages mentions clusters.
 | | Shared by every member | Stays on its own box |
 |---|---|---|
 | The member list | yes | |
+| The cluster authority for `pipeos.local` | yes; its key is kept in each member's vault | |
 | Users and passwords | | yes, unless an Owner copies an account (#430) |
 | Jobs, schedules, results, the review queue | | yes |
 | Secrets | | yes, unless an Owner shares one with chosen boxes, as today |
@@ -139,11 +141,16 @@ and the member list itself.
 - **Members sign each other for the name.** At join, an existing member's
   authority signs the new box's certificate for `pipeos.local`. A device that
   has trusted the cluster once then trusts whichever box holds the name, and
-  the browser shows no warning when it moves. No private key leaves a box, so
-  the rule in section 2 holds. Each box's certificate for its own name stays
-  signed by its own authority.
-- *Still to design:* which authority a device is asked to trust, and what
-  happens to the certificates it signed when that box is removed or dies.
+  the browser shows no warning when it moves. Each box's certificate for its
+  own name stays signed by its own authority, and that authority's key never
+  leaves the box.
+- **The authority a device trusts is the cluster's**, made on the first box
+  at setup. Its key is handed to each member at join, over the mutual-TLS
+  link, and kept in that member's vault. Any member can then sign for a new
+  one, and losing any box loses nothing. This key is the one secret members
+  share, a stated exception to "only the member list is shared".
+- *Still to design:* what happens to the cluster authority when a box is
+  removed, since a removed box still holds the key.
 
 ## 9. Versions and updates (#432)
 
@@ -191,3 +198,8 @@ Sam, by answering questions.
 3. **Cluster join trust (#359) is in the first release.**
 4. **Clustering is built last** of the four parts of the first release:
    updates, then the core, then the first hour, then clustering.
+5. **A cluster authority signs for the name** (section 8, #430). Made at
+   first setup, its key held in every member's vault. Not chosen: the first
+   box's own authority, and every member signing every other.
+6. **A box whose TPM is off does not finish setup** (`docs/core.md` section
+   8), so every member can hold that key sealed.
