@@ -36,7 +36,8 @@ How a release is numbered and what it is built from (issue #380). Signing is
 
 - `image/packages` is the list people choose. `image/packages.lock` is every
   package that list resolves to (200 today), each with its SHA-256 and the
-  address it is fetched from. Both are in the tagged commit.
+  address it is fetched from. Both are in the tagged commit. `image/tools`
+  and `image/tools.lock` are the same for what the build itself runs.
 - `scripts/lock-packages` writes the lock. It reads Alpine's index, checks
   the index and then every package against Alpine's public keys in
   `image/keys`, and takes each checksum. A person runs it; the change to the
@@ -54,10 +55,35 @@ How a release is numbered and what it is built from (issue #380). Signing is
   packages. The list takes none until the start-up image is tried on an
   M920q (#404).
 
+## The system image
+
+- The image is `pipeos-<version>.squashfs`: the locked packages installed
+  into an empty root, the two programs, and a file with the version
+  (`/etc/pipeos-release`). 253 MB today, from 200 packages.
+- Packages are installed with their real owners and modes, which needs
+  root. `scripts/build-release` runs that one step
+  (`scripts/assemble-image`) as root in a user namespace when `newuidmap` is
+  installed, and through `sudo` otherwise. It reads no network.
+- It is packed with xz, because GRUB cannot read zstd or lz4
+  (`docs/boot-and-update.md` section 10), by a `mksquashfs` that is itself a
+  locked Alpine package (`image/tools.lock`), not the build machine's.
+- **Building the same tag twice gives the same file, byte for byte.** Every
+  file carries the tagged commit's time, the programs do not record where
+  they were built, and two files that differ between runs are left out: the
+  package tool's log, and Alpine's own start-up image.
+- Every file in the image is accounted for: it belongs to a locked package,
+  or is one of ours, or is a link, or is on the short list in
+  `image/generated` of files that package scripts write.
+- `scripts/check-image` builds the real image and checks all of this. The
+  packages are kept in `~/.cache/pipeos/packages` between runs, and on
+  GitHub in the workflow's cache; each use compares the checksum again.
+
 ## Not yet
 
-- The system image itself (the squashfs a slot holds), made from the locked
-  packages and the two programs, and the start-up image.
+- The start-up image the box starts from, with the USB disk driver and the
+  slot found by its ID, and a trial in a VM. Until then the image has a
+  kernel and nothing to start it.
+- Firmware for the M920q (#404).
 - The release workflow on GitHub's builders. When it exists it publishes a
   pre-release that is never marked latest (`CLAUDE.md`,
   `scripts/check-release-channel`).

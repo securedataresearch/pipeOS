@@ -1,0 +1,14 @@
+# Files in the image that no package owns and that are not ours: each is
+# written by a package's own install script. scripts/check-image fails on a
+# file that is in the image, owned by no locked package, not a link, and not
+# listed here. One path per line; * stands for one directory name.
+etc/apk/arch
+etc/apk/world
+etc/group-
+etc/passwd-
+etc/shadow-
+lib/apk/db/installed
+lib/apk/db/scripts.tar.gz
+lib/apk/db/triggers
+lib/modules/*/initramfs-suffix
+usr/share/vim/vimfiles/doc/tags

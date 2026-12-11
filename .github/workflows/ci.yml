@@ -18,4 +18,11 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      # the Alpine packages scripts/check-image builds the image from: kept
+      # between runs, downloaded again only when a lock file changes. Every
+      # use compares each checksum with the lock, so a bad copy is refused.
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/pipeos/packages
+          key: alpine-packages-${{ hashFiles('image/*.lock', 'image/apk-tools') }}
       - run: sh scripts/ci.sh

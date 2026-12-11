@@ -7,10 +7,15 @@
 # starting with # are comments. Each file is downloaded into DEST and its
 # checksum compared; one that differs is deleted and the run fails. DEST
 # ends up holding exactly the files the lock names, or the run fails.
+#
+# With PIPEOS_PACKAGE_CACHE set to a directory, a file already there is used
+# in place of a download, and a download is kept there. Its checksum is
+# compared all the same, so the cache can only save time.
 set -eu
 [ $# -eq 2 ] || { echo "usage: scripts/fetch-packages LOCK DEST" >&2; exit 2; }
 lock=$1
 dest=$2
+cache=${PIPEOS_PACKAGE_CACHE:-}
 no() { echo "fetch-packages: refused: $*" >&2; exit 1; }
 [ -r "$lock" ] || no "cannot read $lock"
 mkdir -p "$dest"
@@ -31,6 +36,11 @@ while read -r want url; do
     # a file already there with the right checksum is not downloaded again
     if [ -f "$f" ] && [ "$(sha256sum "$f" | cut -d' ' -f1)" = "$want" ]; then continue; fi
     rm -f "$f"
+    # a copy kept from an earlier run is used only if its checksum is right
+    if [ -n "$cache" ] && [ -f "$cache/$name" ] && [ "$(sha256sum "$cache/$name" | cut -d' ' -f1)" = "$want" ]; then
+        cp "$cache/$name" "$f"
+        continue
+    fi
     curl --fail --silent --show-error --location --retry 3 --max-time 600 -o "$f.part" "$url" \
         || { rm -f "$f.part"; no "could not download $url"; }
     have=$(sha256sum "$f.part" | cut -d' ' -f1)
@@ -39,6 +49,7 @@ while read -r want url; do
         no "$name has checksum $have, and $lock says $want"
     fi
     mv "$f.part" "$f"
+    if [ -n "$cache" ]; then mkdir -p "$cache" && cp "$f" "$cache/$name.part" && mv "$cache/$name.part" "$cache/$name"; fi
 done < "$t/lines"
 
 # nothing else may be in DEST: what is there is what the lock names

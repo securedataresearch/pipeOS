@@ -29,7 +29,12 @@ belongs to the whole repository, not to a branch.
   small machine: on 2026-12-11 a test that passed here every time failed
   there, on a race only a slow machine loses. A failed run on GitHub costs
   money and power; a push goes up only when both runs pass here.
-- A build fetches nothing. A new outside library needs its source in
+- `scripts/check-image` builds the real system image. It needs `newuidmap`
+  (Debian package `uidmap`) or root, room under `TMPDIR` for about 1.5 GB
+  (`/tmp` here is too small: `TMPDIR=$PWD/target/tmp`), and the Alpine
+  packages, which it downloads once into `~/.cache/pipeos/packages`.
+- A build of the programs fetches nothing; the image fetches only what
+  `image/*.lock` names, each checked. A new outside library needs its source in
   `vendor/` and a row with a reason in `docs/libraries.md`
   (`scripts/check-libraries`).
 - The toolchain is the one in `rust-toolchain.toml`; changing it is its own

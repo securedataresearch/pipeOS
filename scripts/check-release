@@ -17,7 +17,9 @@ trap 'rm -rf "$t"' EXIT
 
 n=0; fail=0
 row() { n=$((n + 1)); if [ "$2" = ok ]; then echo "PASS $n $1"; else echo "FAIL $n $1"; fail=1; fi; }
-build() { "$here/scripts/build-release" --repo "$t/repo" --branch refs/heads/next "$@"; }
+# --no-image: the stand-in packages below are not packages and cannot be
+# installed; the image is tried, with the real ones, by scripts/check-image
+build() { "$here/scripts/build-release" --no-image --repo "$t/repo" --branch refs/heads/next "$@"; }
 refused() { # refused OUT-NAME TAG WORDS: the build fails, says WORDS, builds nothing
     if build "$2" "$t/$1" >"$t/$1.log" 2>&1; then return 1; fi
     grep -q "$3" "$t/$1.log" && [ ! -e "$t/$1/pipeos" ]
