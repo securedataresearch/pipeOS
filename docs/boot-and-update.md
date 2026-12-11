@@ -308,7 +308,7 @@ stick.
 | `overlay/etc/local.d/grow.sh` (carves the data volume on first boot) | drop: the installer creates it |
 | `pipeos-flash` (overwrites the only boot partition in place) | drop: replaced by the slot write. Its checks on what it may write to are the reference for the installer's |
 | `pipeos-selfupdate` (hourly, fetches `releases/latest`) | drop: replaced by the ask-first update and the version list (#376, #382) |
-| `scripts/70-flash.sh`, `fleet/flash-box.sh` | rebuild as the workstation path to the installer |
+| `scripts/70-flash.sh`, `fleet/flash-box.sh` | drop: the bootable installer replaces them |
 | `watchdog` init script | carry, started earlier |
 | `pipeos-selfcheck` (always reports success, no time limit) | rebuild as the health verdict (#394) |
 | `scripts/60-run-vm.sh`, `61-run-vm-usb.sh` | carry, for the VM tests |
