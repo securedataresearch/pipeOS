@@ -1,0 +1,10 @@
+# The services the system starts, and when. One per line: the OpenRC
+# runlevel, then the service's name in /etc/init.d. scripts/assemble-image
+# makes the links; nothing else in the image is started.
+
+# devices: /dev, and the names of what is plugged in
+sysinit devfs
+sysinit mdev
+
+# ours (image/system/etc/init.d)
+boot pipeos-data

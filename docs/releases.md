@@ -115,6 +115,26 @@ USB disk driver (`docs/boot-and-update.md` section 10).
   own, and the second stick's checksum is unchanged), and told the ID of a
   disk that is not there (it says so and restarts).
 
+## What the system starts
+
+The system's `/sbin/init` is Alpine's, and it runs OpenRC. Alpine's packages
+bring many services and start none of them.
+
+- `image/services` is the list of what starts: a runlevel and a service's
+  name on each line. The build makes the links, and `scripts/check-image`
+  fails if the image starts anything else.
+- `image/system/` holds the system's own files, each where it lies in the
+  image. Today that is one service.
+- Devices first: `devfs` and `mdev`.
+- **`pipeos-data` mounts the data volume at `/data`**: partition 4 of the
+  disk whose partition 1 has the ID in `pipeos.disk=`, the same way the
+  start-up image found the slot. It never looks at a name or a label (#455).
+  It prints one line (`pipeos-data: disk <ID> partition 4 (/dev/sda4)
+  mounted at /data`), or `pipeos-data: not mounted:` and why.
+- `scripts/check-start` starts the image and asks, inside it, which device
+  is mounted at `/data` and which disk that device is on; and starts a stick
+  whose fourth partition holds nothing.
+
 ## From a tag to a signed file
 
 Decided on 2026-12-11 (#454). The workflow and the signing are not built
