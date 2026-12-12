@@ -1,0 +1,61 @@
+#!/sbin/openrc-run
+# Mounts this box's data volume at /data: partition 4 of the disk the box
+# started from. That disk is the one whose partition 1 has the unique ID the
+# boot loader passed as pipeos.disk=, which is how the start-up image found
+# the slot (image/startup/init). A partition is never chosen by its name or
+# its label: a second stick with a partition named PIPEOS-DATA, or today's
+# PIPEWORK, is not this box's and is not touched (#455).
+# (docs/boot-and-update.md section 3.)
+
+description="Mounts this box's data volume: partition 4 of the disk it started from"
+
+depend() {
+	need dev
+}
+
+say() { echo "pipeos-data: $*" > /dev/console; }
+
+start() {
+	ebegin "Mounting the data volume"
+	disk=''
+	# shellcheck disable=SC2013  # the command line is words
+	for word in $(cat /proc/cmdline); do
+		case $word in
+			pipeos.disk=*) disk=$(echo "${word#*=}" | tr 'A-F' 'a-f') ;;
+		esac
+	done
+	if [ -z "$disk" ]; then
+		say "not mounted: the command line names no disk (pipeos.disk=)"
+		eend 1
+		return 1
+	fi
+	device=''
+	for entry in /sys/class/block/*; do
+		[ -e "$entry/partition" ] || continue
+		grep -qix "PARTUUID=$disk" "$entry/uevent" 2>/dev/null || continue
+		entry=$(readlink -f "$entry")
+		for sibling in "${entry%/*}"/*; do
+			[ -e "$sibling/partition" ] && [ "$(cat "$sibling/partition")" = 4 ] && device=/dev/${sibling##*/}
+		done
+	done
+	if [ ! -b "$device" ]; then
+		say "not mounted: the disk $disk has no partition 4"
+		eend 1
+		return 1
+	fi
+	modprobe ext4 2>/dev/null
+	mkdir -p /data
+	if ! mount -t ext4 -o nodev,nosuid,noatime "$device" /data; then
+		say "not mounted: partition 4 of the disk $disk ($device) is not a data volume"
+		eend 1
+		return 1
+	fi
+	say "disk $disk partition 4 ($device) mounted at /data"
+	eend 0
+}
+
+stop() {
+	ebegin "Unmounting the data volume"
+	umount /data
+	eend $?
+}

@@ -65,6 +65,7 @@ row "its own list of packages is image/packages" "$r"
 # package scripts write; links need no owner
 awk '/^F:/{d=substr($0,3)} /^R:/{print (d==""?"":d"/") substr($0,3)}' "$t/x/lib/apk/db/installed" | sort -u > "$t/owned"
 printf '%s\n' usr/bin/pipeos usr/sbin/pipeosd etc/pipeos-release boot/initramfs-pipeos > "$t/ours"
+( cd image/system && find . -type f | sed 's|^\./||' ) >> "$t/ours"
 strays() { # strays GENERATED-LIST: files nobody accounts for
     grep -v '^[[:space:]]*#' "$1" | grep -v '^[[:space:]]*$' | sed 's/[.+]/\\&/g; s/\*/[^\/]*/g; s/^/^/; s/$/$/' > "$t/generated.re"
     awk '$1 == "-" { print $4 }' "$t/entries" | sort | comm -23 - "$t/owned" | grep -v -x -F -f "$t/ours" | grep -v -E -f "$t/generated.re" || true
@@ -97,8 +98,22 @@ mkdir "$t/startup"
 cmp -s "$t/startup/init" image/startup/init && cmp -s "$t/startup/modules" image/startup/modules && r=ok || r=no
 row "it holds the start-up image, with this commit's first program and list of drivers" "$r"
 
+# the system's own files and the services that start
+unsq -q -n -d "$t/own" "$img" etc/init.d etc/runlevels >/dev/null 2>&1 || true
+same=yes
+for file in $(cd image/system && find . -type f | sed 's|^\./||'); do
+    cmp -s "image/system/$file" "$t/own/$file" && awk -v f="$file" '$4 == f && $3 == "0/0" { ok = 1 } END { exit !ok }' "$t/entries" || same=no
+done
+[ "$same" = yes ] && grep -q '^- -rwxr-xr-x 0/0 etc/init.d/pipeos-data$' "$t/entries" && r=ok || r=no
+row "it holds the system's own files (image/system) as they are in this commit, root's" "$r"
+
+grep -v '^[[:space:]]*#' image/services | grep -v '^[[:space:]]*$' | sed 's|^\([^ ]*\) *\(.*\)$|\1/\2|' | sort > "$t/chosen-services"
+( cd "$t/own/etc/runlevels" 2>/dev/null && find . -type l | sed 's|^\./||' | sort ) > "$t/started"
+if [ -s "$t/started" ] && cmp -s "$t/chosen-services" "$t/started"; then r=ok; else r=no; diff "$t/chosen-services" "$t/started" | head -5; fi
+row "the services it starts are exactly the ones image/services names" "$r"
+
 first=$(sha256sum "$img" | cut -d' ' -f1)
-rm -rf "$t/x" "$t/s"
+rm -rf "$t/x" "$t/s" "$t/own"
 if build "$t/b" >"$t/b.log" 2>&1 && [ "$(sha256sum "$t/b/pipeos-2027.03.squashfs" | cut -d' ' -f1)" = "$first" ]; then r=ok; else r=no; tail -5 "$t/b.log"; fi
 row "built a second time, in another place, it is the same file byte for byte" "$r"
 
