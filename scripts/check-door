@@ -161,6 +161,40 @@ echo "$read_it" | grep -q '^1pipeos: refused: the saved name is in format 2, whi
 row "a part saved in a format this version cannot read is not read, and not written over" "$r"
 stop
 
+# two versions of pipeosd meet the same saved state (#379): the newer one
+# copies it first, and the older one, coming back, finds the name it can
+# still read. Built as releases are, with the version given to the build.
+as_version() { # as_version VERSION: a pipeosd that says it is VERSION
+    PIPEOS_VERSION=$1 CARGO_NET_OFFLINE=true CARGO_TARGET_DIR=$PWD/target/versions \
+        cargo build --locked --release --target "$target" -p pipeosd >/dev/null 2>&1
+    cp "$PWD/target/versions/$target/release/pipeosd" "$t/pipeosd-$1"
+}
+meet() { # meet VERSION [NAME]: start that pipeosd on the saved state, ask or give the name, stop it
+    version=$1; shift
+    "$t/pipeosd-$version" --allow-uid "$(id -u)" --socket "$t/door.sock" --data-volume "$t/data" --mounts "$t/mounts" 2>"$t/meet.log" &
+    pid=$!
+    i=0
+    until "$bin/pipeos" --socket "$t/door.sock" version 2>&1 | grep -q "pipeosd $version"; do
+        i=$((i + 1)); [ "$i" -lt 200 ] || break
+        sleep 0.05
+    done
+    ask name "$@"
+    stop
+}
+rm -rf "$t/data/state"
+as_version 2027.03; as_version 2027.04
+meet 2027.03; ask_first=$out
+meet 2027.03 desk
+before=$(cat "$t/data/state/name")
+meet 2027.04
+[ "$ask_first" = "not named yet" ] && [ "$out" = desk ] && [ "$(cat "$t/data/state/before-2027.04/name")" = "$before" ] \
+    && grep -q "saved state: copied to .*before-2027.04 before 2027.04 changed it" "$t/meet.log" \
+    && [ "$(cat "$t/data/state/version")" = 2027.04 ] && r=ok || r=no
+row "a newer version copies the whole saved state to before-<version> before it uses it" "$r"
+meet 2027.03
+[ "$out" = desk ] && [ "$(cat "$t/data/state/version")" = 2027.03 ] && [ ! -e "$t/data/state/before-2027.04" ] && r=ok || r=no
+row "the older version, coming back, has the name, and the copy made for the newer one is gone" "$r"
+
 "$bin/pipeos" bogus >/dev/null 2>&1 && rc=0 || rc=$?
 [ "$rc" = 2 ] && r=ok || r=no
 row "an unknown command is a usage error" "$r"

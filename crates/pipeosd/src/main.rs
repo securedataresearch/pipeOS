@@ -123,6 +123,7 @@ fn main() -> ExitCode {
 
 /// Makes the socket and answers until killed.
 fn serve(settings: Settings) -> io::Result<()> {
+    meet_saved_state(&settings);
     let listener = listen(&settings.socket)?;
     eprintln!(
         "pipeosd: listening on {} for user {}",
@@ -230,16 +231,55 @@ fn carry_out(request: &Request, settings: &Settings) -> Response {
             }
         }
         Request::Health {} => Response::Health {
-            verdict: health::verdict(
-                health::checks(&health::Places {
-                    socket: settings.socket.clone(),
-                    data_volume: settings.data_volume.clone(),
-                    mounts: settings.mounts.clone(),
-                    state_dir: settings.state_dir.clone(),
-                }),
-                settings.health_limit,
-            ),
+            verdict: health::verdict(health::checks(&places(settings)), settings.health_limit),
         },
+    }
+}
+
+/// Where the checks look.
+fn places(settings: &Settings) -> health::Places {
+    health::Places {
+        socket: settings.socket.clone(),
+        data_volume: settings.data_volume.clone(),
+        mounts: settings.mounts.clone(),
+        state_dir: settings.state_dir.clone(),
+    }
+}
+
+/// Lets this version meet the saved state, once, before anything is asked:
+/// a newer version copies it and upgrades it, an older one going back takes
+/// from the copy what it cannot read. A build that is not a release has no
+/// version to compare and leaves the state alone; so does a box whose data
+/// volume is not mounted, which the health verdict reports.
+fn meet_saved_state(settings: &Settings) {
+    let Some(running) = release::Version::built_as() else {
+        return;
+    };
+    if let Err(why) = health::data_volume_is_mounted(&places(settings)) {
+        eprintln!("pipeosd: the saved state was not looked at: {why}");
+        return;
+    }
+    match state::State::at(&settings.state_dir).arrive(running, state::PARTS) {
+        Ok(arrival) => {
+            if let Some(copy) = &arrival.copied_to {
+                eprintln!(
+                    "pipeosd: saved state: copied to {} before {running} changed it",
+                    copy.display()
+                );
+            }
+            for part in &arrival.upgraded {
+                eprintln!("pipeosd: saved state: the {part} was upgraded");
+            }
+            for part in &arrival.taken_from_copy {
+                eprintln!(
+                    "pipeosd: saved state: the {part} was taken from the copy; changes since the update are lost"
+                );
+            }
+            for part in &arrival.unreadable {
+                eprintln!("pipeosd: saved state: the {part} cannot be read by {running} and there is no copy");
+            }
+        }
+        Err(e) => eprintln!("pipeosd: {e}"),
     }
 }
 
