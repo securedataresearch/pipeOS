@@ -153,6 +153,11 @@ and the member list itself.
   still holds the old key. The remaining boxes make a new one and get new
   certificates for the name by themselves. Each person's device is asked to
   trust the new authority the next time it visits.
+- **Replacing a box that died is a removal too** (#433), so it also
+  replaces the authority, and every device is asked to trust again after an
+  ordinary hardware failure. That cost is accepted knowingly (Sam,
+  2026-12-11). The page that removes a box says so before the Owner
+  confirms.
 
 ## 9. Versions and updates (#432)
 
