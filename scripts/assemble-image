@@ -47,6 +47,20 @@ install -m 0755 -o 0 -g 0 "$out/pipeosd" "$root/usr/sbin/pipeosd"
 echo "$version" > "$root/etc/pipeos-release"
 chmod 0644 "$root/etc/pipeos-release"
 
+# the system's own files, image/system: each goes where it lies there, root's,
+# runnable if it is runnable in the commit
+( cd "$source/image/system" && find . -type f | sort ) | while read -r file; do
+    file=${file#./}
+    if [ -x "$source/image/system/$file" ]; then mode=0755; else mode=0644; fi
+    install -D -m "$mode" -o 0 -g 0 "$source/image/system/$file" "$root/$file"
+done
+# the services that start, image/services: a link in the runlevel's directory
+grep -v '^[[:space:]]*#' "$source/image/services" | grep -v '^[[:space:]]*$' | while read -r runlevel service; do
+    [ -d "$root/etc/runlevels/$runlevel" ] || { echo "assemble-image: image/services: there is no runlevel $runlevel" >&2; exit 1; }
+    [ -x "$root/etc/init.d/$service" ] || { echo "assemble-image: image/services: there is no service $service" >&2; exit 1; }
+    ln -s "/etc/init.d/$service" "$root/etc/runlevels/$runlevel/$service"
+done
+
 # the start-up image: the first program (image/startup/init), the image's own
 # busybox to run it, and the drivers image/startup/modules names with the
 # ones they need. Written by our own cpio writer, which gives the same bytes

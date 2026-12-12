@@ -112,6 +112,19 @@ grep -qx init "$t/startup.list" && ! grep -q 'switch_root\|pipeos-test' "$t/star
     && grep -q '/etc/pipeos-release$' "$t/entries" && ! grep -q '/etc/pipeos-test' "$t/entries" && r=ok || r=no
 row "the image holds nothing of the trial's: no stand-in in its start-up image, no test file in the system" "$r"
 
+# the data volume: partition 4 of the disk the box started from, mounted at
+# /data by the system's own service. The command says which device is
+# mounted there and the unique ID of partition 1 of that device's disk,
+# which must be the ID the trial gave its own stick.
+# shellcheck disable=SC2016  # the command is for the shell in the machine
+if id=$(vm --run 'd=$(awk "\$2 == \"/data\" { print \$1, \$3, \$4 }" /proc/mounts); echo "data: $d"
+        n=${d%% *}; n=${n#/dev/}; echo "disk: $(grep PARTUUID "/sys/class/block/${n%4}1/uevent")"
+        echo kept > /data/written && cat /data/written' "$img" "$t/vm-data.log") \
+    && grep -q "^pipeos-data: disk $id partition 4 (/dev/[a-z0-9]*) mounted at /data" "$t/vm-data.log" \
+    && grep -q '^data: /dev/[a-z0-9]*4 ext4 rw,' "$t/vm-data.log" \
+    && grep -qi "^disk: PARTUUID=$id" "$t/vm-data.log" && grep -q '^kept' "$t/vm-data.log"; then r=ok; else r=no; show "$t/vm-data.log"; fi
+row "the data volume is mounted at /data from partition 4 of the box's own stick, and can be written" "$r"
+
 # the whole stick, started as a box starts it: UEFI firmware, GRUB on
 # partition 1, and GRUB's settings choosing the slot
 stick() { "$here/scripts/make-stick" --serial "$@"; }
@@ -163,7 +176,20 @@ if id=$(stick "$img" "$t/stick") && boot "$t/stick" "$t/g-two.log" --decoy "$t/d
     && [ "$(sha256sum "$t/decoy" | cut -d' ' -f1)" = "$before" ]; then r=ok; else r=no; show "$t/g-two.log"; fi
 row "through GRUB too, a second stick with the same partition names is not used and not written" "$r"
 
-# the stick's fourth partition, taken out of the stick just started: the
+# a stick whose fourth partition holds no data volume: the service says so,
+# and nothing is mounted in its place
+rm -f "$t/stick.firmware"
+if id=$(stick "$img" "$t/stick"); then
+    start4=$(locked sbin/sfdisk -d "$t/stick" | sed -n 's/^.*4 : start= *\([0-9]*\),.*$/\1/p')
+    dd if=/dev/zero of="$t/stick" bs=512 seek="$start4" count=4096 conv=notrunc status=none
+fi
+if boot "$t/stick" "$t/g-nodata.log" --until '^pipeos-data: ' \
+    && grep -aq "^pipeos-data: not mounted: partition 4 of the disk $id (/dev/[a-z0-9]*) is not a data volume" "$t/g-nodata.log"; then r=ok; else r=no; show "$t/g-nodata.log"; fi
+row "a stick whose fourth partition is not a data volume: the system says it is not mounted" "$r"
+
+rm -f "$t/stick.firmware"
+stick "$img" "$t/stick" >/dev/null
+# the stick's fourth partition, taken out of a stick as it is made: the
 # locked e2fsck finds nothing wrong in it, it carries the name, and it is
 # ext4 and not an older kind (it has extents: bit 0x40 of the features at
 # byte 1120)
