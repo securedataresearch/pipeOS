@@ -1,0 +1,22 @@
+#!/sbin/openrc-run
+# Starts pipeosd, the privileged program, for the one user who may ask it
+# for anything: pipeos, whom the build made (scripts/assemble-image).
+# What pipeosd writes about itself goes to /run/pipeos/pipeosd.log, which
+# is in memory.
+
+description="pipeosd: does the few things that need root, on request, from a fixed list"
+
+command=/usr/sbin/pipeosd
+command_args="--allow-uid $(id -u pipeos)"
+command_background=yes
+pidfile=/run/pipeos/pipeosd.pid
+error_log=/run/pipeos/pipeosd.log
+
+depend() {
+	need dev
+	after pipeos-data
+}
+
+start_pre() {
+	mkdir -p /run/pipeos
+}

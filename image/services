@@ -8,3 +8,4 @@ sysinit mdev
 
 # ours (image/system/etc/init.d)
 boot pipeos-data
+default pipeosd

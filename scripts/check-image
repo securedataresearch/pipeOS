@@ -42,7 +42,7 @@ unsq -lln "$img" | awk '$NF ~ /^squashfs-root\// || / -> / {
         path=$0; sub(/^.*squashfs-root\//, "", path); sub(/ -> .*$/, "", path)
         print substr($1,1,1), $1, $2, path }' > "$t/entries"
 unsq -q -n -d "$t/x" "$img" usr/bin/pipeos usr/sbin/pipeosd etc/pipeos-release \
-    etc/group etc/apk/world lib/apk/db/installed >/dev/null 2>&1 || true
+    etc/group etc/passwd etc/shadow etc/apk/world lib/apk/db/installed >/dev/null 2>&1 || true
 
 cmp -s "$t/x/usr/bin/pipeos" "$a/pipeos" && cmp -s "$t/x/usr/sbin/pipeosd" "$a/pipeosd" && r=ok || r=no
 row "it holds the two programs that were built from the tag" "$r"
@@ -111,6 +111,11 @@ grep -v '^[[:space:]]*#' image/services | grep -v '^[[:space:]]*$' | sed 's|^\([
 ( cd "$t/own/etc/runlevels" 2>/dev/null && find . -type l | sed 's|^\./||' | sort ) > "$t/started"
 if [ -s "$t/started" ] && cmp -s "$t/chosen-services" "$t/started"; then r=ok; else r=no; diff "$t/chosen-services" "$t/started" | head -5; fi
 row "the services it starts are exactly the ones image/services names" "$r"
+
+# the user pipeosd answers
+grep -qx 'pipeos:x:800:800:pipeOS:/var/empty:/sbin/nologin' "$t/x/etc/passwd" && grep -qx 'pipeos:x:800:' "$t/x/etc/group" \
+    && grep -qx 'pipeos:!::0:::::' "$t/x/etc/shadow" && [ "$(grep -c ':800:' "$t/x/etc/passwd")" = 1 ] && r=ok || r=no
+row "it has the user pipeos, number 800, with no password and no shell, and no other user with that number" "$r"
 
 first=$(sha256sum "$img" | cut -d' ' -f1)
 rm -rf "$t/x" "$t/s" "$t/own"

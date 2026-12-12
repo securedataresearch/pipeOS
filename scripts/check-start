@@ -136,6 +136,15 @@ if id=$(vm --run 'd=$(awk "\$2 == \"/data\" { print \$1, \$3, \$4 }" /proc/mount
     && grep -qi "^disk: PARTUUID=$id" "$t/vm-data.log" && grep -q '^kept' "$t/vm-data.log"; then r=ok; else r=no; show "$t/vm-data.log"; fi
 row "the data volume is mounted at /data from partition 4 of the box's own stick, and can be written" "$r"
 
+# pipeosd is started by the system, for the user pipeos and nobody else:
+# that user gets an answer, and root, asking the same way, is refused
+if vm --run 'su -s /bin/sh pipeos -c "pipeos version"; echo "as root: $(pipeos hardware 2>&1)"
+        echo "runs as: $(ps -o user,args | grep "[p]ipeosd --allow-uid")"' "$img" "$t/vm-daemon.log" >/dev/null \
+    && grep -q '^pipeos 2027.03' "$t/vm-daemon.log" && grep -q '^pipeosd 2027.03' "$t/vm-daemon.log" \
+    && grep -q '^as root: pipeos: refused: this user may not ask' "$t/vm-daemon.log" \
+    && grep -q '^runs as: root .*pipeosd --allow-uid 800' "$t/vm-daemon.log"; then r=ok; else r=no; show "$t/vm-daemon.log"; fi
+row "in the started system pipeosd is running: the user pipeos asks its version and is answered, and root is refused" "$r"
+
 # the same with the second stick attached, after the data volume's service
 # has run: /data is still partition 4 of the box's own stick, no partition
 # of the second stick is mounted anywhere, and the second stick is the same

@@ -131,6 +131,9 @@ bring many services and start none of them.
   start-up image found the slot. It never looks at a name or a label (#455).
   It prints one line (`pipeos-data: disk <ID> partition 4 (/dev/sda4)
   mounted at /data`), or `pipeos-data: not mounted:` and why.
+- **`pipeosd` is started** for the one user it answers, `pipeos`, whom the
+  build makes: number 800 on every box, no password, no shell. Root asking
+  through the door is refused like anyone else.
 - `scripts/check-start` starts the image and asks, inside it, which device
   is mounted at `/data` and which disk that device is on; and starts a stick
   whose fourth partition holds nothing.
