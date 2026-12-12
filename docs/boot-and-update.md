@@ -337,7 +337,7 @@ plain disk and once as a USB stick):
 - [x] Settings file filled with garbage: GRUB starts slot A.
 
 Tried in a VM on 2026-12-11 with the real image and our own start-up image
-(`scripts/check-image`; QEMU loads the kernel, there is no GRUB in it yet):
+(`scripts/check-start`; QEMU loads the kernel, there is no GRUB in it yet):
 
 - [x] A machine starts from a USB stick, from either slot, finding the slot
       by the ID of the disk and never by a name. With a second stick

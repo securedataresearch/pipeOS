@@ -109,7 +109,7 @@ USB disk driver (`docs/boot-and-update.md` section 10).
   with the four partitions, attached as a USB stick, the kernel and start-up
   image taken out of the image and loaded by QEMU, which passes the command
   line. This is the quick way to try a start-up image alone.
-- `scripts/check-image` starts the image it built: from slot a, from slot b
+- `scripts/check-start` starts the image the run built: from slot a, from slot b
   with slot a empty, with a second stick attached that carries the same
   partition names and a system claiming another version (the box starts its
   own, and the second stick's checksum is unchanged), and told the ID of a
@@ -160,7 +160,7 @@ the image in a slot. It needs no root, and uses only tools the build locked
 - If the slot cannot be started GRUB says so, waits five seconds and
   restarts.
 - `scripts/try-in-vm --stick STICK LOG` starts such a stick under UEFI
-  firmware, as a box does. `scripts/check-image` does so for: slot a; slot
+  firmware, as a box does. `scripts/check-start` does so for: slot a; slot
   b marked good; a settings file of noise; a slot tried once and then the
   good slot again; a version made to panic, which ends on the old slot by
   itself; an empty slot to try; and a second stick with the same names.

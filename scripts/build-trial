@@ -1,19 +1,29 @@
 #!/bin/sh
 # Build the system image from this checkout as it stands, to try it: in a
-# virtual machine (scripts/check-image) or on a machine on the bench. It is
+# virtual machine (scripts/check-start) or on a machine on the bench. It is
 # not a release and is never published.
 #
-#   scripts/build-trial OUT [VERSION]
+#   scripts/build-trial [--once] OUT [VERSION]
 #
 # Every file here that git would take, committed or not, becomes one commit
 # in a scratch repository, tagged with VERSION (default: this year and
 # month), and scripts/build-release builds that tag into OUT exactly as it
 # builds a release. The commit carries the time of this checkout's last
 # commit, so the same files give the same image.
+#
+# With --once, an OUT that already holds a finished trial of VERSION is left
+# as it is and nothing is built. That is for the checks: scripts/ci.sh makes
+# one new directory for a run and names it in PIPEOS_TRIAL, and each check
+# that needs the image asks for it there, so a run builds it once. It does
+# not look at whether the files have changed since: only a directory made
+# for one run is safe to ask for twice.
 set -eu
-case $# in 1|2) ;; *) echo "usage: scripts/build-trial OUT [VERSION]" >&2; exit 2 ;; esac
+once=no
+if [ "${1:-}" = --once ]; then once=yes; shift; fi
+case $# in 1|2) ;; *) echo "usage: scripts/build-trial [--once] OUT [VERSION]" >&2; exit 2 ;; esac
 out=$1
 version=${2:-$(date +%Y.%m)}
+if [ "$once" = yes ] && [ "$(cat "$out/trial-built" 2>/dev/null)" = "$version" ]; then exit 0; fi
 cd "$(dirname "$0")/.."
 here=$PWD
 t=$(mktemp -d)
@@ -32,3 +42,5 @@ g add -A
 g commit -q -m "a trial build"
 g tag "v$version"
 "$here/scripts/build-release" --repo "$t/repo" --branch refs/heads/next "v$version" "$out"
+# written last: a build that stopped half way is not a finished trial
+echo "$version" > "$out/trial-built"

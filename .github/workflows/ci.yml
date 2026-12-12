@@ -25,7 +25,7 @@ jobs:
         with:
           path: ~/.cache/pipeos/packages
           key: alpine-packages-${{ hashFiles('image/*.lock', 'image/apk-tools') }}
-      # scripts/check-image starts the image in a virtual machine. The UEFI
+      # scripts/check-start starts the image in a virtual machine. The UEFI
       # firmware it starts a stick with is a locked package, not Ubuntu's.
       - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends qemu-system-x86
       # The virtual machines are emulated here, without KVM. This builder is

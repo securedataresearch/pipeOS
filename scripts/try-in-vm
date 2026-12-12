@@ -1,6 +1,6 @@
 #!/bin/sh
 # Start a system image in a virtual machine, from a USB stick, the way a box
-# starts it. A helper for scripts/check-image and for trying an image by
+# starts it. A helper for scripts/check-start and for trying an image by
 # hand; it is not a check.
 #
 #   scripts/try-in-vm [options] IMAGE LOG
@@ -21,7 +21,7 @@
 # (STICK.firmware), so a second start is the same machine switched on
 # again. The firmware is the one the build locked (Alpine's ovmf, in
 # tool-packages/): --tools names a directory those packages are unpacked
-# in, as scripts/check-image has one.
+# in, as scripts/check-start has one.
 #
 # Without --stick it prints the ID the disk was given (the unique ID of its partition 1),
 # and ends when a line matching --until is in LOG (exit 0), when the machine

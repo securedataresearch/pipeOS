@@ -14,7 +14,7 @@ sd_mod
 squashfs
 overlay
 
-# a disk in a virtual machine, for the trials in scripts/check-image
+# a disk in a virtual machine, for the trials in scripts/check-start
 virtio_pci
 virtio_blk
 virtio_scsi
