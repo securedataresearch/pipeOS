@@ -64,6 +64,9 @@ GPT, four partitions (`scripts/make-stick` makes it):
   image"; tried in a VM with a second stick carrying the same names,
   2026-12-11). GRUB reads that ID with `probe --part-uuid` from the
   partition it was itself loaded from (`image/grub/grub.cfg`).
+- **The data volume is mounted at `/data`**, by the system's own service
+  (`docs/releases.md`, "What the system starts"), from partition 4 of that
+  same disk.
 - **A slot is 3 GB** (Sam, 2026-12-11). The first real image is 255 MB, with
   no firmware and none of our services in it yet, so there is room for it to
   grow about twelve times. The size is fixed when a stick is made.

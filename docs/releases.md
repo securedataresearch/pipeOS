@@ -115,6 +115,26 @@ USB disk driver (`docs/boot-and-update.md` section 10).
   own, and the second stick's checksum is unchanged), and told the ID of a
   disk that is not there (it says so and restarts).
 
+## What the system starts
+
+The system's `/sbin/init` is Alpine's, and it runs OpenRC. Alpine's packages
+bring many services and start none of them.
+
+- `image/services` is the list of what starts: a runlevel and a service's
+  name on each line. The build makes the links, and `scripts/check-image`
+  fails if the image starts anything else.
+- `image/system/` holds the system's own files, each where it lies in the
+  image. Today that is one service.
+- Devices first: `devfs` and `mdev`.
+- **`pipeos-data` mounts the data volume at `/data`**: partition 4 of the
+  disk whose partition 1 has the ID in `pipeos.disk=`, the same way the
+  start-up image found the slot. It never looks at a name or a label (#455).
+  It prints one line (`pipeos-data: disk <ID> partition 4 (/dev/sda4)
+  mounted at /data`), or `pipeos-data: not mounted:` and why.
+- `scripts/check-start` starts the image and asks, inside it, which device
+  is mounted at `/data` and which disk that device is on; and starts a stick
+  whose fourth partition holds nothing.
+
 ## From a tag to a signed file
 
 Decided on 2026-12-11 (#454). The workflow and the signing are not built
@@ -201,8 +221,9 @@ installs nothing and says which line failed:
 
 `scripts/make-stick IMAGE STICK` makes a whole stick as a file: the four
 partitions of `docs/boot-and-update.md` section 3, GRUB on the first, and
-the image in a slot. It needs no root, and uses only tools the build locked
-(`sfdisk`, `mkfs.vfat`, `mtools`, GRUB).
+the image in a slot, and an empty ext4 data volume on the fourth. It needs
+no root, and uses only tools the build locked
+(`sfdisk`, `mkfs.vfat`, `mtools`, GRUB, `mke2fs`).
 
 - GRUB is one file, `EFI/BOOT/BOOTX64.EFI`, made by `grub-mkimage` with the
   parts it needs to read the stick, a slot and its settings. Its menu is

@@ -63,17 +63,28 @@ row "slot b, with slot a left empty, starts the same way" "$r"
 # a second stick, seen first, whose partitions carry the same names (and
 # today's PIPEWORK) and whose slots both hold a system that says it is
 # another version: a box that chose by name, or took the first disk, would
-# start that one
+# start that one. Its PIPEOS-DATA and PIPEWORK are real ext4 volumes with
+# those labels, so a box that looked for its data by name could mount them.
 mkdir -p "$t/other/etc" "$t/other/sbin"
 echo 9999.12 > "$t/other/etc/pipeos-release"
 printf '#!/bin/sh\necho the wrong system\n' > "$t/other/sbin/init"
 chmod 0755 "$t/other/sbin/init"
 locked usr/bin/mksquashfs "$t/other" "$t/other.squashfs" -comp xz -noappend -no-progress >/dev/null 2>&1
-truncate -s 48M "$t/decoy"
-printf 'label: gpt\nsize=8M, name=PIPEOS-BOOT\nsize=8M, name=PIPEOS-A\nsize=8M, name=PIPEOS-B\nsize=8M, name=PIPEOS-DATA\nname=PIPEWORK\n' \
+truncate -s 72M "$t/decoy"
+printf 'label: gpt\nsize=8M, name=PIPEOS-BOOT\nsize=8M, name=PIPEOS-A\nsize=8M, name=PIPEOS-B\nsize=16M, name=PIPEOS-DATA\nname=PIPEWORK\n' \
     | locked sbin/sfdisk -q "$t/decoy" >/dev/null
 dd if="$t/other.squashfs" of="$t/decoy" bs=1M seek=9 conv=notrunc status=none
 dd if="$t/other.squashfs" of="$t/decoy" bs=1M seek=17 conv=notrunc status=none
+mkdir "$t/theirs"
+echo "another box's" > "$t/theirs/file"
+at=25
+for label in PIPEOS-DATA PIPEWORK; do
+    truncate -s 16M "$t/theirs.ext4"
+    locked sbin/mke2fs -q -t ext4 -L "$label" -d "$t/theirs" "$t/theirs.ext4" >/dev/null
+    dd if="$t/theirs.ext4" of="$t/decoy" bs=1M seek="$at" conv=notrunc status=none
+    rm -f "$t/theirs.ext4"
+    at=41
+done
 before=$(sha256sum "$t/decoy" | cut -d' ' -f1)
 if id=$(vm --decoy "$t/decoy" "$img" "$t/vm-two.log") && started "$t/vm-two.log" "$id" a \
     && [ "$(sha256sum "$t/decoy" | cut -d' ' -f1)" = "$before" ]; then r=ok; else r=no; show "$t/vm-two.log"; fi
@@ -111,6 +122,36 @@ unsq -lln "$img" > "$t/entries" 2>/dev/null || true
 grep -qx init "$t/startup.list" && ! grep -q 'switch_root\|pipeos-test' "$t/startup.list" \
     && grep -q '/etc/pipeos-release$' "$t/entries" && ! grep -q '/etc/pipeos-test' "$t/entries" && r=ok || r=no
 row "the image holds nothing of the trial's: no stand-in in its start-up image, no test file in the system" "$r"
+
+# the data volume: partition 4 of the disk the box started from, mounted at
+# /data by the system's own service. The command says which device is
+# mounted there and the unique ID of partition 1 of that device's disk,
+# which must be the ID the trial gave its own stick.
+# shellcheck disable=SC2016  # the command is for the shell in the machine
+if id=$(vm --run 'd=$(awk "\$2 == \"/data\" { print \$1, \$3, \$4 }" /proc/mounts); echo "data: $d"
+        n=${d%% *}; n=${n#/dev/}; echo "disk: $(grep PARTUUID "/sys/class/block/${n%4}1/uevent")"
+        echo kept > /data/written && cat /data/written' "$img" "$t/vm-data.log") \
+    && grep -q "^pipeos-data: disk $id partition 4 (/dev/[a-z0-9]*) mounted at /data" "$t/vm-data.log" \
+    && grep -q '^data: /dev/[a-z0-9]*4 ext4 rw,' "$t/vm-data.log" \
+    && grep -qi "^disk: PARTUUID=$id" "$t/vm-data.log" && grep -q '^kept' "$t/vm-data.log"; then r=ok; else r=no; show "$t/vm-data.log"; fi
+row "the data volume is mounted at /data from partition 4 of the box's own stick, and can be written" "$r"
+
+# the same with the second stick attached, after the data volume's service
+# has run: /data is still partition 4 of the box's own stick, no partition
+# of the second stick is mounted anywhere, and the second stick is the same
+# bytes as before. A volume that had been mounted for writing, even with
+# nothing written to it, would not be: mounting changes it. (#455)
+before=$(sha256sum "$t/decoy" | cut -d' ' -f1)
+# shellcheck disable=SC2016  # the command is for the shell in the machine
+if id=$(vm --decoy "$t/decoy" --run 'd=$(awk "\$2 == \"/data\" { print \$1 }" /proc/mounts); n=${d#/dev/}
+        echo "disk: $(grep PARTUUID "/sys/class/block/${n%4}1/uevent")"
+        echo "disks seen: $(ls /sys/class/block | grep -c "^sd[a-z]$")"
+        echo "mounted from a disk: $(grep -c "^/dev/" /proc/mounts)"
+        echo kept > /data/written' "$img" "$t/vm-two-data.log") \
+    && grep -qi "^disk: PARTUUID=$id" "$t/vm-two-data.log" && grep -q '^disks seen: 2' "$t/vm-two-data.log" \
+    && grep -q '^mounted from a disk: 1' "$t/vm-two-data.log" \
+    && [ "$(sha256sum "$t/decoy" | cut -d' ' -f1)" = "$before" ]; then r=ok; else r=no; show "$t/vm-two-data.log"; fi
+row "with a second stick that has real PIPEOS-DATA and PIPEWORK volumes, /data is the box's own, nothing of the second is mounted, and it is unchanged byte for byte" "$r"
 
 # the whole stick, started as a box starts it: UEFI firmware, GRUB on
 # partition 1, and GRUB's settings choosing the slot
@@ -162,6 +203,31 @@ before=$(sha256sum "$t/decoy" | cut -d' ' -f1)
 if id=$(stick "$img" "$t/stick") && boot "$t/stick" "$t/g-two.log" --decoy "$t/decoy" && by_grub "$t/g-two.log" "$id" a 2027.03 \
     && [ "$(sha256sum "$t/decoy" | cut -d' ' -f1)" = "$before" ]; then r=ok; else r=no; show "$t/g-two.log"; fi
 row "through GRUB too, a second stick with the same partition names is not used and not written" "$r"
+
+# a stick whose fourth partition holds no data volume: the service says so,
+# and nothing is mounted in its place
+rm -f "$t/stick.firmware"
+if id=$(stick "$img" "$t/stick"); then
+    start4=$(locked sbin/sfdisk -d "$t/stick" | sed -n 's/^.*4 : start= *\([0-9]*\),.*$/\1/p')
+    dd if=/dev/zero of="$t/stick" bs=512 seek="$start4" count=4096 conv=notrunc status=none
+fi
+if boot "$t/stick" "$t/g-nodata.log" --until '^pipeos-data: ' \
+    && grep -aq "^pipeos-data: not mounted: partition 4 of the disk $id (/dev/[a-z0-9]*) is not a data volume" "$t/g-nodata.log"; then r=ok; else r=no; show "$t/g-nodata.log"; fi
+row "a stick whose fourth partition is not a data volume: the system says it is not mounted" "$r"
+
+rm -f "$t/stick.firmware"
+stick "$img" "$t/stick" >/dev/null
+# the stick's fourth partition, taken out of a stick as it is made: the
+# locked e2fsck finds nothing wrong in it, it carries the name, and it is
+# ext4 and not an older kind (it has extents: bit 0x40 of the features at
+# byte 1120)
+part4=$(locked sbin/sfdisk -d "$t/stick" | sed -n 's/^.*4 : start= *\([0-9]*\), size= *\([0-9]*\),.*$/\1 \2/p')
+dd if="$t/stick" of="$t/data" bs=512 skip="${part4% *}" count="${part4#* }" status=none 2>/dev/null || true
+features=$(od -An -tx4 -j1120 -N4 "$t/data" 2>/dev/null | tr -d ' ')
+if locked sbin/e2fsck -fn "$t/data" >"$t/fsck.log" 2>&1 \
+    && [ "$(dd if="$t/data" bs=1 skip=1144 count=11 status=none)" = PIPEOS-DATA ] \
+    && [ $(( 0x${features:-0} & 0x40 )) -ne 0 ]; then r=ok; else r=no; show "$t/fsck.log"; fi
+row "the stick's data partition is a sound ext4 volume named PIPEOS-DATA" "$r"
 
 echo "$n rows run"
 exit "$fail"
