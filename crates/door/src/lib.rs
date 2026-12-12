@@ -52,8 +52,9 @@ pub enum Request {
     Health {},
     /// The box's name, from the saved state.
     Name {},
-    /// Write the system image in a file to the idle slot of the box's own
-    /// stick, and read it back.
+    /// Update from a file: write the system image in it to the idle slot
+    /// of the box's own stick, read it back, set that slot to be tried
+    /// once, and restart.
     Update {
         /// The file, as a whole path.
         file: String,
@@ -95,10 +96,13 @@ pub enum Response {
         /// The box's name.
         name: Option<String>,
     },
-    /// The answer to [`Request::Update`]: the image is in the slot.
+    /// The answer to [`Request::Update`]: the image is in the slot, the
+    /// slot will be tried at the next start, and the box is restarting.
     Written {
         /// The slot that now holds it, `a` or `b`.
         slot: String,
+        /// The version in it.
+        version: String,
     },
     /// The request was not carried out.
     Refused {

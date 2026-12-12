@@ -13,8 +13,9 @@ const USAGE: &str = "usage: pipeos [--socket PATH] COMMAND
   version     the version of this program and of pipeosd
   hardware    what this box's hardware says it is
   health      is this box healthy: pass, or fail and why
-  update FILE write the system image in FILE to the slot this box is not
-              running from, and read it back
+  update FILE update to the system image in FILE: write it to the slot
+              this box is not running from, read it back, and restart to
+              try it once
   name        this box's name
   name NEW    give this box a name
 
@@ -92,8 +93,8 @@ fn main() -> ExitCode {
             // pipeosd reads the file itself, so it needs the whole path
             let file = std::path::absolute(&file).map_or(file, |path| path.display().to_string());
             match door::ask_within(&socket, &Request::Update { file }, door::UPDATE_LIMIT) {
-                Ok(Response::Written { slot }) => {
-                    println!("written to slot {slot} and read back");
+                Ok(Response::Written { slot, version }) => {
+                    println!("version {version} written to slot {slot} and read back; restarting to try it");
                     ExitCode::SUCCESS
                 }
                 Ok(other) => unexpected(other),

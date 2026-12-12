@@ -22,6 +22,16 @@ printf 'ThinkCentre M920q\n' > "$t/sys/class/dmi/id/product_name"
 printf 'MJ0TEST1\n' > "$t/sys/class/dmi/id/product_serial"
 printf 'M1UKT77A\n' > "$t/sys/class/dmi/id/bios_version"
 
+# stand-ins for the three programs pipeosd runs, found first on its PATH:
+# mount puts a system that says it is 2027.04 where it was asked to mount
+# one, and reboot leaves a note
+mkdir "$t/bin"
+# shellcheck disable=SC2016  # for the stand-in's own shell
+printf '#!/bin/sh\nfor last; do :; done\nmkdir -p "$last/etc" && echo "${MOUNT_SAYS:-2027.04}" > "$last/etc/pipeos-release"\n' > "$t/bin/mount"
+printf '#!/bin/sh\nexit 0\n' > "$t/bin/umount"
+printf '#!/bin/sh\necho restarted >> "%s/restarts"\n' "$t" > "$t/bin/reboot"
+chmod 0755 "$t/bin/mount" "$t/bin/umount" "$t/bin/reboot"
+
 # a data volume: a directory, and a list that says it is mounted there
 mkdir "$t/data"
 mounted() { echo "/dev/sda4 $t/data ext4 $1,nosuid,nodev,noatime 0 0" > "$t/mounts"; }
@@ -31,7 +41,7 @@ n=0; fail=0
 row() { n=$((n + 1)); if [ "$2" = ok ]; then echo "PASS $n $1"; else echo "FAIL $n $1"; fail=1; fi; }
 start() { # start UID [more options]
     uid=$1; shift
-    "$bin/pipeosd" --allow-uid "$uid" --socket "$t/door.sock" --sys-root "$t/sys" \
+    PATH="$t/bin:$PATH" "$bin/pipeosd" --allow-uid "$uid" --socket "$t/door.sock" --sys-root "$t/sys" \
         --data-volume "$t/data" --mounts "$t/mounts" "$@" 2>"$t/daemon.log" &
     pid=$!
     i=0
@@ -188,27 +198,45 @@ made=crates/release/tests/grubenv
 mkdir -p "$t/boot/EFI/pipeos"
 grubenv=$t/boot/EFI/pipeos/grubenv
 cp "$made/good-a" "$grubenv"
-on_slot a
+fresh() { rm -rf "$t/data/system" "$t/restarts"; cp "$made/good-a" "$grubenv"; [ "$1" = a ] || cp "$made/good-b" "$grubenv"; on_slot "$1"; }
+restarted() { i=0; until [ -s "$t/restarts" ]; do i=$((i + 1)); [ "$i" -lt 60 ] || return 1; sleep 0.05; done; }
+fresh a
 before=$(sums sdb3)
 ask update "$t/image"
-[ "$rc" = 0 ] && [ "$out" = "written to slot b and read back" ] && cmp -s -n 1000004 "$t/image" "$t/dev/sdb3" \
-    && [ "$(sums sdb3)" = "$before" ] && r=ok || r=no
+[ "$rc" = 0 ] && [ "$out" = "version 2027.04 written to slot b and read back; restarting to try it" ] \
+    && cmp -s -n 1000004 "$t/image" "$t/dev/sdb3" && [ "$(sums sdb3)" = "$before" ] && r=ok || r=no
 row "update FILE: started from slot a, the image is written to slot b, and no other partition of either disk changes" "$r"
+restarted \
+    && [ "$(cat "$t/data/system/slots")" = '{"format":1,"good":"a","trying":{"slot":"b","version":"2027.04","purpose":"update","handed-over":true},"repairs":0}' ] \
+    && cmp -s "$grubenv" "$made/good-a-try-b" && r=ok || r=no
+row "update FILE: slot b is set to be tried once, in the copy and in GRUB's file as grub-editenv would write it, and the box restarts" "$r"
+before=$(sums none)
+ask update "$t/image"
+[ "$rc" = 1 ] && [ "$out" = "pipeos: refused: version 2027.04 is already waiting to be tried" ] && [ "$(sums none)" = "$before" ] && r=ok || r=no
+row "update FILE: with one version waiting to be tried, another is refused and nothing is written" "$r"
+stop
+fresh a
 before=$(sums none)
 echo "not an image" > "$t/notes"
 ask update "$t/notes"; said=$rc$out
 { cat "$t/image"; head -c 2000000 /dev/urandom; } | head -c 3000000 > "$t/big"
 ask update "$t/big"
 echo "$said" | grep -q '^1pipeos: refused: .* is not a system image' && echo "$rc$out" | grep -q '^1pipeos: refused: the image is 3000000 bytes and slot b holds 2097152' \
-    && [ "$(sums none)" = "$before" ] && r=ok || r=no
+    && [ "$(sums none)" = "$before" ] && [ ! -e "$t/restarts" ] && r=ok || r=no
 row "update FILE: a file that is not an image, or does not fit the slot, is refused and nothing is written" "$r"
+# GRUB's file gone: the try is taken back out of the copy, and nothing restarts
+rm "$grubenv"
+ask update "$t/image"
+echo "$rc$out" | grep -q '^1pipeos: refused: GRUB could not be told to try slot b' \
+    && [ "$(cat "$t/data/system/slots")" = '{"format":1,"good":"a","trying":null,"repairs":0}' ] && [ ! -e "$t/restarts" ] && r=ok || r=no
+row "update FILE: if GRUB cannot be told, nothing is left waiting to be tried and the box does not restart" "$r"
 stop
-on_slot b
+fresh b
 before=$(sums sdb2)
 ask update "$t/image"
-[ "$rc" = 0 ] && [ "$out" = "written to slot a and read back" ] && cmp -s -n 1000004 "$t/image" "$t/dev/sdb2" \
-    && [ "$(sums sdb2)" = "$before" ] && r=ok || r=no
-row "update FILE: started from slot b, it is slot a that is written, and slot b is not" "$r"
+[ "$rc" = 0 ] && cmp -s -n 1000004 "$t/image" "$t/dev/sdb2" && [ "$(sums sdb2)" = "$before" ] && restarted \
+    && grep -q '"good":"b","trying":{"slot":"a"' "$t/data/system/slots" && r=ok || r=no
+row "update FILE: started from slot b, it is slot a that is written and set to be tried, and slot b is not written" "$r"
 stop
 
 # the copy of GRUB's two words on the data volume (#375), which is the

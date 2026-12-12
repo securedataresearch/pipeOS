@@ -241,8 +241,9 @@ fn carry_out(request: &Request, settings: &Settings) -> Response {
         },
         Request::HardwareFacts {} => hardware::facts(&settings.sys_root),
         Request::Update { file } => match update(Path::new(file), settings) {
-            Ok(slot) => Response::Written {
+            Ok((slot, version)) => Response::Written {
                 slot: slot.letter().into(),
+                version,
             },
             Err(reason) => Response::Refused { reason },
         },
@@ -322,6 +323,47 @@ fn own_stick(settings: &Settings) -> Result<slots::Stick, String> {
     })
 }
 
+/// The directory pipeosd keeps its own short-lived things in: the one its
+/// socket is in.
+fn run_dir(settings: &Settings) -> &Path {
+    settings.socket.parent().unwrap_or(Path::new("/run/pipeos"))
+}
+
+/// Mounts `device` at a directory of pipeosd's own for as long as `work`
+/// takes, and no longer.
+fn with_mounted<T>(
+    settings: &Settings,
+    device: &Path,
+    kind: &str,
+    options: &str,
+    work: impl FnOnce(&Path) -> T,
+) -> Result<T, String> {
+    let dir = run_dir(settings).join(format!("mounted-{kind}"));
+    fs::create_dir_all(&dir).map_err(|e| format!("{} cannot be made: {e}", dir.display()))?;
+    let run = |program: &str, args: &[&std::ffi::OsStr]| {
+        let done = std::process::Command::new(program).args(args).status();
+        match done {
+            Ok(status) if status.success() => Ok(()),
+            Ok(status) => Err(format!("{program} failed for {}: {status}", device.display())),
+            Err(e) => Err(format!("{program} could not be run: {e}")),
+        }
+    };
+    run(
+        "mount",
+        &[
+            "-t".as_ref(),
+            kind.as_ref(),
+            "-o".as_ref(),
+            options.as_ref(),
+            device.as_ref(),
+            dir.as_ref(),
+        ],
+    )?;
+    let result = work(&dir);
+    run("umount", &[dir.as_ref()])?;
+    Ok(result)
+}
+
 /// Runs `work` on GRUB's settings file. The stick's first partition is
 /// mounted only for as long as that takes: it is a FAT filesystem, which a
 /// power cut can damage while it is mounted for writing.
@@ -331,31 +373,22 @@ fn with_grub_file<T>(settings: &Settings, stick: &slots::Stick, work: impl FnOnc
         return Ok(work(&dir.join(FILE)));
     }
     let device = stick.partition(1)?;
-    let dir = Path::new("/run/pipeos/boot");
-    fs::create_dir_all(dir).map_err(|e| format!("{} cannot be made: {e}", dir.display()))?;
-    let run = |program: &str, args: &[&std::ffi::OsStr]| {
-        let done = std::process::Command::new(program).args(args).status();
-        match done {
-            Ok(status) if status.success() => Ok(()),
-            Ok(status) => Err(format!("{program} failed for {}: {status}", device.display())),
-            Err(e) => Err(format!("{program} could not be run: {e}")),
-        }
-    };
-    let options = "rw,nodev,nosuid,noexec,sync";
-    run(
-        "mount",
-        &[
-            "-t".as_ref(),
-            "vfat".as_ref(),
-            "-o".as_ref(),
-            options.as_ref(),
-            device.as_ref(),
-            dir.as_ref(),
-        ],
-    )?;
-    let result = work(&dir.join(FILE));
-    run("umount", &[dir.as_ref()])?;
-    Ok(result)
+    with_mounted(settings, &device, "vfat", "rw,nodev,nosuid,noexec,sync", |dir| {
+        work(&dir.join(FILE))
+    })
+}
+
+/// Writes GRUB's two words as `words` has them.
+fn tell_grub(settings: &Settings, stick: &slots::Stick, words: &boot::Words) -> Result<(), String> {
+    let (good, trying) = boot::for_grub(words, false);
+    with_grub_file(settings, stick, |file| {
+        // a file that cannot be read is written afresh
+        let mut grub = release::grubenv::read(file).unwrap_or_default();
+        grub.set_slot("good", good)
+            .and_then(|()| grub.set_slot("try", trying))
+            .map_err(|e| e.to_string())?;
+        release::grubenv::write_in_place(file, &grub).map_err(|e| e.to_string())
+    })?
 }
 
 /// At a start: compares the slot the box is running, the copy of the two
@@ -399,43 +432,91 @@ fn meet_slots(settings: &Settings) {
     if boot::grub_agrees(&words, false, grub.as_ref()) {
         return;
     }
-    let (good, trying) = boot::for_grub(&words, false);
-    let mut right = grub.unwrap_or_default();
-    let set = right
-        .set_slot("good", good)
-        .and_then(|()| right.set_slot("try", trying));
-    let written = with_grub_file(settings, &stick, |file| {
-        set.map_err(|e| e.to_string())
-            .and_then(|()| release::grubenv::write_in_place(file, &right).map_err(|e| e.to_string()))
-    });
-    match written {
-        Ok(Ok(())) => eprintln!("pipeosd: slots: GRUB's settings file was put right from the copy"),
-        Ok(Err(why)) | Err(why) => eprintln!("pipeosd: slots: GRUB's settings file could not be put right: {why}"),
+    match tell_grub(settings, &stick, &words) {
+        Ok(()) => eprintln!("pipeosd: slots: GRUB's settings file was put right from the copy"),
+        Err(why) => eprintln!("pipeosd: slots: GRUB's settings file could not be put right: {why}"),
     }
 }
 
 /// One image is written at a time.
 static WRITING: AtomicBool = AtomicBool::new(false);
 
-/// Writes the image in `file` to the idle slot of the box's own stick.
-fn update(file: &Path, settings: &Settings) -> Result<release::grubenv::Slot, String> {
+/// An update from a file (`docs/boot-and-update.md` section 5, steps 2 to
+/// 5): the image is written to the idle slot and read back; the slot is
+/// mounted to see that it holds a system and which version; the slot is set
+/// to be tried once, in the copy on the data volume and then in GRUB's
+/// file; and the box is restarted. The saved state is copied by the new
+/// version itself, before it uses it (section 7).
+///
+/// Returns the slot and the version in it.
+fn update(file: &Path, settings: &Settings) -> Result<(release::grubenv::Slot, String), String> {
     if !file.is_absolute() {
         return Err("the image must be named by its whole path".into());
     }
     let stick = own_stick(settings)?;
+    health::data_volume_is_mounted(&places(settings))?;
+    let path = boot::copy_path(&settings.data_volume);
+    let mut words = boot::read_copy(&path).unwrap_or_else(|| boot::Words::settled(stick.started.slot));
+    if let Some(waiting) = &words.trying {
+        return Err(format!("version {} is already waiting to be tried", waiting.version));
+    }
+    if words.good != stick.started.slot.letter() {
+        return Err("this box is not running the slot it starts from; restart it first".into());
+    }
     if WRITING.swap(true, Ordering::SeqCst) {
         return Err("another image is being written; wait for it".into());
     }
     let written = stick.write_idle(file);
     WRITING.store(false, Ordering::SeqCst);
-    if let Ok(slot) = &written {
-        eprintln!(
-            "pipeosd: {} written to slot {} and read back",
-            file.display(),
-            slot.letter()
-        );
+    let slot = written?;
+    let device = stick.partition(if slot == release::grubenv::Slot::A { 2 } else { 3 })?;
+    let version = with_mounted(settings, &device, "squashfs", "ro", |dir| {
+        fs::read_to_string(dir.join("etc/pipeos-release"))
+    })
+    .and_then(|read| read.map_err(|e| e.to_string()))
+    .map_err(|why| format!("slot {} holds no system this box can start: {why}", slot.letter()))?;
+    let version = version.trim().to_string();
+    if version.parse::<release::Version>().is_err() {
+        return Err(format!("slot {} does not say which version it holds", slot.letter()));
     }
-    written
+    eprintln!(
+        "pipeosd: update: version {version} written to slot {} and read back",
+        slot.letter()
+    );
+
+    // the copy first, GRUB's file second, and then the copy says GRUB knows
+    let mut trying = boot::Trying {
+        slot: slot.letter().into(),
+        version: version.clone(),
+        purpose: boot::Purpose::Update,
+        handed_over: false,
+    };
+    let save = |words: &boot::Words| {
+        boot::write_copy(&path, words).map_err(|e| format!("the slot to try could not be saved: {e}"))
+    };
+    words.trying = Some(trying.clone());
+    save(&words)?;
+    trying.handed_over = true;
+    let mut handed = words.clone();
+    handed.trying = Some(trying);
+    if let Err(why) = tell_grub(settings, &stick, &handed) {
+        words.trying = None;
+        save(&words)?;
+        return Err(format!("GRUB could not be told to try slot {}: {why}", slot.letter()));
+    }
+    save(&handed)?;
+    eprintln!(
+        "pipeosd: update: slot {} is set to be tried once; restarting",
+        slot.letter()
+    );
+    // after the answer has gone out
+    thread::spawn(|| {
+        thread::sleep(Duration::from_secs(1));
+        if let Err(e) = std::process::Command::new("reboot").status() {
+            eprintln!("pipeosd: update: the box could not be restarted: {e}");
+        }
+    });
+    Ok((slot, version))
 }
 
 /// The box's name as it is saved now.
