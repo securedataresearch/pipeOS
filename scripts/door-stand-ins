@@ -1,0 +1,50 @@
+# shellcheck shell=sh
+# The stand-in box that scripts/check-door and scripts/check-update try the
+# two programs on, as built for the box: what a machine says about itself, a
+# data volume, and the three programs pipeosd runs. Read by those checks
+# with `.`; it is not a check and does nothing by itself.
+target=x86_64-unknown-linux-musl
+CARGO_NET_OFFLINE=true cargo build --locked --release --target "$target" >/dev/null 2>&1
+bin=$PWD/target/$target/release
+t=$(mktemp -d)
+pid='' other=''
+trap 'for p in $pid $other; do kill -KILL "$p" 2>/dev/null; done; rm -rf "$t"' EXIT
+mkdir -p "$t/sys/class/dmi/id"
+printf 'ThinkCentre M920q\n' > "$t/sys/class/dmi/id/product_name"
+printf 'MJ0TEST1\n' > "$t/sys/class/dmi/id/product_serial"
+printf 'M1UKT77A\n' > "$t/sys/class/dmi/id/bios_version"
+
+# stand-ins for the three programs pipeosd runs, found first on its PATH:
+# mount puts a system that says it is 2027.04 where it was asked to mount
+# one, and reboot leaves a note
+mkdir "$t/bin"
+# shellcheck disable=SC2016  # for the stand-in's own shell
+printf '#!/bin/sh\nfor last; do :; done\nmkdir -p "$last/etc" && echo "${MOUNT_SAYS:-2027.04}" > "$last/etc/pipeos-release"\n' > "$t/bin/mount"
+printf '#!/bin/sh\nexit 0\n' > "$t/bin/umount"
+printf '#!/bin/sh\necho restarted >> "%s/restarts"\n' "$t" > "$t/bin/reboot"
+chmod 0755 "$t/bin/mount" "$t/bin/umount" "$t/bin/reboot"
+
+# a data volume: a directory, and a list that says it is mounted there
+mkdir "$t/data"
+mounted() { echo "/dev/sda4 $t/data ext4 $1,nosuid,nodev,noatime 0 0" > "$t/mounts"; }
+mounted rw
+
+n=0; fail=0
+row() { n=$((n + 1)); if [ "$2" = ok ]; then echo "PASS $n $1"; else echo "FAIL $n $1"; fail=1; fi; }
+start() { # start UID [more options]
+    uid=$1; shift
+    PATH="$t/bin:$PATH" "$bin/pipeosd" --allow-uid "$uid" --socket "$t/door.sock" --sys-root "$t/sys" \
+        --data-volume "$t/data" --mounts "$t/mounts" "$@" 2>"$t/daemon.log" &
+    pid=$!
+    i=0
+    # until this pipeosd answers, with its version or with a refusal: not
+    # until a socket file is there, which the one before may have left
+    until "$bin/pipeos" --socket "$t/door.sock" version 2>&1 | tr '\n' ' ' | grep -q 'pipeosd [0-9u]\|refused: '; do
+        i=$((i + 1)); [ "$i" -lt 200 ] || { echo "pipeosd did not start"; cat "$t/daemon.log"; exit 1; }
+        sleep 0.05
+    done
+}
+stop() { kill "$pid" 2>/dev/null || true; wait "$pid" 2>/dev/null || true; pid=; }
+
+ask() { out=$("$bin/pipeos" --socket "$t/door.sock" "$@" 2>&1) && rc=0 || rc=$?; }
+health() { out=$("$bin/pipeos" --socket "${1:-$t/door.sock}" health 2>&1) && rc=0 || rc=$?; }
