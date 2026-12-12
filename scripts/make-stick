@@ -1,0 +1,80 @@
+#!/bin/sh
+# Make a pipeOS stick, as a file: the four partitions, GRUB on the first,
+# and a system image in one slot. (docs/boot-and-update.md section 3.)
+#
+#   scripts/make-stick [options] IMAGE STICK
+#
+# IMAGE is a system image from scripts/build-release, with tool-packages/
+# beside it: the partition table, the FAT partition and GRUB are made with
+# the tools the build locked, never this machine's, and nothing here needs
+# root. STICK is the file to write. It is sparse: the two slots are 3 GB
+# each and mostly empty.
+#
+# It prints the disk's ID: the unique ID of partition 1, which GRUB passes
+# to the system.
+#
+#   --slot a|b   the slot IMAGE is written to, and GRUB's `good` (a)
+#   --serial     GRUB and the kernel also talk on the first serial port,
+#                for a virtual machine
+#   --data MB    the size of the data partition (64; a real stick's takes
+#                the rest of the stick, which is the installer's work, #426)
+set -eu
+slot=a serial=no data=64
+image='' stick=''
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --slot) slot=$2; shift 2 ;;
+        --serial) serial=yes; shift ;;
+        --data) data=$2; shift 2 ;;
+        -*) echo "make-stick: unknown option $1" >&2; exit 2 ;;
+        *) if [ -z "$image" ]; then image=$1; elif [ -z "$stick" ]; then stick=$1
+           else echo "make-stick: unexpected argument $1" >&2; exit 2; fi
+           shift ;;
+    esac
+done
+if [ -z "$image" ] || [ -z "$stick" ]; then echo "usage: scripts/make-stick [options] IMAGE STICK" >&2; exit 2; fi
+no() { echo "make-stick: $*" >&2; exit 1; }
+case $slot in a) number=2 ;; b) number=3 ;; *) no "--slot is a or b" ;; esac
+[ -s "$image" ] || no "$image is not an image"
+packages=$(dirname "$image")/tool-packages
+[ -d "$packages" ] || no "there is no tool-packages/ beside $image"
+here=$(cd "$(dirname "$0")/.." && pwd)
+boot_mb=64 slot_mb=3072
+[ $(( $(stat -c %s "$image") / 1048576 + 1 )) -le "$slot_mb" ] || no "$image does not fit a slot of $slot_mb MB"
+
+t=$(mktemp -d)
+trap 'rm -rf "$t"' EXIT
+mkdir "$t/tools"
+for p in "$packages"/*.apk; do tar -xzf "$p" -C "$t/tools" 2>/dev/null; done
+locked() { tool=$1; shift; "$t/tools/lib/ld-musl-x86_64.so.1" --library-path "$t/tools/lib:$t/tools/usr/lib" "$t/tools/$tool" "$@"; }
+
+# GRUB as one file, holding every part it needs to read the stick, a slot
+# and its settings; its menu is image/grub/grub.cfg
+locked usr/bin/grub-mkimage -O x86_64-efi -d "$t/tools/usr/lib/grub/x86_64-efi" -p /EFI/pipeos -o "$t/BOOTX64.EFI" \
+    part_gpt fat squash4 xzio normal configfile linux loadenv probe regexp test echo sleep reboot serial terminal efi_gop \
+    || no "GRUB was not made"
+if [ "$serial" = yes ]; then
+    sed 's/^@SERIAL@$/serial --unit=0 --speed=115200\nterminal_output console serial/; s/@CONSOLE@/console=ttyS0,115200/' \
+        "$here/image/grub/grub.cfg" > "$t/grub.cfg"
+else
+    sed '/^@SERIAL@$/d; s/ @CONSOLE@//' "$here/image/grub/grub.cfg" > "$t/grub.cfg"
+fi
+locked usr/bin/grub-editenv "$t/grubenv" create
+locked usr/bin/grub-editenv "$t/grubenv" set "good=$slot"
+
+# partition 1: FAT32, with GRUB where the firmware looks for it
+truncate -s "${boot_mb}M" "$t/boot"
+locked sbin/mkfs.vfat -F 32 -s 1 -n PIPEOS-BOOT --invariant "$t/boot" >/dev/null || no "the boot partition was not made"
+export MTOOLS_SKIP_CHECK=1
+locked usr/bin/mmd -i "$t/boot" ::/EFI ::/EFI/BOOT ::/EFI/pipeos
+locked usr/bin/mcopy -i "$t/boot" "$t/BOOTX64.EFI" ::/EFI/BOOT/BOOTX64.EFI
+locked usr/bin/mcopy -i "$t/boot" "$t/grub.cfg" "$t/grubenv" ::/EFI/pipeos/
+
+rm -f "$stick"
+truncate -s "$(( boot_mb + slot_mb + slot_mb + data + 2 ))M" "$stick"
+printf 'label: gpt\nsize=%sM, type=U, name=PIPEOS-BOOT\nsize=%sM, name=PIPEOS-A\nsize=%sM, name=PIPEOS-B\nname=PIPEOS-DATA\n' \
+    "$boot_mb" "$slot_mb" "$slot_mb" | locked sbin/sfdisk -q "$stick" >/dev/null || no "the partition table was not written"
+start() { locked sbin/sfdisk -d "$stick" | sed -n "s/^.*$1 : start= *\([0-9]*\),.*$/\1/p"; }
+dd if="$t/boot" of="$stick" bs=512 seek="$(start 1)" conv=notrunc,sparse status=none
+dd if="$image" of="$stick" bs=512 seek="$(start "$number")" conv=notrunc,sparse status=none
+locked sbin/sfdisk --part-uuid "$stick" 1 | tr 'A-F' 'a-f'

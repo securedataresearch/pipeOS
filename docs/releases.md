@@ -38,7 +38,7 @@ How a release is numbered and what it is built from (issue #380). Signing is
   package that list resolves to (200 today), each with its SHA-256 and the
   address it is fetched from. Both are in the tagged commit. `image/tools`
   and `image/tools.lock` are the same for what the build and its trials run
-  on the build machine (`mksquashfs`, `sfdisk`).
+  on the build machine (`mksquashfs`, `sfdisk`, GRUB, `mkfs.vfat`, `mtools`).
 - `scripts/lock-packages` writes the lock. It reads Alpine's index, checks
   the index and then every package against Alpine's public keys in
   `image/keys`, and takes each checksum. A person runs it; the change to the
@@ -107,8 +107,8 @@ USB disk driver (`docs/boot-and-update.md` section 10).
   slot back to the old one (#375).
 - `scripts/try-in-vm IMAGE LOG` starts an image this way in QEMU: a disk
   with the four partitions, attached as a USB stick, the kernel and start-up
-  image taken out of the image. There is no boot loader yet, so QEMU loads
-  the two files and passes the command line.
+  image taken out of the image and loaded by QEMU, which passes the command
+  line. This is the quick way to try a start-up image alone.
 - `scripts/check-image` starts the image it built: from slot a, from slot b
   with slot a empty, with a second stick attached that carries the same
   partition names and a system claiming another version (the box starts its
@@ -140,12 +140,39 @@ yet; this is what they do when they are.
 - A box installs nothing for which either signature fails (#360), and
   nothing its Owner has not asked for (#376).
 
+## The stick
+
+`scripts/make-stick IMAGE STICK` makes a whole stick as a file: the four
+partitions of `docs/boot-and-update.md` section 3, GRUB on the first, and
+the image in a slot. It needs no root, and uses only tools the build locked
+(`sfdisk`, `mkfs.vfat`, `mtools`, GRUB).
+
+- GRUB is one file, `EFI/BOOT/BOOTX64.EFI`, made by `grub-mkimage` with the
+  parts it needs to read the stick, a slot and its settings. Its menu is
+  `image/grub/grub.cfg`; its settings file is `EFI/pipeos/grubenv`.
+- The settings file holds one word, `good`: the slot that last started and
+  was found healthy, which is the slot GRUB starts. A file it cannot read
+  means slot a.
+- GRUB reads the kernel and start-up image out of the slot, and passes
+  `pipeos.disk=` (from `probe --part-uuid` on its own partition),
+  `pipeos.slot=` and `panic=10`, so a kernel panic restarts the box.
+- If the slot cannot be started GRUB says so, waits five seconds and
+  restarts.
+- `scripts/try-in-vm --stick STICK LOG` starts such a stick under UEFI
+  firmware, as a box does. `scripts/check-image` does so for slot a, for
+  slot b marked good, and with a second stick attached that carries the
+  same partition names.
+- The stick is not a release file. The installer (#426) writes sticks, and
+  will share this layout.
+
 ## Not yet
 
-- GRUB on the stick's first partition, passing the disk's ID and the slot,
-  and the stick itself made by one script. Until then a machine starts the
-  image only when something else loads the kernel and start-up image, as
-  QEMU does in the trial.
+- Starting a new slot once, to try it, and going back to the good one by
+  itself (#375): the next pull request.
+- Marking a slot good: that is the running system's, after its health check
+  (#375, #437). Today nothing changes `good`.
+- That an M920q starts from this stick, and that its firmware lets GRUB
+  save its settings (#404).
 - The memory layer takes the kernel's default limit, half the machine's
   memory. What it should be is set with the working set (#413).
 - Firmware for the M920q (#404).

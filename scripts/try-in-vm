@@ -4,6 +4,7 @@
 # hand; it is not a check.
 #
 #   scripts/try-in-vm [options] IMAGE LOG
+#   scripts/try-in-vm [options] --stick STICK LOG
 #
 # IMAGE is a system image from scripts/build-release. This makes a disk
 # with the stick's four partitions (docs/boot-and-update.md section 3),
@@ -13,10 +14,20 @@
 # passes the command line GRUB will pass. Everything the machine says on its
 # serial port goes to LOG.
 #
-# It prints the ID the disk was given (the unique ID of its partition 1),
+# With --stick the machine is given a whole stick from scripts/make-stick
+# instead, and starts it as a box does: UEFI firmware finds GRUB on the
+# stick, and GRUB starts the slot. The stick is written to, as GRUB writes
+# its settings, and the firmware's own settings are kept beside it
+# (STICK.firmware), so a second start is the same machine switched on
+# again. The firmware is the one the build locked (Alpine's ovmf, in
+# tool-packages/): --tools names a directory those packages are unpacked
+# in, as scripts/check-image has one.
+#
+# Without --stick it prints the ID the disk was given (the unique ID of its partition 1),
 # and ends when a line matching --until is in LOG (exit 0), when the machine
 # stops by itself (exit 0 with --until-restart, otherwise 3), or at the
-# deadline (exit 1). It never waits a fixed time.
+# deadline (exit 1). It never waits a fixed time. With --stick a restart is
+# a restart, as on a box, and only the line or the deadline ends it.
 #
 #   --slot a|b          the slot IMAGE is written to and started from (a)
 #   --disk-id ID        tell the start-up image this ID, not the disk's own
@@ -37,13 +48,15 @@
 # and with this machine's otherwise.
 set -eu
 PATH=$PATH:/usr/sbin:/sbin
-slot=a id='' decoy='' append='' until='OpenRC .* is starting up' restart=no deadline=300 memory=2048
+slot=a id='' decoy='' stick='' tools='' append='' until='OpenRC .* is starting up' restart=no deadline=300 memory=2048
 image='' log=''
 while [ $# -gt 0 ]; do
     case "$1" in
         --slot) slot=$2; shift 2 ;;
         --disk-id) id=$2; shift 2 ;;
         --decoy) decoy=$2; shift 2 ;;
+        --stick) stick=$2; shift 2 ;;
+        --tools) tools=$2; shift 2 ;;
         --append) append=$2; shift 2 ;;
         --until) until=$2; shift 2 ;;
         --until-restart) restart=yes; shift ;;
@@ -55,10 +68,13 @@ while [ $# -gt 0 ]; do
            shift ;;
     esac
 done
-if [ -z "$image" ] || [ -z "$log" ]; then echo "usage: scripts/try-in-vm [options] IMAGE LOG" >&2; exit 2; fi
+if [ -n "$stick" ] && [ -z "$log" ]; then log=$image; image=''; fi
+if [ -z "$log" ] || { [ -z "$image" ] && [ -z "$stick" ]; } || { [ -n "$image" ] && [ -n "$stick" ]; }; then
+    echo "usage: scripts/try-in-vm [options] IMAGE LOG, or [options] --stick STICK LOG" >&2; exit 2
+fi
 no() { echo "try-in-vm: $*" >&2; exit 2; }
 case $slot in a) number=2 ;; b) number=3 ;; *) no "--slot is a or b" ;; esac
-[ -s "$image" ] || no "$image is not an image"
+[ -n "$stick" ] || [ -s "$image" ] || no "$image is not an image"
 command -v qemu-system-x86_64 >/dev/null || no "qemu-system-x86_64 is not installed"
 
 t=$(mktemp -d)
@@ -77,46 +93,64 @@ finish() {
 trap finish EXIT
 trap 'exit 1' INT TERM
 
-# the kernel and the start-up image, out of the image itself
-packages=$(dirname "$image")/tool-packages
-if [ -d "$packages" ]; then
-    mkdir "$t/tools"
-    for p in "$packages"/*.apk; do tar -xzf "$p" -C "$t/tools" 2>/dev/null; done
-    locked() { tool=$1; shift; "$t/tools/lib/ld-musl-x86_64.so.1" --library-path "$t/tools/lib:$t/tools/usr/lib" "$t/tools/$tool" "$@"; }
-    unsq() { locked usr/bin/unsquashfs "$@"; }
-    sfdisk() { locked sbin/sfdisk "$@"; }
-elif command -v unsquashfs >/dev/null && command -v sfdisk >/dev/null; then
-    unsq() { unsquashfs "$@"; }
+if [ -n "$stick" ]; then
+    [ -s "$stick" ] || no "$stick is not a stick"
+    ovmf=$tools/usr/share/OVMF
+    for f in OVMF_CODE.fd OVMF_VARS.fd; do
+        [ -f "$ovmf/$f" ] || no "--tools must name the unpacked tool-packages: there is no UEFI firmware in $ovmf"
+    done
+    [ -f "$stick.firmware" ] || cp "$ovmf/OVMF_VARS.fd" "$stick.firmware"
 else
-    no "there is no unsquashfs and sfdisk: neither tool-packages/ beside $image nor on this machine"
-fi
-unsq -q -n -d "$t/x" "$image" boot/vmlinuz-lts boot/initramfs-pipeos >/dev/null 2>&1 || true
-[ -s "$t/x/boot/vmlinuz-lts" ] || no "$image has no kernel (boot/vmlinuz-lts)"
-[ -s "$t/x/boot/initramfs-pipeos" ] || no "$image has no start-up image (boot/initramfs-pipeos)"
+    # the kernel and the start-up image, out of the image itself
+    packages=$(dirname "$image")/tool-packages
+    if [ -d "$packages" ]; then
+        mkdir "$t/tools"
+        for p in "$packages"/*.apk; do tar -xzf "$p" -C "$t/tools" 2>/dev/null; done
+        locked() { tool=$1; shift; "$t/tools/lib/ld-musl-x86_64.so.1" --library-path "$t/tools/lib:$t/tools/usr/lib" "$t/tools/$tool" "$@"; }
+        unsq() { locked usr/bin/unsquashfs "$@"; }
+        sfdisk() { locked sbin/sfdisk "$@"; }
+    elif command -v unsquashfs >/dev/null && command -v sfdisk >/dev/null; then
+        unsq() { unsquashfs "$@"; }
+    else
+        no "there is no unsquashfs and sfdisk: neither tool-packages/ beside $image nor on this machine"
+    fi
+    unsq -q -n -d "$t/x" "$image" boot/vmlinuz-lts boot/initramfs-pipeos >/dev/null 2>&1 || true
+    [ -s "$t/x/boot/vmlinuz-lts" ] || no "$image has no kernel (boot/vmlinuz-lts)"
+    [ -s "$t/x/boot/initramfs-pipeos" ] || no "$image has no start-up image (boot/initramfs-pipeos)"
 
-# the stick: four partitions, each slot just large enough for the image
-size=$(( $(stat -c %s "$image") / 1048576 + 8 ))
-truncate -s "$(( 64 + size + size + 64 + 2 ))M" "$t/stick"
-printf 'label: gpt\nsize=64M, name=PIPEOS-BOOT\nsize=%sM, name=PIPEOS-A\nsize=%sM, name=PIPEOS-B\nname=PIPEOS-DATA\n' \
-    "$size" "$size" | sfdisk -q "$t/stick" >/dev/null
-start=$(sfdisk -d "$t/stick" | sed -n "s/^.*stick$number : start= *\([0-9]*\),.*$/\1/p")
-[ -n "$start" ] || no "the disk was not made"
-dd if="$image" of="$t/stick" bs=512 seek="$start" conv=notrunc,sparse status=none
-own=$(sfdisk --part-uuid "$t/stick" 1 | tr 'A-F' 'a-f')
-[ -n "$id" ] || id=$own
-echo "$own"
+    # the stick: four partitions, each slot just large enough for the image
+    size=$(( $(stat -c %s "$image") / 1048576 + 8 ))
+    truncate -s "$(( 64 + size + size + 64 + 2 ))M" "$t/stick"
+    printf 'label: gpt\nsize=64M, name=PIPEOS-BOOT\nsize=%sM, name=PIPEOS-A\nsize=%sM, name=PIPEOS-B\nname=PIPEOS-DATA\n' \
+        "$size" "$size" | sfdisk -q "$t/stick" >/dev/null
+    start=$(sfdisk -d "$t/stick" | sed -n "s/^.*stick$number : start= *\([0-9]*\),.*$/\1/p")
+    [ -n "$start" ] || no "the disk was not made"
+    dd if="$image" of="$t/stick" bs=512 seek="$start" conv=notrunc,sparse status=none
+    own=$(sfdisk --part-uuid "$t/stick" 1 | tr 'A-F' 'a-f')
+    [ -n "$id" ] || id=$own
+    echo "$own"
+fi
 
 # QEMU falls back to emulation by itself if KVM can be opened and not used
 if [ -z "${PIPEOS_NO_KVM:-}" ] && [ -r /dev/kvm ] && [ -w /dev/kvm ]; then accel=kvm; else accel=tcg; fi
 set -- -accel "$accel"
 [ "$accel" = tcg ] || set -- "$@" -accel tcg
-set -- "$@" -m "$memory" -display none -monitor none -nic none -no-reboot \
-    -serial "file:$log" -kernel "$t/x/boot/vmlinuz-lts" -initrd "$t/x/boot/initramfs-pipeos" \
-    -append "console=ttyS0 pipeos.disk=$id pipeos.slot=$slot $append" -device qemu-xhci,id=usb
+set -- "$@" -m "$memory" -display none -monitor none -nic none -serial "file:$log" -device qemu-xhci,id=usb
+if [ -n "$stick" ]; then
+    set -- "$@" -drive "if=pflash,format=raw,readonly=on,file=$ovmf/OVMF_CODE.fd" \
+        -drive "if=pflash,format=raw,file=$stick.firmware"
+    own=$stick
+else
+    set -- "$@" -no-reboot -kernel "$t/x/boot/vmlinuz-lts" -initrd "$t/x/boot/initramfs-pipeos" \
+        -append "console=ttyS0 pipeos.disk=$id pipeos.slot=$slot $append"
+    own=$t/stick
+fi
 if [ -n "$decoy" ]; then
     set -- "$@" -drive "if=none,id=decoy,format=raw,file=$decoy" -device usb-storage,bus=usb.0,drive=decoy
 fi
-set -- "$@" -drive "if=none,id=stick,format=raw,file=$t/stick" -device usb-storage,bus=usb.0,drive=stick
+# the firmware is told which stick to start; a kernel QEMU loads itself needs no telling
+if [ -n "$stick" ]; then first=,bootindex=0; else first=''; fi
+set -- "$@" -drive "if=none,id=stick,format=raw,file=$own" -device "usb-storage,bus=usb.0,drive=stick$first"
 : > "$log"
 qemu-system-x86_64 "$@" 2> "$t/qemu.err" &
 qemu=$!
