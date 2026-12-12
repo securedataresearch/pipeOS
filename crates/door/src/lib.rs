@@ -59,6 +59,9 @@ pub enum Request {
         /// The file, as a whole path.
         file: String,
     },
+    /// Go back to the version in the other slot: set it to be tried once,
+    /// and restart.
+    GoBack {},
     /// Which version is running, which slot the box starts from, and what
     /// became of the versions that were tried.
     Versions {},
@@ -103,6 +106,14 @@ pub enum Response {
     /// slot will be tried at the next start, and the box is restarting.
     Written {
         /// The slot that now holds it, `a` or `b`.
+        slot: String,
+        /// The version in it.
+        version: String,
+    },
+    /// The answer to [`Request::GoBack`]: the other slot will be tried at
+    /// the next start, and the box is restarting.
+    GoingBack {
+        /// The slot, `a` or `b`.
         slot: String,
         /// The version in it.
         version: String,
@@ -264,6 +275,7 @@ mod tests {
             Request::Health {},
             Request::Name {},
             Request::Versions {},
+            Request::GoBack {},
             Request::Update { file: "/x".into() },
             named,
         ] {

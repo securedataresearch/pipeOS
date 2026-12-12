@@ -256,6 +256,13 @@ fn carry_out(request: &Request, settings: &Settings) -> Response {
             },
             Err(reason) => Response::Refused { reason },
         },
+        Request::GoBack {} => match go_back(settings) {
+            Ok((slot, version)) => Response::GoingBack {
+                slot: slot.letter().into(),
+                version,
+            },
+            Err(reason) => Response::Refused { reason },
+        },
         Request::Versions {} => versions(settings),
         Request::Name {} => name(settings),
         Request::SetName { name: new } => {
@@ -578,6 +585,20 @@ fn update(file: &Path, settings: &Settings) -> Result<(release::grubenv::Slot, S
     if !file.is_absolute() {
         return Err("the image must be named by its whole path".into());
     }
+    try_other_slot(Some(file), settings)
+}
+
+/// Going back (`docs/boot-and-update.md` section 5, #377): the version in
+/// the other slot is set to be tried once, as an update's is, and the box
+/// restarts. Nothing is written to either slot. The older version meets
+/// the saved state by its own rule when it starts (section 7).
+fn go_back(settings: &Settings) -> Result<(release::grubenv::Slot, String), String> {
+    try_other_slot(None, settings)
+}
+
+/// Sets the other slot to be tried once and restarts: after writing `file`
+/// to it, or, with no file, as it is.
+fn try_other_slot(file: Option<&Path>, settings: &Settings) -> Result<(release::grubenv::Slot, String), String> {
     let stick = own_stick(settings)?;
     health::data_volume_is_mounted(&places(settings))?;
     let path = boot::copy_path(&settings.data_volume);
@@ -591,7 +612,7 @@ fn update(file: &Path, settings: &Settings) -> Result<(release::grubenv::Slot, S
     if WRITING.swap(true, Ordering::SeqCst) {
         return Err("another image is being written; wait for it".into());
     }
-    let written = stick.write_idle(file);
+    let written = file.map_or(Ok(stick.started.slot.other()), |file| stick.write_idle(file));
     WRITING.store(false, Ordering::SeqCst);
     let slot = written?;
     let device = stick.partition(if slot == release::grubenv::Slot::A { 2 } else { 3 })?;
@@ -604,16 +625,22 @@ fn update(file: &Path, settings: &Settings) -> Result<(release::grubenv::Slot, S
     if version.parse::<release::Version>().is_err() {
         return Err(format!("slot {} does not say which version it holds", slot.letter()));
     }
-    eprintln!(
-        "pipeosd: update: version {version} written to slot {} and read back",
-        slot.letter()
-    );
+    if file.is_some() {
+        eprintln!(
+            "pipeosd: update: version {version} written to slot {} and read back",
+            slot.letter()
+        );
+    }
 
     // the copy first, GRUB's file second, and then the copy says GRUB knows
     let mut trying = boot::Trying {
         slot: slot.letter().into(),
         version: version.clone(),
-        purpose: boot::Purpose::Update,
+        purpose: if file.is_some() {
+            boot::Purpose::Update
+        } else {
+            boot::Purpose::GoBack
+        },
         handed_over: false,
     };
     let save = |words: &boot::Words| {

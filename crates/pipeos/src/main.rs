@@ -16,6 +16,8 @@ const USAGE: &str = "usage: pipeos [--socket PATH] COMMAND
   update FILE update to the system image in FILE: write it to the slot
               this box is not running from, read it back, and restart to
               try it once
+  go-back     restart into the version this box ran before, in the other
+              slot, and stay on it if it is healthy
   versions    the version running, the slot this box starts from, and
               what became of the versions that were tried
   name        this box's name
@@ -80,6 +82,17 @@ fn main() -> ExitCode {
                 println!("model     {}", show(model));
                 println!("serial    {}", show(serial));
                 println!("firmware  {}", show(firmware));
+                ExitCode::SUCCESS
+            }
+            Ok(other) => unexpected(other),
+            Err(e) => {
+                eprintln!("pipeos: pipeosd not reached at {}: {e}", socket.display());
+                ExitCode::FAILURE
+            }
+        },
+        Some("go-back") => match door::ask_within(&socket, &Request::GoBack {}, door::UPDATE_LIMIT) {
+            Ok(Response::GoingBack { slot, version }) => {
+                println!("going back to version {version} in slot {slot}; restarting to try it");
                 ExitCode::SUCCESS
             }
             Ok(other) => unexpected(other),

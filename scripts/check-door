@@ -260,6 +260,21 @@ on_slot a; stop
 [ "$(sha256sum "$grubenv")" = "$before" ] && ! grep -q 'put right' "$t/daemon.log" && grep -q 'slots: running slot a; Ordinary' "$t/daemon.log" && r=ok || r=no
 row "an ordinary start writes nothing" "$r"
 
+# going back (#377): the other slot is tried as it is, and nothing is written
+export MOUNT_SAYS=2027.03
+fresh a
+before=$(sums none)
+ask go-back
+[ "$rc" = 0 ] && [ "$out" = "going back to version 2027.03 in slot b; restarting to try it" ] && [ "$(sums none)" = "$before" ] && restarted \
+    && [ "$(cat "$t/data/system/slots")" = '{"format":1,"good":"a","trying":{"slot":"b","version":"2027.03","purpose":"go-back","handed-over":true},"repairs":0}' ] \
+    && cmp -s "$grubenv" "$made/good-a-try-b" && r=ok || r=no
+row "go-back: the other slot is set to be tried once and the box restarts; no partition of either disk is written" "$r"
+ask go-back
+[ "$rc" = 1 ] && [ "$out" = "pipeos: refused: version 2027.03 is already waiting to be tried" ] && r=ok || r=no
+row "go-back: with a version already waiting to be tried, it is refused" "$r"
+stop
+unset MOUNT_SAYS
+
 # the new version has started (#375): the copy says slot b is being tried,
 # GRUB has cleared its own word, and the box is on slot b
 trial='{"format":1,"good":"a","trying":{"slot":"b","version":"2027.04","purpose":"update","handed-over":HANDED},"repairs":0}'
