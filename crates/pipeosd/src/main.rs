@@ -189,7 +189,7 @@ fn serve(settings: Settings) -> io::Result<()> {
 /// replaced; one that another `pipeosd` is answering on is not.
 ///
 /// The socket file is open to every local user on purpose: who may ask is
-/// decided by [`caller::uid`] on each connection, from what the kernel says,
+/// decided by [`caller::who`] on each connection, from what the kernel says,
 /// and not by the file's permissions.
 fn listen(socket: &Path) -> io::Result<UnixListener> {
     let at = |e: io::Error, what: &str| io::Error::new(e.kind(), format!("cannot {what} {}: {e}", socket.display()));
@@ -213,9 +213,11 @@ fn listen(socket: &Path) -> io::Result<UnixListener> {
 fn answer(stream: &UnixStream, settings: &Settings) {
     let _ = stream.set_read_timeout(Some(door::TIMEOUT));
     let _ = stream.set_write_timeout(Some(door::TIMEOUT));
-    match caller::uid(stream) {
-        Ok(uid) if uid == settings.allow_uid => {}
-        Ok(uid) => {
+    match caller::who(stream) {
+        Ok((uid, _)) if uid == settings.allow_uid => {}
+        // pipeosd asking itself, for the health verdict's first check
+        Ok((_, pid)) if pid == std::process::id() => {}
+        Ok((uid, _)) => {
             eprintln!("pipeosd: refused user {uid}");
             return refuse(stream, "this user may not ask pipeosd for anything");
         }
@@ -547,15 +549,15 @@ fn decide_trial(settings: &Settings, trying: &boot::Trying) {
         eprintln!("pipeosd: update: the new slot could not be saved as the one to start from: {e}");
         return;
     }
-    eprintln!(
-        "pipeosd: update: version {} passed its health check; slot {} is now the slot this box starts from",
-        trying.version, trying.slot
-    );
     let told = own_stick(settings).and_then(|stick| tell_grub(settings, &stick, &words));
     if let Err(why) = told {
         // the copy is the authority: the next start puts GRUB's file right
         eprintln!("pipeosd: update: GRUB's settings file could not be written: {why}");
     }
+    eprintln!(
+        "pipeosd: update: version {} passed its health check; slot {} is now the slot this box starts from",
+        trying.version, trying.slot
+    );
 }
 
 /// What `pipeos versions` shows.
