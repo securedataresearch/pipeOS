@@ -6,6 +6,7 @@
 
 mod caller;
 mod hardware;
+mod health;
 
 use std::fs;
 use std::io;
@@ -16,6 +17,7 @@ use std::process::ExitCode;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread;
+use std::time::Duration;
 
 use door::{DoorError, Request, Response};
 
@@ -27,19 +29,23 @@ struct Settings {
     socket: PathBuf,
     allow_uid: u32,
     sys_root: PathBuf,
+    health_limit: Duration,
 }
 
-const USAGE: &str = "usage: pipeosd --allow-uid UID [--socket PATH] [--sys-root DIR]
+const USAGE: &str = "usage: pipeosd --allow-uid UID [--socket PATH] [--sys-root DIR] [--health-limit SECONDS]
        pipeosd --version
 
   --allow-uid UID   the one user whose requests are carried out (required)
   --socket PATH     where to listen (default /run/pipeos/door.sock)
-  --sys-root DIR    read hardware facts from DIR instead of /sys";
+  --sys-root DIR    read hardware facts from DIR instead of /sys
+  --health-limit SECONDS
+                    how long the health verdict may take (default 30)";
 
 fn parse_args(mut args: impl Iterator<Item = String>) -> Result<Option<Settings>, String> {
     let mut socket = PathBuf::from(door::DEFAULT_SOCKET);
     let mut sys_root = PathBuf::from("/sys");
     let mut allow_uid = None;
+    let mut health_limit = door::HEALTH_LIMIT;
     while let Some(arg) = args.next() {
         let mut value = |name: &str| args.next().ok_or(format!("{name} needs a value"));
         match arg.as_str() {
@@ -53,6 +59,17 @@ fn parse_args(mut args: impl Iterator<Item = String>) -> Result<Option<Settings>
                         .map_err(|_| format!("--allow-uid: '{text}' is not a user number"))?,
                 );
             }
+            "--health-limit" => {
+                let text = value("--health-limit")?;
+                health_limit = match text.parse::<u64>() {
+                    Ok(seconds) if seconds > 0 => Duration::from_secs(seconds),
+                    _ => {
+                        return Err(format!(
+                            "--health-limit: '{text}' is not a number of seconds, 1 or more"
+                        ));
+                    }
+                };
+            }
             other => return Err(format!("unknown argument '{other}'")),
         }
     }
@@ -61,6 +78,7 @@ fn parse_args(mut args: impl Iterator<Item = String>) -> Result<Option<Settings>
         socket,
         allow_uid,
         sys_root,
+        health_limit,
     }))
 }
 
@@ -181,6 +199,9 @@ fn carry_out(request: &Request, settings: &Settings) -> Response {
             version: release::Version::built_as_text(),
         },
         Request::HardwareFacts {} => hardware::facts(&settings.sys_root),
+        Request::Health {} => Response::Health {
+            verdict: health::verdict(health::checks(settings.socket.clone()), settings.health_limit),
+        },
     }
 }
 
@@ -203,6 +224,18 @@ mod tests {
         assert!(args(&["--allow-uid", "root"]).is_err());
         assert!(args(&["--allow-uid", "-1"]).is_err());
         assert_eq!(args(&["--allow-uid", "1000"]).unwrap().unwrap().allow_uid, 1000);
+    }
+
+    #[test]
+    fn the_health_limit_is_whole_seconds_and_never_none() {
+        assert_eq!(
+            args(&["--allow-uid", "1"]).unwrap().unwrap().health_limit,
+            door::HEALTH_LIMIT
+        );
+        let two = args(&["--allow-uid", "1", "--health-limit", "2"]).unwrap().unwrap();
+        assert_eq!(two.health_limit, Duration::from_secs(2));
+        assert!(args(&["--allow-uid", "1", "--health-limit", "0"]).is_err());
+        assert!(args(&["--allow-uid", "1", "--health-limit", "soon"]).is_err());
     }
 
     #[test]

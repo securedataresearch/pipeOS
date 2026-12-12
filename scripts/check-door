@@ -4,14 +4,17 @@
 # is refused; with no pipeosd, pipeos says so and fails. (#436: "The
 # unprivileged program cannot do a privileged action except by asking the
 # privileged one, and each thing it may ask is listed and tested.")
+#
+# And the health verdict (#437): pass or fail, always within its time limit,
+# each check tried by breaking what it checks.
 set -eu
 cd "$(dirname "$0")/.."
 target=x86_64-unknown-linux-musl
 CARGO_NET_OFFLINE=true cargo build --locked --release --target "$target" >/dev/null 2>&1
 bin=$PWD/target/$target/release
 t=$(mktemp -d)
-pid=
-trap '[ -z "$pid" ] || kill "$pid" 2>/dev/null; rm -rf "$t"' EXIT
+pid='' other=''
+trap 'for p in $pid $other; do kill -KILL "$p" 2>/dev/null; done; rm -rf "$t"' EXIT
 mkdir -p "$t/sys/class/dmi/id"
 printf 'ThinkCentre M920q\n' > "$t/sys/class/dmi/id/product_name"
 printf 'MJ0TEST1\n' > "$t/sys/class/dmi/id/product_serial"
@@ -19,14 +22,15 @@ printf 'M1UKT77A\n' > "$t/sys/class/dmi/id/bios_version"
 
 n=0; fail=0
 row() { n=$((n + 1)); if [ "$2" = ok ]; then echo "PASS $n $1"; else echo "FAIL $n $1"; fail=1; fi; }
-start() { # start UID
-    "$bin/pipeosd" --allow-uid "$1" --socket "$t/door.sock" --sys-root "$t/sys" 2>"$t/daemon.log" &
+start() { # start UID [more options]
+    uid=$1; shift
+    "$bin/pipeosd" --allow-uid "$uid" --socket "$t/door.sock" --sys-root "$t/sys" "$@" 2>"$t/daemon.log" &
     pid=$!
     i=0
-    # the version is a number for a release and "unreleased" for a build
-    # like this one
-    until "$bin/pipeos" --socket "$t/door.sock" version 2>/dev/null | grep -q '^pipeosd [0-9u]\|^pipeos [0-9u]' && [ -S "$t/door.sock" ]; do
-        i=$((i + 1)); [ "$i" -lt 100 ] || { echo "check-door: pipeosd did not start"; cat "$t/daemon.log"; exit 1; }
+    # until this pipeosd answers, with its version or with a refusal: not
+    # until a socket file is there, which the one before may have left
+    until "$bin/pipeos" --socket "$t/door.sock" version 2>&1 | tr '\n' ' ' | grep -q 'pipeosd [0-9u]\|refused: '; do
+        i=$((i + 1)); [ "$i" -lt 200 ] || { echo "check-door: pipeosd did not start"; cat "$t/daemon.log"; exit 1; }
         sleep 0.05
     done
 }
@@ -54,6 +58,47 @@ out=$("$bin/pipeos" --socket "$t/door.sock" hardware 2>&1) && rc=0 || rc=$?
 row "a user who is not the allowed one is refused and learns nothing" "$r"
 grep -q "refused user $(id -u)" "$t/daemon.log" && r=ok || r=no
 row "pipeosd records whom it refused" "$r"
+stop
+
+# the health verdict
+health() { out=$("$bin/pipeos" --socket "${1:-$t/door.sock}" health 2>&1) && rc=0 || rc=$?; }
+
+health
+[ "$rc" = 1 ] && [ "$out" != pass ] && r=ok || r=no
+row "with no pipeosd there is no verdict, and that is not a pass" "$r"
+
+start "$(id -u)" --health-limit 2
+health
+[ "$rc" = 0 ] && [ "$out" = pass ] && r=ok || r=no
+row "health: on a box whose pipeosd answers, the verdict is pass" "$r"
+
+# the door taken away: pipeosd is still reached, by a second name for the
+# same socket, and nothing answers where its door should be
+ln "$t/door.sock" "$t/reach.sock"
+rm "$t/door.sock"
+health "$t/reach.sock"
+[ "$rc" = 1 ] && echo "$out" | grep -q '^fail: pipeosd answers at its door: not reached at ' && r=ok || r=no
+row "health: with nothing answering at the door, the verdict is fail, and names the check and why" "$r"
+
+# the door hangs: another pipeosd takes the door's place and is stopped, so
+# a caller is let in and never answered. The verdict comes at the limit (2
+# seconds here), not when the check gives up (5) and not never.
+"$bin/pipeosd" --allow-uid "$(id -u)" --socket "$t/door.sock" 2>/dev/null &
+other=$!
+i=0
+until [ "$("$bin/pipeos" --socket "$t/door.sock" version 2>/dev/null | grep -c '^pipeosd [0-9u]')" = 1 ]; do
+    i=$((i + 1)); [ "$i" -lt 100 ] || break
+    sleep 0.05
+done
+kill -STOP "$other"
+began=$(date +%s)
+health "$t/reach.sock"
+took=$(( $(date +%s) - began ))
+[ "$rc" = 1 ] && [ "$out" = "fail: pipeosd answers at its door: it did not finish within 2 seconds" ] \
+    && [ "$took" -ge 1 ] && [ "$took" -le 4 ] && r=ok || { r=no; echo "$out (after $took seconds)"; }
+row "health: a check that hangs is a fail when the time limit is reached" "$r"
+kill -KILL "$other" 2>/dev/null || true; wait "$other" 2>/dev/null || true; other=
+rm -f "$t/reach.sock"
 stop
 
 "$bin/pipeos" bogus >/dev/null 2>&1 && rc=0 || rc=$?

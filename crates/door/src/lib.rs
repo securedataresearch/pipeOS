@@ -25,6 +25,11 @@ pub const MAX_FRAME: usize = 64 * 1024;
 /// How long either side waits for the other before giving up.
 pub const TIMEOUT: Duration = Duration::from_secs(5);
 
+/// How long the health verdict may take. A check that has not finished by
+/// then has failed. Whoever asks for the verdict waits this long and
+/// [`TIMEOUT`] more.
+pub const HEALTH_LIMIT: Duration = Duration::from_secs(30);
+
 /// Everything `pipeos` may ask `pipeosd` to do. Adding a line here is how a
 /// new privileged action comes to exist, and each one gets a test.
 ///
@@ -38,6 +43,9 @@ pub enum Request {
     /// What the hardware says it is. The serial number is readable only by
     /// root, which is why this goes through the door.
     HardwareFacts {},
+    /// Is this box healthy: one verdict, pass or fail, within
+    /// [`HEALTH_LIMIT`]. It is what decides whether a new version is kept.
+    Health {},
 }
 
 /// What `pipeosd` says back.
@@ -59,8 +67,29 @@ pub enum Response {
         /// The firmware (BIOS) version.
         firmware: Option<String>,
     },
+    /// The answer to [`Request::Health`].
+    Health {
+        /// Pass, or fail with the check that failed and why.
+        verdict: Verdict,
+    },
     /// The request was not carried out.
     Refused {
+        /// Why, in words a person can read.
+        reason: String,
+    },
+}
+
+/// The health verdict. There is no third answer: a check that could not be
+/// made, or did not finish in time, is a fail.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "is", rename_all = "kebab-case", deny_unknown_fields)]
+pub enum Verdict {
+    /// Every check passed.
+    Pass {},
+    /// The first check on the list that did not pass.
+    Fail {
+        /// Which check, in the words the list uses.
+        check: String,
         /// Why, in words a person can read.
         reason: String,
     },
@@ -132,8 +161,14 @@ pub fn parse_request(line: &[u8]) -> Result<Request, DoorError> {
 
 /// Asks `pipeosd`, listening at `socket`, to carry out `request`.
 pub fn ask(socket: &Path, request: &Request) -> Result<Response, DoorError> {
+    ask_within(socket, request, TIMEOUT)
+}
+
+/// As [`ask`], waiting up to `wait` for the answer: for a request whose
+/// answer takes time by design.
+pub fn ask_within(socket: &Path, request: &Request, wait: Duration) -> Result<Response, DoorError> {
     let stream = UnixStream::connect(socket)?;
-    stream.set_read_timeout(Some(TIMEOUT))?;
+    stream.set_read_timeout(Some(wait))?;
     stream.set_write_timeout(Some(TIMEOUT))?;
     // `pipeosd` may refuse and close before it has read the request: then
     // the write can fail, and the refusal is still there to be read. The
@@ -161,12 +196,37 @@ mod tests {
 
     #[test]
     fn every_request_survives_the_trip() {
-        for request in [Request::Version {}, Request::HardwareFacts {}] {
+        for request in [Request::Version {}, Request::HardwareFacts {}, Request::Health {}] {
             let mut out = Vec::new();
             write_frame(&mut out, &request).unwrap();
             let line = read_frame(out.as_slice()).unwrap();
             assert_eq!(parse_request(&line).unwrap(), request);
         }
+    }
+
+    #[test]
+    fn a_verdict_is_pass_or_fail_and_nothing_else() {
+        let fail = Response::Health {
+            verdict: Verdict::Fail {
+                check: "the door".into(),
+                reason: "shut".into(),
+            },
+        };
+        let mut out = Vec::new();
+        write_frame(&mut out, &fail).unwrap();
+        assert_eq!(
+            out,
+            b"{\"answer\":\"health\",\"verdict\":{\"is\":\"fail\",\"check\":\"the door\",\"reason\":\"shut\"}}\n"
+        );
+        let pass: Response = serde_json::from_str(r#"{"answer":"health","verdict":{"is":"pass"}}"#).unwrap();
+        assert_eq!(
+            pass,
+            Response::Health {
+                verdict: Verdict::Pass {}
+            }
+        );
+        assert!(serde_json::from_str::<Response>(r#"{"answer":"health","verdict":{"is":"unknown"}}"#).is_err());
+        assert!(serde_json::from_str::<Response>(r#"{"answer":"health","verdict":{"is":"pass","but":"x"}}"#).is_err());
     }
 
     #[test]
