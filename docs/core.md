@@ -185,13 +185,12 @@ settled:*
 | System tools | `strace`, `lsof`, `iotop`, `sysstat`, `pciutils`, `usbutils`, `dmidecode` |
 | Network tools | `nmap`, `tcpdump`, `mtr`, `iperf3`, `iftop`, `bind-tools`, `ethtool` |
 | Media tools | `ffmpeg`, `imagemagick`, `poppler`, `pandoc` |
-| Data science tools | R and Julia; not RStudio |
+| Data science tools | R; not RStudio, and not Julia |
 | Build tools | a C compiler, `make`, the Rust toolchain |
 
-Still open: the final names and contents of the bundles. Checked 2026-12-11
-against Alpine 3.24's package index: R is packaged (in `community`) and
-Julia is not, so a Julia in the data science bundle would have to come from
-somewhere else, which is not decided.
+Still open: the final names and contents of the bundles. Julia is out
+(Sam, 2026-12-11): Alpine 3.24 packages R, in `community`, and does not
+package Julia.
 
 - **Go with streaming:** `chromium`, `chromium-swiftshader`, `ffmpeg`, `xvfb`, the
   fonts, `intel-media-driver`, `libva`, `libva-utils`, `mesa-vulkan-intel`.
