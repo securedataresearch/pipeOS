@@ -4,9 +4,11 @@
 //! in the `door` crate, for one user only. It does nothing else, and nothing
 //! by itself.
 
+mod boot;
 mod caller;
 mod hardware;
 mod health;
+mod slots;
 mod state;
 
 use std::fs;
@@ -15,8 +17,8 @@ use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
-use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, OnceLock};
 use std::thread;
 use std::time::Duration;
 
@@ -34,10 +36,14 @@ struct Settings {
     state_dir: PathBuf,
     data_volume: PathBuf,
     mounts: PathBuf,
+    dev_root: PathBuf,
+    command_line: PathBuf,
+    boot_dir: Option<PathBuf>,
 }
 
 const USAGE: &str = "usage: pipeosd --allow-uid UID [--socket PATH] [--sys-root DIR] [--health-limit SECONDS]
                [--data-volume DIR] [--state-dir DIR] [--mounts FILE]
+               [--dev-root DIR] [--command-line FILE] [--boot-dir DIR]
        pipeosd --version
 
   --allow-uid UID   the one user whose requests are carried out (required)
@@ -48,7 +54,13 @@ const USAGE: &str = "usage: pipeosd --allow-uid UID [--socket PATH] [--sys-root 
   --data-volume DIR where the data volume is mounted (default /data)
   --state-dir DIR   where the saved state is kept (default state, in the
                     data volume)
-  --mounts FILE     read what is mounted from FILE instead of /proc/mounts";
+  --mounts FILE     read what is mounted from FILE instead of /proc/mounts
+  --dev-root DIR    find devices in DIR instead of /dev
+  --command-line FILE
+                    read the kernel command line from FILE instead of
+                    /proc/cmdline
+  --boot-dir DIR    the stick's first partition is mounted at DIR; without
+                    this pipeosd mounts it itself for as long as it needs";
 
 fn parse_args(mut args: impl Iterator<Item = String>) -> Result<Option<Settings>, String> {
     let mut socket = PathBuf::from(door::DEFAULT_SOCKET);
@@ -58,6 +70,9 @@ fn parse_args(mut args: impl Iterator<Item = String>) -> Result<Option<Settings>
     let mut state_dir = None;
     let mut data_volume = PathBuf::from("/data");
     let mut mounts = PathBuf::from("/proc/mounts");
+    let mut dev_root = PathBuf::from("/dev");
+    let mut command_line = PathBuf::from("/proc/cmdline");
+    let mut boot_dir = None;
     while let Some(arg) = args.next() {
         let mut value = |name: &str| args.next().ok_or(format!("{name} needs a value"));
         match arg.as_str() {
@@ -67,6 +82,9 @@ fn parse_args(mut args: impl Iterator<Item = String>) -> Result<Option<Settings>
             "--state-dir" => state_dir = Some(PathBuf::from(value("--state-dir")?)),
             "--data-volume" => data_volume = value("--data-volume")?.into(),
             "--mounts" => mounts = value("--mounts")?.into(),
+            "--dev-root" => dev_root = value("--dev-root")?.into(),
+            "--command-line" => command_line = value("--command-line")?.into(),
+            "--boot-dir" => boot_dir = Some(PathBuf::from(value("--boot-dir")?)),
             "--allow-uid" => {
                 let text = value("--allow-uid")?;
                 allow_uid = Some(
@@ -97,6 +115,9 @@ fn parse_args(mut args: impl Iterator<Item = String>) -> Result<Option<Settings>
         state_dir: state_dir.unwrap_or_else(|| data_volume.join("state")),
         data_volume,
         mounts,
+        dev_root,
+        command_line,
+        boot_dir,
     }))
 }
 
@@ -123,7 +144,12 @@ fn main() -> ExitCode {
 
 /// Makes the socket and answers until killed.
 fn serve(settings: Settings) -> io::Result<()> {
-    meet_saved_state(&settings);
+    let start = meet_slots(&settings);
+    // from the wrong slot the saved state is not touched: this may be an
+    // older version than the one that last wrote it
+    if !matches!(start, Some(boot::Start::WrongSlot | boot::Start::WrongSlotAgain)) {
+        meet_saved_state(&settings);
+    }
     let listener = listen(&settings.socket)?;
     eprintln!(
         "pipeosd: listening on {} for user {}",
@@ -131,6 +157,11 @@ fn serve(settings: Settings) -> io::Result<()> {
         settings.allow_uid
     );
     let settings = Arc::new(settings);
+    if let Some(boot::Start::Trial(trying)) = start {
+        // the door is open now, which the verdict's first check needs
+        let settings = Arc::clone(&settings);
+        thread::spawn(move || decide_trial(&settings, &trying));
+    }
     let busy = Arc::new(AtomicUsize::new(0));
     for stream in listener.incoming() {
         let stream = match stream {
@@ -158,7 +189,7 @@ fn serve(settings: Settings) -> io::Result<()> {
 /// replaced; one that another `pipeosd` is answering on is not.
 ///
 /// The socket file is open to every local user on purpose: who may ask is
-/// decided by [`caller::uid`] on each connection, from what the kernel says,
+/// decided by [`caller::who`] on each connection, from what the kernel says,
 /// and not by the file's permissions.
 fn listen(socket: &Path) -> io::Result<UnixListener> {
     let at = |e: io::Error, what: &str| io::Error::new(e.kind(), format!("cannot {what} {}: {e}", socket.display()));
@@ -182,9 +213,11 @@ fn listen(socket: &Path) -> io::Result<UnixListener> {
 fn answer(stream: &UnixStream, settings: &Settings) {
     let _ = stream.set_read_timeout(Some(door::TIMEOUT));
     let _ = stream.set_write_timeout(Some(door::TIMEOUT));
-    match caller::uid(stream) {
-        Ok(uid) if uid == settings.allow_uid => {}
-        Ok(uid) => {
+    match caller::who(stream) {
+        Ok((uid, _)) if uid == settings.allow_uid => {}
+        // pipeosd asking itself, for the health verdict's first check
+        Ok((_, pid)) if pid == std::process::id() => {}
+        Ok((uid, _)) => {
             eprintln!("pipeosd: refused user {uid}");
             return refuse(stream, "this user may not ask pipeosd for anything");
         }
@@ -218,6 +251,21 @@ fn carry_out(request: &Request, settings: &Settings) -> Response {
             version: release::Version::built_as_text(),
         },
         Request::HardwareFacts {} => hardware::facts(&settings.sys_root),
+        Request::Update { file } => match update(Path::new(file), settings) {
+            Ok((slot, version)) => Response::Written {
+                slot: slot.letter().into(),
+                version,
+            },
+            Err(reason) => Response::Refused { reason },
+        },
+        Request::GoBack {} => match go_back(settings) {
+            Ok((slot, version)) => Response::GoingBack {
+                slot: slot.letter().into(),
+                version,
+            },
+            Err(reason) => Response::Refused { reason },
+        },
+        Request::Versions {} => versions(settings),
         Request::Name {} => name(settings),
         Request::SetName { name: new } => {
             if !state::is_a_box_name(new) {
@@ -243,6 +291,19 @@ fn places(settings: &Settings) -> health::Places {
         data_volume: settings.data_volume.clone(),
         mounts: settings.mounts.clone(),
         state_dir: settings.state_dir.clone(),
+        wrong_slot: WRONG_SLOT.get().cloned(),
+    }
+}
+
+/// Set once, at the start, if the box is on a slot it should not be on and
+/// a repair of GRUB's file did not change that.
+static WRONG_SLOT: OnceLock<String> = OnceLock::new();
+
+/// Restarts the box.
+fn restart(why: &str) {
+    eprintln!("pipeosd: restarting: {why}");
+    if let Err(e) = std::process::Command::new("reboot").status() {
+        eprintln!("pipeosd: the box could not be restarted: {e}");
     }
 }
 
@@ -281,6 +342,333 @@ fn meet_saved_state(settings: &Settings) {
         }
         Err(e) => eprintln!("pipeosd: {e}"),
     }
+}
+
+/// The stick this box started from, or why that cannot be told.
+fn own_stick(settings: &Settings) -> Result<slots::Stick, String> {
+    let command_line = fs::read_to_string(&settings.command_line)
+        .map_err(|e| format!("{} cannot be read: {e}", settings.command_line.display()))?;
+    Ok(slots::Stick {
+        sys_root: settings.sys_root.clone(),
+        dev_root: settings.dev_root.clone(),
+        started: slots::started(&command_line)?,
+    })
+}
+
+/// The directory pipeosd keeps its own short-lived things in: the one its
+/// socket is in.
+fn run_dir(settings: &Settings) -> &Path {
+    settings.socket.parent().unwrap_or(Path::new("/run/pipeos"))
+}
+
+/// Mounts `device` at a directory of pipeosd's own for as long as `work`
+/// takes, and no longer.
+fn with_mounted<T>(
+    settings: &Settings,
+    device: &Path,
+    kind: &str,
+    options: &str,
+    work: impl FnOnce(&Path) -> T,
+) -> Result<T, String> {
+    let dir = run_dir(settings).join(format!("mounted-{kind}"));
+    fs::create_dir_all(&dir).map_err(|e| format!("{} cannot be made: {e}", dir.display()))?;
+    let run = |program: &str, args: &[&std::ffi::OsStr]| {
+        let done = std::process::Command::new(program).args(args).status();
+        match done {
+            Ok(status) if status.success() => Ok(()),
+            Ok(status) => Err(format!("{program} failed for {}: {status}", device.display())),
+            Err(e) => Err(format!("{program} could not be run: {e}")),
+        }
+    };
+    run(
+        "mount",
+        &[
+            "-t".as_ref(),
+            kind.as_ref(),
+            "-o".as_ref(),
+            options.as_ref(),
+            device.as_ref(),
+            dir.as_ref(),
+        ],
+    )?;
+    let result = work(&dir);
+    run("umount", &[dir.as_ref()])?;
+    Ok(result)
+}
+
+/// Runs `work` on GRUB's settings file. The stick's first partition is
+/// mounted only for as long as that takes: it is a FAT filesystem, which a
+/// power cut can damage while it is mounted for writing.
+fn with_grub_file<T>(settings: &Settings, stick: &slots::Stick, work: impl FnOnce(&Path) -> T) -> Result<T, String> {
+    const FILE: &str = "EFI/pipeos/grubenv";
+    if let Some(dir) = &settings.boot_dir {
+        return Ok(work(&dir.join(FILE)));
+    }
+    let device = stick.partition(1)?;
+    with_mounted(settings, &device, "vfat", "rw,nodev,nosuid,noexec,sync", |dir| {
+        work(&dir.join(FILE))
+    })
+}
+
+/// Writes GRUB's two words as `words` has them.
+fn tell_grub(settings: &Settings, stick: &slots::Stick, words: &boot::Words) -> Result<(), String> {
+    let (good, trying) = boot::for_grub(words, false);
+    with_grub_file(settings, stick, |file| {
+        // a file that cannot be read is written afresh
+        let mut grub = release::grubenv::read(file).unwrap_or_default();
+        grub.set_slot("good", good)
+            .and_then(|()| grub.set_slot("try", trying))
+            .map_err(|e| e.to_string())?;
+        release::grubenv::write_in_place(file, &grub).map_err(|e| e.to_string())
+    })?
+}
+
+/// At a start: compares the slot the box is running, the copy of the two
+/// slot words on the data volume, and GRUB's file, says which of the starts
+/// in `docs/boot-and-update.md` section 5 this is, and does what that start
+/// calls for, short of the health verdict, which needs the door open
+/// ([`decide_trial`]). Returns the start, or `None` on a machine that was
+/// not started as a box.
+fn meet_slots(settings: &Settings) -> Option<boot::Start> {
+    let stick = own_stick(settings).ok()?;
+    if let Err(why) = health::data_volume_is_mounted(&places(settings)) {
+        eprintln!("pipeosd: slots: not looked at: {why}");
+        return None;
+    }
+    let path = boot::copy_path(&settings.data_volume);
+    let tried = boot::tried_path(&settings.data_volume);
+    let copy = boot::read_copy(&path);
+    let grub = match with_grub_file(settings, &stick, release::grubenv::read) {
+        Ok(Ok(grub)) => Some(grub),
+        Ok(Err(e)) => {
+            eprintln!("pipeosd: slots: GRUB's settings file cannot be read: {e}");
+            None
+        }
+        Err(why) => {
+            eprintln!("pipeosd: slots: GRUB's settings file was not reached: {why}");
+            None
+        }
+    };
+    let running = stick.started.slot;
+    let (start, words) = boot::at_start(running, copy.clone(), grub.as_ref());
+    eprintln!("pipeosd: slots: running slot {}; {start:?}", running.letter());
+    if copy.as_ref() != Some(&words)
+        && let Err(e) = boot::write_copy(&path, &words)
+    {
+        eprintln!("pipeosd: slots: the copy could not be written: {e}");
+        return Some(start);
+    }
+    let not_kept = |trying: &boot::Trying, reason: &str| {
+        let entry = door::Tried {
+            version: trying.version.clone(),
+            kept: false,
+            reason: Some(reason.into()),
+        };
+        if let Err(e) = boot::remember(&tried, entry) {
+            eprintln!("pipeosd: slots: what was tried could not be recorded: {e}");
+        }
+    };
+    let during_trial = matches!(start, boot::Start::Trial(_));
+    match &start {
+        boot::Start::DidNotLast(trying) => not_kept(trying, "it was started and did not stay up"),
+        boot::Start::Interrupted(trying) => {
+            not_kept(
+                trying,
+                "the update was interrupted before the restart; nothing was tried",
+            );
+        }
+        boot::Start::WrongSlotAgain => {
+            let why = format!(
+                "it started from slot {} and should start from slot {}; GRUB's settings file was rewritten and that did not help",
+                running.letter(),
+                words.good
+            );
+            let _ = WRONG_SLOT.set(why);
+            return Some(start);
+        }
+        boot::Start::Ordinary | boot::Start::NoCopy | boot::Start::Trial(_) | boot::Start::WrongSlot => {}
+    }
+    if !boot::grub_agrees(&words, during_trial, grub.as_ref()) {
+        let mut as_grub_has_it = words.clone();
+        if during_trial {
+            // GRUB cleared its own `try` before it started this slot
+            as_grub_has_it.trying = None;
+        }
+        match tell_grub(settings, &stick, &as_grub_has_it) {
+            Ok(()) => eprintln!("pipeosd: slots: GRUB's settings file was put right from the copy"),
+            Err(why) => eprintln!("pipeosd: slots: GRUB's settings file could not be put right: {why}"),
+        }
+    }
+    if start == boot::Start::WrongSlot {
+        restart(&format!(
+            "this is slot {} and the box starts from slot {}",
+            running.letter(),
+            words.good
+        ));
+    }
+    Some(start)
+}
+
+/// The new version has started: the health verdict decides whether the box
+/// stays on it. Pass: this slot becomes the one the box starts from, in the
+/// copy and then in GRUB's file. Fail: the reason is recorded, and the box
+/// restarts; GRUB has already cleared its `try`, so it starts the old slot.
+fn decide_trial(settings: &Settings, trying: &boot::Trying) {
+    let path = boot::copy_path(&settings.data_volume);
+    let tried = boot::tried_path(&settings.data_volume);
+    let verdict = health::verdict(health::checks(&places(settings)), settings.health_limit);
+    let (kept, reason) = match verdict {
+        door::Verdict::Pass {} => (true, None),
+        door::Verdict::Fail { check, reason } => (false, Some(format!("{check}: {reason}"))),
+    };
+    if let Some(reason) = &reason {
+        eprintln!(
+            "pipeosd: update: version {} failed its health check: {reason}",
+            trying.version
+        );
+    }
+    let entry = door::Tried {
+        version: trying.version.clone(),
+        kept,
+        reason,
+    };
+    if let Err(e) = boot::remember(&tried, entry) {
+        eprintln!("pipeosd: update: what was tried could not be recorded: {e}");
+    }
+    if !kept {
+        return restart("the version being tried is not healthy");
+    }
+    let slot = if trying.slot == "b" {
+        release::grubenv::Slot::B
+    } else {
+        release::grubenv::Slot::A
+    };
+    let words = boot::Words::settled(slot);
+    if let Err(e) = boot::write_copy(&path, &words) {
+        // nothing has changed: the box starts the old slot next time
+        eprintln!("pipeosd: update: the new slot could not be saved as the one to start from: {e}");
+        return;
+    }
+    let told = own_stick(settings).and_then(|stick| tell_grub(settings, &stick, &words));
+    if let Err(why) = told {
+        // the copy is the authority: the next start puts GRUB's file right
+        eprintln!("pipeosd: update: GRUB's settings file could not be written: {why}");
+    }
+    eprintln!(
+        "pipeosd: update: version {} passed its health check; slot {} is now the slot this box starts from",
+        trying.version, trying.slot
+    );
+}
+
+/// What `pipeos versions` shows.
+fn versions(settings: &Settings) -> Response {
+    let copy = boot::read_copy(&boot::copy_path(&settings.data_volume));
+    Response::Versions {
+        running: release::Version::built_as_text(),
+        slot: own_stick(settings).ok().map(|stick| stick.started.slot.letter().into()),
+        good: copy.as_ref().map(|words| words.good.clone()),
+        waiting: copy.and_then(|words| words.trying).map(|trying| trying.version),
+        tried: boot::read_tried(&boot::tried_path(&settings.data_volume)),
+    }
+}
+
+/// One image is written at a time.
+static WRITING: AtomicBool = AtomicBool::new(false);
+
+/// An update from a file (`docs/boot-and-update.md` section 5, steps 2 to
+/// 5): the image is written to the idle slot and read back; the slot is
+/// mounted to see that it holds a system and which version; the slot is set
+/// to be tried once, in the copy on the data volume and then in GRUB's
+/// file; and the box is restarted. The saved state is copied by the new
+/// version itself, before it uses it (section 7).
+///
+/// Returns the slot and the version in it.
+fn update(file: &Path, settings: &Settings) -> Result<(release::grubenv::Slot, String), String> {
+    if !file.is_absolute() {
+        return Err("the image must be named by its whole path".into());
+    }
+    try_other_slot(Some(file), settings)
+}
+
+/// Going back (`docs/boot-and-update.md` section 5, #377): the version in
+/// the other slot is set to be tried once, as an update's is, and the box
+/// restarts. Nothing is written to either slot. The older version meets
+/// the saved state by its own rule when it starts (section 7).
+fn go_back(settings: &Settings) -> Result<(release::grubenv::Slot, String), String> {
+    try_other_slot(None, settings)
+}
+
+/// Sets the other slot to be tried once and restarts: after writing `file`
+/// to it, or, with no file, as it is.
+fn try_other_slot(file: Option<&Path>, settings: &Settings) -> Result<(release::grubenv::Slot, String), String> {
+    let stick = own_stick(settings)?;
+    health::data_volume_is_mounted(&places(settings))?;
+    let path = boot::copy_path(&settings.data_volume);
+    let mut words = boot::read_copy(&path).unwrap_or_else(|| boot::Words::settled(stick.started.slot));
+    if let Some(waiting) = &words.trying {
+        return Err(format!("version {} is already waiting to be tried", waiting.version));
+    }
+    if words.good != stick.started.slot.letter() {
+        return Err("this box is not running the slot it starts from; restart it first".into());
+    }
+    if WRITING.swap(true, Ordering::SeqCst) {
+        return Err("another image is being written; wait for it".into());
+    }
+    let written = file.map_or(Ok(stick.started.slot.other()), |file| stick.write_idle(file));
+    WRITING.store(false, Ordering::SeqCst);
+    let slot = written?;
+    let device = stick.partition(if slot == release::grubenv::Slot::A { 2 } else { 3 })?;
+    let version = with_mounted(settings, &device, "squashfs", "ro", |dir| {
+        fs::read_to_string(dir.join("etc/pipeos-release"))
+    })
+    .and_then(|read| read.map_err(|e| e.to_string()))
+    .map_err(|why| format!("slot {} holds no system this box can start: {why}", slot.letter()))?;
+    let version = version.trim().to_string();
+    if version.parse::<release::Version>().is_err() {
+        return Err(format!("slot {} does not say which version it holds", slot.letter()));
+    }
+    if file.is_some() {
+        eprintln!(
+            "pipeosd: update: version {version} written to slot {} and read back",
+            slot.letter()
+        );
+    }
+
+    // the copy first, GRUB's file second, and then the copy says GRUB knows
+    let mut trying = boot::Trying {
+        slot: slot.letter().into(),
+        version: version.clone(),
+        purpose: if file.is_some() {
+            boot::Purpose::Update
+        } else {
+            boot::Purpose::GoBack
+        },
+        handed_over: false,
+    };
+    let save = |words: &boot::Words| {
+        boot::write_copy(&path, words).map_err(|e| format!("the slot to try could not be saved: {e}"))
+    };
+    words.trying = Some(trying.clone());
+    save(&words)?;
+    trying.handed_over = true;
+    let mut handed = words.clone();
+    handed.trying = Some(trying);
+    if let Err(why) = tell_grub(settings, &stick, &handed) {
+        words.trying = None;
+        save(&words)?;
+        return Err(format!("GRUB could not be told to try slot {}: {why}", slot.letter()));
+    }
+    save(&handed)?;
+    eprintln!(
+        "pipeosd: update: slot {} is set to be tried once; restarting",
+        slot.letter()
+    );
+    // after the answer has gone out
+    thread::spawn(|| {
+        thread::sleep(Duration::from_secs(1));
+        restart("to try the new version");
+    });
+    Ok((slot, version))
 }
 
 /// The box's name as it is saved now.

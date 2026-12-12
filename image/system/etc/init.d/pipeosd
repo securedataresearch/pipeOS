@@ -1,8 +1,9 @@
 #!/sbin/openrc-run
 # Starts pipeosd, the privileged program, for the one user who may ask it
 # for anything: pipeos, whom the build made (scripts/assemble-image).
-# What pipeosd writes about itself goes to /run/pipeos/pipeosd.log, which
-# is in memory.
+# What pipeosd writes about itself goes to the console: it says little, and
+# what it says is what a person at the box wants to see, such as whether
+# a new version was kept.
 
 description="pipeosd: does the few things that need root, on request, from a fixed list"
 
@@ -10,7 +11,7 @@ command=/usr/sbin/pipeosd
 command_args="--allow-uid $(id -u pipeos)"
 command_background=yes
 pidfile=/run/pipeos/pipeosd.pid
-error_log=/run/pipeos/pipeosd.log
+error_log=/dev/console
 
 depend() {
 	need dev
@@ -19,4 +20,18 @@ depend() {
 
 start_pre() {
 	mkdir -p /run/pipeos
+}
+
+# Started means its door is open: pipeosd looks at the slots and the saved
+# state first, and whatever starts after it may ask at once.
+start_post() {
+	i=0
+	until [ -S /run/pipeos/door.sock ]; do
+		i=$((i + 1))
+		if [ "$i" -gt 300 ]; then
+			eerror "pipeosd did not open its door"
+			return 1
+		fi
+		sleep 0.1
+	done
 }

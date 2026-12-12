@@ -30,6 +30,10 @@ pub const TIMEOUT: Duration = Duration::from_secs(5);
 /// [`TIMEOUT`] more.
 pub const HEALTH_LIMIT: Duration = Duration::from_secs(30);
 
+/// How long writing an image to a slot and reading it back may take. A slow
+/// stick needs minutes for it.
+pub const UPDATE_LIMIT: Duration = Duration::from_secs(30 * 60);
+
 /// Everything `pipeos` may ask `pipeosd` to do. Adding a line here is how a
 /// new privileged action comes to exist, and each one gets a test.
 ///
@@ -48,6 +52,19 @@ pub enum Request {
     Health {},
     /// The box's name, from the saved state.
     Name {},
+    /// Update from a file: write the system image in it to the idle slot
+    /// of the box's own stick, read it back, set that slot to be tried
+    /// once, and restart.
+    Update {
+        /// The file, as a whole path.
+        file: String,
+    },
+    /// Go back to the version in the other slot: set it to be tried once,
+    /// and restart.
+    GoBack {},
+    /// Which version is running, which slot the box starts from, and what
+    /// became of the versions that were tried.
+    Versions {},
     /// Give the box a name, and save it.
     SetName {
         /// The new name.
@@ -85,11 +102,53 @@ pub enum Response {
         /// The box's name.
         name: Option<String>,
     },
+    /// The answer to [`Request::Update`]: the image is in the slot, the
+    /// slot will be tried at the next start, and the box is restarting.
+    Written {
+        /// The slot that now holds it, `a` or `b`.
+        slot: String,
+        /// The version in it.
+        version: String,
+    },
+    /// The answer to [`Request::GoBack`]: the other slot will be tried at
+    /// the next start, and the box is restarting.
+    GoingBack {
+        /// The slot, `a` or `b`.
+        slot: String,
+        /// The version in it.
+        version: String,
+    },
+    /// The answer to [`Request::Versions`].
+    Versions {
+        /// The version that is running.
+        running: String,
+        /// The slot it is running from, `a` or `b`; `None` on a machine
+        /// that was not started as a box.
+        slot: Option<String>,
+        /// The slot the box starts from.
+        good: Option<String>,
+        /// The version waiting to be tried at the next start, if any.
+        waiting: Option<String>,
+        /// What became of each version that was tried, oldest first.
+        tried: Vec<Tried>,
+    },
     /// The request was not carried out.
     Refused {
         /// Why, in words a person can read.
         reason: String,
     },
+}
+
+/// What became of a version that was tried.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+pub struct Tried {
+    /// The version.
+    pub version: String,
+    /// Whether the box stayed on it.
+    pub kept: bool,
+    /// If it did not: why, in words a person can read.
+    pub reason: Option<String>,
 }
 
 /// The health verdict. There is no third answer: a check that could not be
@@ -215,6 +274,9 @@ mod tests {
             Request::HardwareFacts {},
             Request::Health {},
             Request::Name {},
+            Request::Versions {},
+            Request::GoBack {},
+            Request::Update { file: "/x".into() },
             named,
         ] {
             let mut out = Vec::new();

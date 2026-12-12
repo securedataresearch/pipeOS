@@ -13,6 +13,13 @@ const USAGE: &str = "usage: pipeos [--socket PATH] COMMAND
   version     the version of this program and of pipeosd
   hardware    what this box's hardware says it is
   health      is this box healthy: pass, or fail and why
+  update FILE update to the system image in FILE: write it to the slot
+              this box is not running from, read it back, and restart to
+              try it once
+  go-back     restart into the version this box ran before, in the other
+              slot, and stay on it if it is healthy
+  versions    the version running, the slot this box starts from, and
+              what became of the versions that were tried
   name        this box's name
   name NEW    give this box a name
 
@@ -51,7 +58,7 @@ fn main() -> ExitCode {
                 return ExitCode::SUCCESS;
             }
             _ if command.is_none() => command = Some(arg),
-            _ if command.as_deref() == Some("name") && new_name.is_none() => new_name = Some(arg),
+            _ if matches!(command.as_deref(), Some("name" | "update")) && new_name.is_none() => new_name = Some(arg),
             other => return usage(&format!("unexpected argument '{other}'")),
         }
     }
@@ -75,6 +82,66 @@ fn main() -> ExitCode {
                 println!("model     {}", show(model));
                 println!("serial    {}", show(serial));
                 println!("firmware  {}", show(firmware));
+                ExitCode::SUCCESS
+            }
+            Ok(other) => unexpected(other),
+            Err(e) => {
+                eprintln!("pipeos: pipeosd not reached at {}: {e}", socket.display());
+                ExitCode::FAILURE
+            }
+        },
+        Some("go-back") => match door::ask_within(&socket, &Request::GoBack {}, door::UPDATE_LIMIT) {
+            Ok(Response::GoingBack { slot, version }) => {
+                println!("going back to version {version} in slot {slot}; restarting to try it");
+                ExitCode::SUCCESS
+            }
+            Ok(other) => unexpected(other),
+            Err(e) => {
+                eprintln!("pipeos: pipeosd not reached at {}: {e}", socket.display());
+                ExitCode::FAILURE
+            }
+        },
+        Some("update") => {
+            let Some(file) = new_name else {
+                return usage("update needs the image's file");
+            };
+            // pipeosd reads the file itself, so it needs the whole path
+            let file = std::path::absolute(&file).map_or(file, |path| path.display().to_string());
+            match door::ask_within(&socket, &Request::Update { file }, door::UPDATE_LIMIT) {
+                Ok(Response::Written { slot, version }) => {
+                    println!("version {version} written to slot {slot} and read back; restarting to try it");
+                    ExitCode::SUCCESS
+                }
+                Ok(other) => unexpected(other),
+                Err(e) => {
+                    eprintln!("pipeos: pipeosd not reached at {}: {e}", socket.display());
+                    ExitCode::FAILURE
+                }
+            }
+        }
+        Some("versions") => match door::ask(&socket, &Request::Versions {}) {
+            Ok(Response::Versions {
+                running,
+                slot,
+                good,
+                waiting,
+                tried,
+            }) => {
+                let slot = slot.map_or(String::new(), |slot| format!(" (slot {slot})"));
+                println!("running   {running}{slot}");
+                if let Some(good) = good {
+                    println!("starts    slot {good}");
+                }
+                if let Some(version) = waiting {
+                    println!("waiting   {version}, to be tried at the next start");
+                }
+                for entry in tried {
+                    match entry.reason {
+                        _ if entry.kept => println!("tried     {}: kept", entry.version),
+                        Some(reason) => println!("tried     {}: rejected: {reason}", entry.version),
+                        None => println!("tried     {}: rejected", entry.version),
+                    }
+                }
                 ExitCode::SUCCESS
             }
             Ok(other) => unexpected(other),

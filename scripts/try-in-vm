@@ -33,6 +33,11 @@
 #                       root, with its output in LOG between the lines
 #                       `pipeos-test: begin` and `pipeos-test: end N`; exit
 #                       0 if N is 0, otherwise 4. Not with --stick.
+#   --on STICK          do not make a disk: start IMAGE's kernel and
+#                       start-up image on this stick from
+#                       scripts/make-stick, as GRUB would start --slot. It
+#                       is how a command is run on a whole stick, which is
+#                       written to.
 #   --slot a|b          the slot IMAGE is written to and started from (a)
 #   --disk-id ID        tell the start-up image this ID, not the disk's own
 #   --decoy FILE        attach FILE as another USB stick, ahead of the box's
@@ -61,7 +66,7 @@
 # and with this machine's otherwise.
 set -eu
 PATH=$PATH:/usr/sbin:/sbin
-slot=a id='' decoy='' stick='' tools='' run='' append='' until='OpenRC .* is starting up' restart=no deadline=300 memory=2048
+slot=a id='' decoy='' stick='' on='' tools='' run='' append='' until='OpenRC .* is starting up' restart=no deadline=300 memory=2048
 image='' log=''
 while [ $# -gt 0 ]; do
     case "$1" in
@@ -70,6 +75,7 @@ while [ $# -gt 0 ]; do
         --disk-id) id=$2; shift 2 ;;
         --decoy) decoy=$2; shift 2 ;;
         --stick) stick=$2; shift 2 ;;
+        --on) on=$2; shift 2 ;;
         --tools) tools=$2; shift 2 ;;
         --append) append=$2; shift 2 ;;
         --until) until=$2; shift 2 ;;
@@ -159,6 +165,12 @@ STAND_IN
         cat "$t/extra.cpio" >> "$t/x/boot/initramfs-pipeos"
     fi
 
+    if [ -n "$on" ]; then
+        [ -s "$on" ] || no "$on is not a stick"
+        own=$(sfdisk --part-uuid "$on" 1 | tr 'A-F' 'a-f')
+        [ -n "$id" ] || id=$own
+        echo "$own"
+    else
     # the stick: four partitions, each slot just large enough for the image,
     # and a data volume of 64 MB
     size=$(( $(stat -c %s "$image") / 1048576 + 8 ))
@@ -179,6 +191,7 @@ STAND_IN
     own=$(sfdisk --part-uuid "$t/stick" 1 | tr 'A-F' 'a-f')
     [ -n "$id" ] || id=$own
     echo "$own"
+    fi
 fi
 
 # QEMU falls back to emulation by itself if KVM can be opened and not used
@@ -193,7 +206,7 @@ if [ -n "$stick" ]; then
 else
     set -- "$@" -no-reboot -kernel "$t/x/boot/vmlinuz-lts" -initrd "$t/x/boot/initramfs-pipeos" \
         -append "console=ttyS0 pipeos.disk=$id pipeos.slot=$slot $append"
-    own=$t/stick
+    own=${on:-$t/stick}
 fi
 if [ -n "$decoy" ]; then
     set -- "$@" -drive "if=none,id=decoy,format=raw,file=$decoy" -device usb-storage,bus=usb.0,drive=decoy

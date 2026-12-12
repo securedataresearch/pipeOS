@@ -4,13 +4,14 @@ use std::io;
 use std::os::fd::AsRawFd;
 use std::os::unix::net::UnixStream;
 
-/// The user number of the process that opened `stream`, as recorded by the
-/// kernel when it connected. The caller cannot choose or change it.
+/// The user number and the process number of the process that opened
+/// `stream`, as recorded by the kernel when it connected. The caller cannot
+/// choose or change them.
 ///
 /// This is the only `unsafe` in the workspace. The standard library's own
 /// call for this is not yet stable.
 #[allow(unsafe_code)]
-pub fn uid(stream: &UnixStream) -> io::Result<u32> {
+pub fn who(stream: &UnixStream) -> io::Result<(u32, u32)> {
     let mut cred = libc::ucred { pid: 0, uid: 0, gid: 0 };
     let mut len = size_of::<libc::ucred>() as libc::socklen_t;
     // SAFETY: `cred` is a valid, writable `ucred`, `len` is its exact size,
@@ -31,7 +32,7 @@ pub fn uid(stream: &UnixStream) -> io::Result<u32> {
     if len as usize != size_of::<libc::ucred>() {
         return Err(io::Error::other("the kernel returned a short answer"));
     }
-    Ok(cred.uid)
+    Ok((cred.uid, cred.pid.cast_unsigned()))
 }
 
 #[cfg(test)]
@@ -44,6 +45,6 @@ mod tests {
         #[allow(unsafe_code)]
         // SAFETY: getuid has no preconditions and cannot fail.
         let me = unsafe { libc::getuid() };
-        assert_eq!(uid(&a).unwrap(), me);
+        assert_eq!(who(&a).unwrap(), (me, std::process::id()));
     }
 }

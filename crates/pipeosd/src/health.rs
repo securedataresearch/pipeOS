@@ -74,12 +74,19 @@ pub struct Places {
     pub mounts: PathBuf,
     /// The saved state's directory.
     pub state_dir: PathBuf,
+    /// Set when the box started from a slot it should not be on and could
+    /// not be sent to the right one: why, in words.
+    pub wrong_slot: Option<String>,
 }
 
 /// The checks this version makes, in the order they are reported.
 pub fn checks(places: &Places) -> Vec<Check> {
-    let (door, state) = (places.clone(), places.clone());
+    let (door, state, slot) = (places.clone(), places.clone(), places.wrong_slot.clone());
     vec![
+        Check {
+            name: "the box started from the slot it should",
+            run: Box::new(move || slot.map_or(Ok(()), Err)),
+        },
         Check {
             name: "pipeosd answers at its door",
             run: Box::new(move || door_answers(&door.socket)),

@@ -213,6 +213,32 @@ if id=$(stick --other "$t/broken.squashfs" --try b "$img" "$t/stick") \
     && [ "$(grep -a '^pipeos-startup: disk ' "$t/g-broken.log" | sed 's/.* slot \(.\) .*/\1/' | tr -d '\n')" = ba ]; then r=ok; else r=no; show "$t/g-broken.log"; fi
 row "a new version that panics is tried once, and the box restarts by itself into the old one" "$r"
 
+# an update from a file, on a whole stick (#374, #375): the box writes the
+# other slot and sets it to be tried; GRUB starts it once; the new version
+# gives its own health verdict
+update() { # update STICK FILE LOG: on the stick, started from slot a, update to the image in FILE
+    vm --on "$1" --decoy "$2" --run 'for d in /dev/sd?; do [ "$(head -c 4 "$d")" = hsqs ] && from=$d; done
+head -c '"$(stat -c %s "$2")"' "$from" > /run/new.img && chmod 0644 /run/new.img
+su -s /bin/sh pipeos -c "pipeos health && pipeos update /run/new.img"' "$img" "$3" >/dev/null
+}
+versions() { vm --on "$1" --run 'su -s /bin/sh pipeos -c "pipeos versions"' "$img" "$2" >/dev/null; }
+rm -f "$t/stick.firmware"
+if id=$(stick "$img" "$t/stick") && update "$t/stick" "$img" "$t/u-write.log" \
+    && boot "$t/stick" "$t/u-try.log" --until 'pipeosd: update: version 2027.03 passed its health check; slot b is now' \
+    && by_grub "$t/u-try.log" "$id" b 2027.03 \
+    && boot "$t/stick" "$t/u-after.log" --until 'pipeosd: slots: running slot b; Ordinary' \
+    && [ "$(grep -ac '^pipeos-startup: disk ' "$t/u-after.log")" = 1 ]; then r=ok; else r=no; show "$t/u-write.log" "$t/u-try.log" "$t/u-after.log"; fi
+row "a box updated from a file restarts into the new version, which passes its health check and is the one it starts from after" "$r"
+
+rm -f "$t/stick.firmware"
+if id=$(stick "$img" "$t/stick") && update "$t/stick" "$t/broken.squashfs" "$t/r-write.log" \
+    && boot "$t/stick" "$t/r-try.log" --until 'pipeosd: slots: running slot a; DidNotLast' \
+    && by_grub "$t/r-try.log" "$id" b 2027.04 && grep -aq 'Kernel panic' "$t/r-try.log" \
+    && versions "$t/stick" "$t/r-after.log" \
+    && grep -aq '^tried     2027.04: rejected: it was started and did not stay up' "$t/r-after.log" \
+    && grep -aq '^starts    slot a' "$t/r-after.log"; then r=ok; else r=no; show "$t/r-write.log" "$t/r-try.log" "$t/r-after.log"; fi
+row "a box updated to a version that cannot start is back on the old one by itself, and says which was rejected and why" "$r"
+
 rm -f "$t/stick.firmware"
 if id=$(stick --try b "$img" "$t/stick") \
     && boot "$t/stick" "$t/g-empty.log" --until "^pipeos-startup: disk $id slot a .* version 2027.03" \
