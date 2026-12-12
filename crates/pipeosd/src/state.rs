@@ -16,6 +16,7 @@ use std::io::{self, Write};
 use std::ops::RangeInclusive;
 use std::path::{Path, PathBuf};
 
+use release::Version;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -28,6 +29,9 @@ pub struct Part {
     pub writes: u32,
     /// The format numbers this version can read.
     pub reads: RangeInclusive<u32>,
+    /// Turns content in an older format this version can read into the
+    /// format it writes.
+    pub upgrade: fn(format: u32, content: Value) -> Value,
 }
 
 /// The box's name.
@@ -35,6 +39,7 @@ pub const NAME: Part = Part {
     name: "name",
     writes: 1,
     reads: 1..=1,
+    upgrade: |_, content| content,
 };
 
 /// Every part there is. Anything else in the state directory is not saved
@@ -156,6 +161,162 @@ impl State {
     }
 }
 
+/// What was done to the saved state when a version first met it.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Arrival {
+    /// The copy made before a newer version changed anything.
+    pub copied_to: Option<PathBuf>,
+    /// Parts rewritten in this version's format.
+    pub upgraded: Vec<&'static str>,
+    /// Going back: parts this version could not read, taken from the copy
+    /// made before the upgrade. Changes made to them since are lost.
+    pub taken_from_copy: Vec<&'static str>,
+    /// Parts this version cannot read and has no copy of. They are left as
+    /// they are.
+    pub unreadable: Vec<&'static str>,
+}
+
+/// The file that says which version last used the saved state. It is not
+/// a part.
+const LAST_VERSION: &str = "version";
+
+impl State {
+    fn copy_dir(&self, version: Version) -> PathBuf {
+        self.dir.join(format!("before-{version}"))
+    }
+
+    /// Writes `text` to `name` in the state directory: beside, then renamed.
+    fn put(&self, name: &str, text: &[u8]) -> io::Result<()> {
+        let beside = self.dir.join(format!("{name}.new"));
+        let mut file = File::create(&beside)?;
+        file.write_all(text)?;
+        file.sync_all()?;
+        fs::rename(&beside, self.dir.join(name))?;
+        File::open(&self.dir)?.sync_all()
+    }
+
+    /// Removes every copy but the one made for `keep`.
+    fn drop_copies_except(&self, keep: Option<Version>) -> io::Result<()> {
+        let keep = keep.map(|version| self.copy_dir(version));
+        for entry in fs::read_dir(&self.dir)? {
+            let path = entry?.path();
+            let is_copy = path
+                .file_name()
+                .and_then(|name| name.to_str())
+                .is_some_and(|name| name.starts_with("before-"));
+            if is_copy && Some(&path) != keep.as_ref() {
+                fs::remove_dir_all(&path)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Called once when `running` starts, before anything else uses the
+    /// saved state (`docs/boot-and-update.md` section 7).
+    ///
+    /// - The same version as last time: nothing, but a copy left over from
+    ///   another version is removed.
+    /// - A newer version: the whole saved state is first copied to
+    ///   `before-<running>/`, then each part in an older format is rewritten
+    ///   in this version's.
+    /// - An older version, which is going back: a part it can read is kept
+    ///   as it is, with every change since. One it cannot read is taken
+    ///   from the copy the newer version made, and named.
+    ///
+    /// It can be stopped at any point and called again.
+    pub fn arrive(&self, running: Version, parts: &[&Part]) -> Result<Arrival, StateError> {
+        fs::create_dir_all(&self.dir)?;
+        let mut arrival = Arrival::default();
+        let last = match fs::read_to_string(self.dir.join(LAST_VERSION)) {
+            Ok(text) => Some(
+                text.trim()
+                    .parse::<Version>()
+                    .map_err(|_| StateError::Damaged("version"))?,
+            ),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => None,
+            Err(e) => return Err(e.into()),
+        };
+        match last {
+            Some(last) if last == running => {}
+            // a new stick: there is nothing to copy or to upgrade from
+            None => {}
+            Some(last) if last < running => {
+                let copy = self.copy_dir(running);
+                // a copy that is already there was made by this same step,
+                // stopped later on: it is the state before, and what is in
+                // the directory now may be half upgraded
+                if !copy.exists() {
+                    self.drop_copies_except(None)?;
+                    let making = self.dir.join("before.new");
+                    let _ = fs::remove_dir_all(&making);
+                    fs::create_dir(&making)?;
+                    for part in parts {
+                        match fs::copy(self.dir.join(part.name), making.join(part.name)) {
+                            Ok(_) => File::open(making.join(part.name))?.sync_all()?,
+                            Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+                            Err(e) => return Err(e.into()),
+                        }
+                    }
+                    File::open(&making)?.sync_all()?;
+                    fs::rename(&making, &copy)?;
+                    File::open(&self.dir)?.sync_all()?;
+                }
+                arrival.copied_to = Some(copy);
+                for part in parts {
+                    let Some(stored) = self.stored(part)? else { continue };
+                    if stored.format == part.writes {
+                        continue;
+                    }
+                    if !part.reads.contains(&stored.format) {
+                        arrival.unreadable.push(part.name);
+                        continue;
+                    }
+                    self.write(part, (part.upgrade)(stored.format, stored.content))?;
+                    arrival.upgraded.push(part.name);
+                }
+            }
+            Some(last) => {
+                let copy = self.copy_dir(last);
+                for part in parts {
+                    match self.read(part) {
+                        Ok(_) => {}
+                        Err(StateError::OtherFormat { .. }) => match fs::read(copy.join(part.name)) {
+                            Ok(before) => {
+                                self.put(part.name, &before)?;
+                                arrival.taken_from_copy.push(part.name);
+                            }
+                            Err(e) if e.kind() == io::ErrorKind::NotFound => arrival.unreadable.push(part.name),
+                            Err(e) => return Err(e.into()),
+                        },
+                        Err(other) => return Err(other),
+                    }
+                }
+            }
+        }
+        if last != Some(running) {
+            self.put(LAST_VERSION, format!("{running}\n").as_bytes())?;
+        }
+        // after an upgrade the copy stays, for going back; any other copy
+        // belongs to a version this box is no longer on
+        let keep = arrival.copied_to.is_some().then_some(running);
+        let keep = keep.or((last == Some(running)).then_some(running));
+        self.drop_copies_except(keep)?;
+        Ok(arrival)
+    }
+
+    /// A part as it lies in its file, whatever its format: `None` if it has
+    /// never been saved.
+    fn stored(&self, part: &Part) -> Result<Option<Stored>, StateError> {
+        match fs::read(self.dir.join(part.name)) {
+            Ok(text) => serde_json::from_slice(&text)
+                .map(Some)
+                .map_err(|_| StateError::Damaged(part.name)),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(e.into()),
+        }
+    }
+}
+
 /// Whether `name` can be a box's name: 1 to 63 of a to z, 0 to 9 and `-`,
 /// not beginning or ending with `-`. That is what a name on a network
 /// may be.
@@ -267,6 +428,122 @@ mod tests {
             assert!(part.reads.contains(&part.writes), "{}", part.name);
             assert!(PARTS[..place].iter().all(|other| other.name != part.name));
         }
+    }
+
+    fn v(text: &str) -> Version {
+        text.parse().unwrap()
+    }
+
+    /// The name as two versions know it: the older writes format 1 (a
+    /// string); the newer writes format 2 (an object) and still reads 1.
+    const OLDER: Part = NAME;
+    const NEWER: Part = Part {
+        name: "name",
+        writes: 2,
+        reads: 1..=2,
+        upgrade: |_, content| json!({ "name": content }),
+    };
+
+    #[test]
+    fn a_newer_version_copies_the_whole_state_before_it_changes_a_part() {
+        let dir = scratch("upgrade");
+        let state = State::at(&dir);
+        assert_eq!(state.arrive(v("2027.03"), &[&OLDER]).unwrap(), Arrival::default());
+        state.write(&OLDER, json!("desk")).unwrap();
+        let as_it_was = fs::read(dir.join("name")).unwrap();
+
+        let arrival = state.arrive(v("2027.04"), &[&NEWER]).unwrap();
+        assert_eq!(arrival.copied_to, Some(dir.join("before-2027.04")));
+        assert_eq!(arrival.upgraded, ["name"]);
+        assert_eq!(fs::read(dir.join("before-2027.04/name")).unwrap(), as_it_was);
+        assert_eq!(state.read(&NEWER).unwrap(), Some(json!({ "name": "desk" })));
+        assert_eq!(fs::read_to_string(dir.join("version")).unwrap(), "2027.04\n");
+
+        // the same version again: nothing, and the copy stays for going back
+        assert_eq!(state.arrive(v("2027.04"), &[&NEWER]).unwrap(), Arrival::default());
+        assert!(dir.join("before-2027.04/name").exists());
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn going_back_keeps_what_the_old_version_reads_and_takes_the_rest_from_the_copy() {
+        let dir = scratch("back");
+        let state = State::at(&dir);
+        // a second part whose format the update does not change
+        const NOTE: Part = Part {
+            name: "note",
+            writes: 1,
+            reads: 1..=1,
+            upgrade: |_, content| content,
+        };
+        state.arrive(v("2027.03"), &[&OLDER, &NOTE]).unwrap();
+        state.write(&OLDER, json!("desk")).unwrap();
+        state.write(&NOTE, json!("before")).unwrap();
+        state.arrive(v("2027.04"), &[&NEWER, &NOTE]).unwrap();
+        // changes made on the new version, to both parts
+        state.write(&NEWER, json!({ "name": "renamed" })).unwrap();
+        state.write(&NOTE, json!("changed since")).unwrap();
+
+        let arrival = state.arrive(v("2027.03"), &[&OLDER, &NOTE]).unwrap();
+        assert_eq!(arrival.taken_from_copy, ["name"]);
+        assert!(arrival.unreadable.is_empty());
+        assert_eq!(state.read(&OLDER).unwrap(), Some(json!("desk")), "the copy's");
+        assert_eq!(
+            state.read(&NOTE).unwrap(),
+            Some(json!("changed since")),
+            "kept, with its change"
+        );
+        assert_eq!(fs::read_to_string(dir.join("version")).unwrap(), "2027.03\n");
+        assert!(
+            !dir.join("before-2027.04").exists(),
+            "the copy outlived the version it was for"
+        );
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn an_upgrade_stopped_half_way_keeps_the_first_copy() {
+        let dir = scratch("stopped");
+        let state = State::at(&dir);
+        state.arrive(v("2027.03"), &[&OLDER]).unwrap();
+        state.write(&OLDER, json!("desk")).unwrap();
+        let as_it_was = fs::read(dir.join("name")).unwrap();
+        state.arrive(v("2027.04"), &[&NEWER]).unwrap();
+        // as if the power went before the version file was written
+        fs::write(dir.join("version"), "2027.03\n").unwrap();
+        let arrival = state.arrive(v("2027.04"), &[&NEWER]).unwrap();
+        assert!(arrival.upgraded.is_empty());
+        assert_eq!(fs::read(dir.join("before-2027.04/name")).unwrap(), as_it_was);
+        assert_eq!(state.read(&NEWER).unwrap(), Some(json!({ "name": "desk" })));
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn going_back_with_no_copy_leaves_the_part_and_names_it() {
+        let dir = scratch("no-copy");
+        let state = State::at(&dir);
+        state.arrive(v("2027.04"), &[&NEWER]).unwrap();
+        state.write(&NEWER, json!({ "name": "desk" })).unwrap();
+        let newer = fs::read(dir.join("name")).unwrap();
+        let arrival = state.arrive(v("2027.03"), &[&OLDER]).unwrap();
+        assert_eq!(arrival.unreadable, ["name"]);
+        assert_eq!(fs::read(dir.join("name")).unwrap(), newer);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_second_update_replaces_the_first_copy() {
+        let dir = scratch("second");
+        let state = State::at(&dir);
+        state.arrive(v("2027.03"), &[&OLDER]).unwrap();
+        state.write(&OLDER, json!("desk")).unwrap();
+        state.arrive(v("2027.04"), &[&OLDER]).unwrap();
+        state.write(&OLDER, json!("later")).unwrap();
+        state.arrive(v("2027.05"), &[&OLDER]).unwrap();
+        assert!(!dir.join("before-2027.04").exists());
+        let copy = fs::read_to_string(dir.join("before-2027.05/name")).unwrap();
+        assert!(copy.contains("later"), "{copy}");
+        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

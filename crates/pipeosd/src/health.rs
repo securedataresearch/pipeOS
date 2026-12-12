@@ -91,9 +91,9 @@ pub fn checks(places: &Places) -> Vec<Check> {
     ]
 }
 
-/// The data volume is mounted for writing, every part of the saved state
-/// reads, and the state directory takes a file.
-fn state_is_usable(places: &Places) -> Result<(), String> {
+/// The data volume is mounted for writing, and the state directory is on
+/// it.
+pub fn data_volume_is_mounted(places: &Places) -> Result<(), String> {
     let at = places.data_volume.display();
     let mounts =
         std::fs::read_to_string(&places.mounts).map_err(|e| format!("what is mounted could not be read: {e}"))?;
@@ -118,6 +118,13 @@ fn state_is_usable(places: &Places) -> Result<(), String> {
             places.state_dir.display()
         ));
     }
+    Ok(())
+}
+
+/// The data volume is mounted for writing, every part of the saved state
+/// reads, and the state directory takes a file.
+fn state_is_usable(places: &Places) -> Result<(), String> {
+    data_volume_is_mounted(places)?;
     crate::state::State::at(&places.state_dir)
         .usable()
         .map_err(|e| e.to_string())
