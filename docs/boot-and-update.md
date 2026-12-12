@@ -48,8 +48,16 @@ read.
 | 1 | `PIPEOS-BOOT` | FAT32 | 64 MB | GRUB, its menu, its saved settings | install; one small write per update and per go-back |
 | 2 | `PIPEOS-A` | none (the image itself) | 3 GB | system slot A | install, and when A is the idle slot of an update |
 | 3 | `PIPEOS-B` | none (the image itself) | 3 GB | system slot B | when B is the idle slot of an update |
-| 4 | `PIPEWORK` | ext4 | the rest | data, saved state, backups' working copies | all the time |
+| 4 | `PIPEOS-DATA` | ext4 | the rest | data, saved state, backups' working copies | all the time |
 
+- **The data partition has a name today's sticks do not carry** (Sam,
+  2026-12-11, #455). `PIPEOS-DATA` is the proposed name, to match the other
+  three. A stick of the frozen version has a partition named `PIPEWORK`, and
+  during the move both sticks are in one machine (#384).
+- **The running system finds its slot and its data volume by the ID of the
+  disk it started from, never by a name** (#455). A second stick is not the
+  system's own, whatever its partitions are called. How the ID reaches the
+  system is part of the start-up image (section 10).
 - The slot size is a placeholder. Today's single boot partition is 3.6 GB and
   nobody has measured how full it is (#372). The real size is set once the
   first image is built, with room for the system to double.
@@ -379,10 +387,10 @@ Sam, by answering questions.
    publishing is #381 and #427.
 2. **A box moves to the next version by importing from its old stick**
    (#384). The box starts from the new stick with the old one also plugged
-   in. The installer reads the old stick read-only, converts the saved state
-   and copies the data. The old stick is never written, so it is the way
-   back. Not chosen: a backup and restore, and converting at the lab before
-   the visit.
+   in (changed the same day: see item 9). The installer reads the old stick
+   read-only, converts the saved state and copies the data. The old stick
+   is never written, so it is the way back. Not chosen: a backup and
+   restore, and converting at the lab before the visit.
 3. **Every box gets its own new stick** (#384). At a site with several
    boxes, none is installed over the network during the move.
 4. **Add-ons update with the system** (#399, `docs/core.md` section 8). An
@@ -397,3 +405,8 @@ Sam, by answering questions.
    used shell and is reference only.
 8. **Tool bundles are add-ons** and follow item 4: they update with the
    system and the previous set is kept for a go-back.
+9. **During the move the old stick goes in only when the new system asks
+   for it** (#455). The box is started from the new stick alone, which
+   replaces "with the old one also plugged in" in item 2. With the old stick
+   in, the new system still uses only its own partitions (section 3), and
+   the old stick is only read.
