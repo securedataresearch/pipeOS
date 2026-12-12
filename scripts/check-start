@@ -63,17 +63,28 @@ row "slot b, with slot a left empty, starts the same way" "$r"
 # a second stick, seen first, whose partitions carry the same names (and
 # today's PIPEWORK) and whose slots both hold a system that says it is
 # another version: a box that chose by name, or took the first disk, would
-# start that one
+# start that one. Its PIPEOS-DATA and PIPEWORK are real ext4 volumes with
+# those labels, so a box that looked for its data by name could mount them.
 mkdir -p "$t/other/etc" "$t/other/sbin"
 echo 9999.12 > "$t/other/etc/pipeos-release"
 printf '#!/bin/sh\necho the wrong system\n' > "$t/other/sbin/init"
 chmod 0755 "$t/other/sbin/init"
 locked usr/bin/mksquashfs "$t/other" "$t/other.squashfs" -comp xz -noappend -no-progress >/dev/null 2>&1
-truncate -s 48M "$t/decoy"
-printf 'label: gpt\nsize=8M, name=PIPEOS-BOOT\nsize=8M, name=PIPEOS-A\nsize=8M, name=PIPEOS-B\nsize=8M, name=PIPEOS-DATA\nname=PIPEWORK\n' \
+truncate -s 72M "$t/decoy"
+printf 'label: gpt\nsize=8M, name=PIPEOS-BOOT\nsize=8M, name=PIPEOS-A\nsize=8M, name=PIPEOS-B\nsize=16M, name=PIPEOS-DATA\nname=PIPEWORK\n' \
     | locked sbin/sfdisk -q "$t/decoy" >/dev/null
 dd if="$t/other.squashfs" of="$t/decoy" bs=1M seek=9 conv=notrunc status=none
 dd if="$t/other.squashfs" of="$t/decoy" bs=1M seek=17 conv=notrunc status=none
+mkdir "$t/theirs"
+echo "another box's" > "$t/theirs/file"
+at=25
+for label in PIPEOS-DATA PIPEWORK; do
+    truncate -s 16M "$t/theirs.ext4"
+    locked sbin/mke2fs -q -t ext4 -L "$label" -d "$t/theirs" "$t/theirs.ext4" >/dev/null
+    dd if="$t/theirs.ext4" of="$t/decoy" bs=1M seek="$at" conv=notrunc status=none
+    rm -f "$t/theirs.ext4"
+    at=41
+done
 before=$(sha256sum "$t/decoy" | cut -d' ' -f1)
 if id=$(vm --decoy "$t/decoy" "$img" "$t/vm-two.log") && started "$t/vm-two.log" "$id" a \
     && [ "$(sha256sum "$t/decoy" | cut -d' ' -f1)" = "$before" ]; then r=ok; else r=no; show "$t/vm-two.log"; fi
@@ -124,6 +135,23 @@ if id=$(vm --run 'd=$(awk "\$2 == \"/data\" { print \$1, \$3, \$4 }" /proc/mount
     && grep -q '^data: /dev/[a-z0-9]*4 ext4 rw,' "$t/vm-data.log" \
     && grep -qi "^disk: PARTUUID=$id" "$t/vm-data.log" && grep -q '^kept' "$t/vm-data.log"; then r=ok; else r=no; show "$t/vm-data.log"; fi
 row "the data volume is mounted at /data from partition 4 of the box's own stick, and can be written" "$r"
+
+# the same with the second stick attached, after the data volume's service
+# has run: /data is still partition 4 of the box's own stick, no partition
+# of the second stick is mounted anywhere, and the second stick is the same
+# bytes as before. A volume that had been mounted for writing, even with
+# nothing written to it, would not be: mounting changes it. (#455)
+before=$(sha256sum "$t/decoy" | cut -d' ' -f1)
+# shellcheck disable=SC2016  # the command is for the shell in the machine
+if id=$(vm --decoy "$t/decoy" --run 'd=$(awk "\$2 == \"/data\" { print \$1 }" /proc/mounts); n=${d#/dev/}
+        echo "disk: $(grep PARTUUID "/sys/class/block/${n%4}1/uevent")"
+        echo "disks seen: $(ls /sys/class/block | grep -c "^sd[a-z]$")"
+        echo "mounted from a disk: $(grep -c "^/dev/" /proc/mounts)"
+        echo kept > /data/written' "$img" "$t/vm-two-data.log") \
+    && grep -qi "^disk: PARTUUID=$id" "$t/vm-two-data.log" && grep -q '^disks seen: 2' "$t/vm-two-data.log" \
+    && grep -q '^mounted from a disk: 1' "$t/vm-two-data.log" \
+    && [ "$(sha256sum "$t/decoy" | cut -d' ' -f1)" = "$before" ]; then r=ok; else r=no; show "$t/vm-two-data.log"; fi
+row "with a second stick that has real PIPEOS-DATA and PIPEWORK volumes, /data is the box's own, nothing of the second is mounted, and it is unchanged byte for byte" "$r"
 
 # the whole stick, started as a box starts it: UEFI firmware, GRUB on
 # partition 1, and GRUB's settings choosing the slot
