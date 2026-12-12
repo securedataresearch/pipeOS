@@ -37,6 +37,10 @@ pub const NAME: Part = Part {
     reads: 1..=1,
 };
 
+/// Every part there is. Anything else in the state directory is not saved
+/// state.
+pub const PARTS: &[&Part] = &[&NAME];
+
 /// A part as it lies in its file.
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -137,6 +141,21 @@ impl State {
     }
 }
 
+impl State {
+    /// Shows that every part can be read and that the directory can be
+    /// written, by writing a small file there and taking it away again.
+    pub fn usable(&self) -> Result<(), StateError> {
+        for part in PARTS {
+            self.read(part)?;
+        }
+        fs::create_dir_all(&self.dir)?;
+        let probe = self.dir.join(".written");
+        File::create(&probe)?.sync_all()?;
+        fs::remove_file(&probe)?;
+        Ok(())
+    }
+}
+
 /// Whether `name` can be a box's name: 1 to 63 of a to z, 0 to 9 and `-`,
 /// not beginning or ending with `-`. That is what a name on a network
 /// may be.
@@ -210,6 +229,20 @@ mod tests {
     }
 
     #[test]
+    fn usable_means_every_part_reads_and_the_directory_takes_a_file() {
+        let dir = scratch("usable");
+        let state = State::at(&dir);
+        state.usable().unwrap();
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 0, "the probe was left behind");
+        fs::write(dir.join("name"), b"noise").unwrap();
+        assert!(matches!(state.usable(), Err(StateError::Damaged("name"))));
+        fs::remove_dir_all(&dir).unwrap();
+        fs::write(&dir, b"a file where the directory should be").unwrap();
+        assert!(matches!(state.usable(), Err(StateError::Io(_))));
+        fs::remove_file(dir).unwrap();
+    }
+
+    #[test]
     fn a_damaged_part_is_said_to_be_damaged_and_can_be_saved_again() {
         let dir = scratch("damaged");
         fs::create_dir_all(&dir).unwrap();
@@ -226,6 +259,14 @@ mod tests {
         state.write(&NAME, json!("again")).unwrap();
         assert_eq!(state.read(&NAME).unwrap(), Some(json!("again")));
         fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn every_part_reads_the_format_it_writes_and_has_its_own_name() {
+        for (place, part) in PARTS.iter().enumerate() {
+            assert!(part.reads.contains(&part.writes), "{}", part.name);
+            assert!(PARTS[..place].iter().all(|other| other.name != part.name));
+        }
     }
 
     #[test]
