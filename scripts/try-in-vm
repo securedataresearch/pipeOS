@@ -29,6 +29,10 @@
 # deadline (exit 1). It never waits a fixed time. With --stick a restart is
 # a restart, as on a box, and only the line or the deadline ends it.
 #
+#   --run COMMAND       when the system has started, run COMMAND in it as
+#                       root, with its output in LOG between the lines
+#                       `pipeos-test: begin` and `pipeos-test: end N`; exit
+#                       0 if N is 0, otherwise 4. Not with --stick.
 #   --slot a|b          the slot IMAGE is written to and started from (a)
 #   --disk-id ID        tell the start-up image this ID, not the disk's own
 #   --decoy FILE        attach FILE as another USB stick, ahead of the box's
@@ -40,6 +44,15 @@
 #   --deadline SECONDS  how long to wait (default 300)
 #   --memory MB         the machine's memory (default 2048)
 #
+# --run puts nothing in the image and needs nothing from it. The image has
+# no login and no switch that gives a shell. Instead, as QEMU loads the
+# start-up image, this adds one file of its own to it: a stand-in for the
+# program that hands over to the system, which first writes COMMAND into
+# the memory layer, to be run once on the serial port, and then hands over
+# as usual. A box never loads a start-up image this way: GRUB reads it out
+# of the slot. (Written with pipeos-cpio, which the build leaves beside
+# IMAGE.)
+#
 # Needs qemu-system-x86_64. KVM is used when /dev/kvm can be opened and
 # PIPEOS_NO_KVM is not set; otherwise the machine is emulated, which is
 # several times slower. On the way out it says which it was and how long it
@@ -48,11 +61,12 @@
 # and with this machine's otherwise.
 set -eu
 PATH=$PATH:/usr/sbin:/sbin
-slot=a id='' decoy='' stick='' tools='' append='' until='OpenRC .* is starting up' restart=no deadline=300 memory=2048
+slot=a id='' decoy='' stick='' tools='' run='' append='' until='OpenRC .* is starting up' restart=no deadline=300 memory=2048
 image='' log=''
 while [ $# -gt 0 ]; do
     case "$1" in
         --slot) slot=$2; shift 2 ;;
+        --run) run=$2; shift 2 ;;
         --disk-id) id=$2; shift 2 ;;
         --decoy) decoy=$2; shift 2 ;;
         --stick) stick=$2; shift 2 ;;
@@ -75,6 +89,8 @@ fi
 no() { echo "try-in-vm: $*" >&2; exit 2; }
 case $slot in a) number=2 ;; b) number=3 ;; *) no "--slot is a or b" ;; esac
 [ -n "$stick" ] || [ -s "$image" ] || no "$image is not an image"
+[ -z "$run" ] || [ -z "$stick" ] || no "--run is not for --stick: GRUB loads the start-up image there"
+[ -z "$run" ] || until='^pipeos-test: end [0-9]+'
 command -v qemu-system-x86_64 >/dev/null || no "qemu-system-x86_64 is not installed"
 
 t=$(mktemp -d)
@@ -118,6 +134,31 @@ else
     [ -s "$t/x/boot/vmlinuz-lts" ] || no "$image has no kernel (boot/vmlinuz-lts)"
     [ -s "$t/x/boot/initramfs-pipeos" ] || no "$image has no start-up image (boot/initramfs-pipeos)"
 
+    if [ -n "$run" ]; then
+        cpio=$(dirname "$image")/pipeos-cpio
+        [ -x "$cpio" ] || no "--run needs pipeos-cpio beside $image, as the build leaves it"
+        mkdir -p "$t/extra/bin"
+        printf '%s\n' "$run" > "$t/extra/pipeos-test-command"
+        cat > "$t/extra/bin/switch_root" <<'STAND_IN'
+#!/bin/busybox sh
+# Put there by scripts/try-in-vm --run, never by the build. $1 is the
+# system about to be started; what is written here lands in its memory
+# layer.
+{
+    echo '#!/bin/sh'
+    echo 'echo "pipeos-test: begin"'
+    echo '( . /run/pipeos-test-command )'
+    echo 'echo "pipeos-test: end $?"'
+} > "$1/etc/pipeos-test"
+cp /pipeos-test-command "$1/etc/pipeos-test-command"
+echo 'ttyS0::once:/bin/sh -c "cp /etc/pipeos-test-command /run/; exec /bin/sh /etc/pipeos-test"' >> "$1/etc/inittab"
+exec /bin/busybox switch_root "$@"
+STAND_IN
+        chmod 0755 "$t/extra/bin/switch_root"
+        "$cpio" "$t/extra" 0 "$t/extra.cpio" || no "the test's file could not be written"
+        cat "$t/extra.cpio" >> "$t/x/boot/initramfs-pipeos"
+    fi
+
     # the stick: four partitions, each slot just large enough for the image
     size=$(( $(stat -c %s "$image") / 1048576 + 8 ))
     truncate -s "$(( 64 + size + size + 64 + 2 ))M" "$t/stick"
@@ -156,7 +197,10 @@ qemu-system-x86_64 "$@" 2> "$t/qemu.err" &
 qemu=$!
 
 while :; do
-    if [ "$restart" = no ] && grep -Eq -e "$until" "$log"; then exit 0; fi
+    if [ "$restart" = no ] && grep -Eq -e "$until" "$log"; then
+        [ -z "$run" ] || grep -q '^pipeos-test: end 0' "$log" || exit 4
+        exit 0
+    fi
     if ! kill -0 "$qemu" 2>/dev/null; then
         wait "$qemu" 2>/dev/null || { cat "$t/qemu.err" >&2; echo "try-in-vm: QEMU failed" >&2; qemu=; exit 2; }
         qemu=
