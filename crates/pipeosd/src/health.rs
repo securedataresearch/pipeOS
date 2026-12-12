@@ -6,7 +6,7 @@
 //! rejected on (`docs/boot-and-update.md` section 5), and the full health
 //! check adds checks to this list instead of making a second verdict (#437).
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -63,18 +63,70 @@ pub fn verdict(checks: Vec<Check>, limit: Duration) -> Verdict {
     Verdict::Pass {}
 }
 
+/// Where the data volume and the saved state are, for the checks.
+#[derive(Debug, Clone)]
+pub struct Places {
+    /// Where `pipeosd` listens.
+    pub socket: PathBuf,
+    /// Where the data volume is mounted (`/data`).
+    pub data_volume: PathBuf,
+    /// The kernel's list of what is mounted (`/proc/mounts`).
+    pub mounts: PathBuf,
+    /// The saved state's directory.
+    pub state_dir: PathBuf,
+}
+
 /// The checks this version makes, in the order they are reported.
-pub fn checks(socket: PathBuf) -> Vec<Check> {
-    vec![Check {
-        name: "pipeosd answers at its door",
-        run: Box::new(move || door_answers(&socket)),
-    }]
+pub fn checks(places: &Places) -> Vec<Check> {
+    let (door, state) = (places.clone(), places.clone());
+    vec![
+        Check {
+            name: "pipeosd answers at its door",
+            run: Box::new(move || door_answers(&door.socket)),
+        },
+        Check {
+            name: "the saved state can be read and written",
+            run: Box::new(move || state_is_usable(&state)),
+        },
+    ]
+}
+
+/// The data volume is mounted for writing, every part of the saved state
+/// reads, and the state directory takes a file.
+fn state_is_usable(places: &Places) -> Result<(), String> {
+    let at = places.data_volume.display();
+    let mounts =
+        std::fs::read_to_string(&places.mounts).map_err(|e| format!("what is mounted could not be read: {e}"))?;
+    // a line is: device, where, type, options, two numbers; the last line
+    // for a place is the one in force
+    let options = mounts
+        .lines()
+        .filter_map(|line| {
+            let mut fields = line.split(' ');
+            (fields.nth(1)? == places.data_volume.to_str()?).then(|| fields.nth(1))?
+        })
+        .next_back()
+        .ok_or(format!("the data volume is not mounted at {at}"))?;
+    if !options.split(',').any(|option| option == "rw") {
+        return Err(format!(
+            "the data volume at {at} cannot be written: it is mounted read-only"
+        ));
+    }
+    if !places.state_dir.starts_with(&places.data_volume) {
+        return Err(format!(
+            "the saved state, {}, is not on the data volume",
+            places.state_dir.display()
+        ));
+    }
+    crate::state::State::at(&places.state_dir)
+        .usable()
+        .map_err(|e| e.to_string())
 }
 
 /// Asks at the door, as `pipeos` would, which version is running. The
 /// answer must be this program's own: another program on the socket, or
 /// none, is a fail.
-fn door_answers(socket: &std::path::Path) -> Result<(), String> {
+fn door_answers(socket: &Path) -> Result<(), String> {
     let own = release::Version::built_as_text();
     match door::ask(socket, &Request::Version {}) {
         Ok(Response::Version { version }) if version == own => Ok(()),

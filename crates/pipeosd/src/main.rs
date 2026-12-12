@@ -32,10 +32,12 @@ struct Settings {
     sys_root: PathBuf,
     health_limit: Duration,
     state_dir: PathBuf,
+    data_volume: PathBuf,
+    mounts: PathBuf,
 }
 
-const USAGE: &str =
-    "usage: pipeosd --allow-uid UID [--socket PATH] [--sys-root DIR] [--health-limit SECONDS] [--state-dir DIR]
+const USAGE: &str = "usage: pipeosd --allow-uid UID [--socket PATH] [--sys-root DIR] [--health-limit SECONDS]
+               [--data-volume DIR] [--state-dir DIR] [--mounts FILE]
        pipeosd --version
 
   --allow-uid UID   the one user whose requests are carried out (required)
@@ -43,21 +45,28 @@ const USAGE: &str =
   --sys-root DIR    read hardware facts from DIR instead of /sys
   --health-limit SECONDS
                     how long the health verdict may take (default 30)
-  --state-dir DIR   where the saved state is kept (default /data/state)";
+  --data-volume DIR where the data volume is mounted (default /data)
+  --state-dir DIR   where the saved state is kept (default state, in the
+                    data volume)
+  --mounts FILE     read what is mounted from FILE instead of /proc/mounts";
 
 fn parse_args(mut args: impl Iterator<Item = String>) -> Result<Option<Settings>, String> {
     let mut socket = PathBuf::from(door::DEFAULT_SOCKET);
     let mut sys_root = PathBuf::from("/sys");
     let mut allow_uid = None;
     let mut health_limit = door::HEALTH_LIMIT;
-    let mut state_dir = PathBuf::from("/data/state");
+    let mut state_dir = None;
+    let mut data_volume = PathBuf::from("/data");
+    let mut mounts = PathBuf::from("/proc/mounts");
     while let Some(arg) = args.next() {
         let mut value = |name: &str| args.next().ok_or(format!("{name} needs a value"));
         match arg.as_str() {
             "--version" => return Ok(None),
             "--socket" => socket = value("--socket")?.into(),
             "--sys-root" => sys_root = value("--sys-root")?.into(),
-            "--state-dir" => state_dir = value("--state-dir")?.into(),
+            "--state-dir" => state_dir = Some(PathBuf::from(value("--state-dir")?)),
+            "--data-volume" => data_volume = value("--data-volume")?.into(),
+            "--mounts" => mounts = value("--mounts")?.into(),
             "--allow-uid" => {
                 let text = value("--allow-uid")?;
                 allow_uid = Some(
@@ -85,7 +94,9 @@ fn parse_args(mut args: impl Iterator<Item = String>) -> Result<Option<Settings>
         allow_uid,
         sys_root,
         health_limit,
-        state_dir,
+        state_dir: state_dir.unwrap_or_else(|| data_volume.join("state")),
+        data_volume,
+        mounts,
     }))
 }
 
@@ -219,7 +230,15 @@ fn carry_out(request: &Request, settings: &Settings) -> Response {
             }
         }
         Request::Health {} => Response::Health {
-            verdict: health::verdict(health::checks(settings.socket.clone()), settings.health_limit),
+            verdict: health::verdict(
+                health::checks(&health::Places {
+                    socket: settings.socket.clone(),
+                    data_volume: settings.data_volume.clone(),
+                    mounts: settings.mounts.clone(),
+                    state_dir: settings.state_dir.clone(),
+                }),
+                settings.health_limit,
+            ),
         },
     }
 }

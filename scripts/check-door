@@ -20,11 +20,17 @@ printf 'ThinkCentre M920q\n' > "$t/sys/class/dmi/id/product_name"
 printf 'MJ0TEST1\n' > "$t/sys/class/dmi/id/product_serial"
 printf 'M1UKT77A\n' > "$t/sys/class/dmi/id/bios_version"
 
+# a data volume: a directory, and a list that says it is mounted there
+mkdir "$t/data"
+mounted() { echo "/dev/sda4 $t/data ext4 $1,nosuid,nodev,noatime 0 0" > "$t/mounts"; }
+mounted rw
+
 n=0; fail=0
 row() { n=$((n + 1)); if [ "$2" = ok ]; then echo "PASS $n $1"; else echo "FAIL $n $1"; fail=1; fi; }
 start() { # start UID [more options]
     uid=$1; shift
-    "$bin/pipeosd" --allow-uid "$uid" --socket "$t/door.sock" --sys-root "$t/sys" --state-dir "$t/state" "$@" 2>"$t/daemon.log" &
+    "$bin/pipeosd" --allow-uid "$uid" --socket "$t/door.sock" --sys-root "$t/sys" \
+        --data-volume "$t/data" --mounts "$t/mounts" "$@" 2>"$t/daemon.log" &
     pid=$!
     i=0
     # until this pipeosd answers, with its version or with a refusal: not
@@ -101,6 +107,34 @@ kill -KILL "$other" 2>/dev/null || true; wait "$other" 2>/dev/null || true; othe
 rm -f "$t/reach.sock"
 stop
 
+# the saved state can be read and written: each thing that takes is broken
+start "$(id -u)"
+check='the saved state can be read and written'
+: > "$t/mounts"
+health
+[ "$rc" = 1 ] && [ "$out" = "fail: $check: the data volume is not mounted at $t/data" ] && r=ok || r=no
+row "health: with no data volume mounted, the verdict is fail" "$r"
+mounted ro
+health
+[ "$rc" = 1 ] && [ "$out" = "fail: $check: the data volume at $t/data cannot be written: it is mounted read-only" ] && r=ok || r=no
+row "health: with the data volume mounted read-only, the verdict is fail" "$r"
+mounted rw
+mkdir -p "$t/data/state"
+echo noise > "$t/data/state/name"
+health
+[ "$rc" = 1 ] && [ "$out" = "fail: $check: the saved name is damaged" ] && r=ok || r=no
+row "health: with a part of the saved state damaged, the verdict is fail" "$r"
+rm "$t/data/state/name"
+chmod 0500 "$t/data/state"
+health
+chmod 0700 "$t/data/state"
+[ "$rc" = 1 ] && echo "$out" | grep -q "^fail: $check: the saved state cannot be used: " && r=ok || r=no
+row "health: with a state directory that cannot be written, the verdict is fail" "$r"
+health
+[ "$rc" = 0 ] && [ "$out" = pass ] && r=ok || r=no
+row "health: with each of those put right, the verdict is pass again" "$r"
+stop
+
 # the saved state (#379): the box's name
 ask() { out=$("$bin/pipeos" --socket "$t/door.sock" "$@" 2>&1) && rc=0 || rc=$?; }
 start "$(id -u)"
@@ -110,7 +144,7 @@ stop
 start "$(id -u)"
 ask name
 [ "$first" = "not named yet" ] && [ "$rc" = 0 ] && [ "$out" = front-desk ] \
-    && [ "$(cat "$t/state/name")" = '{"format":1,"content":"front-desk"}' ] && r=ok || r=no
+    && [ "$(cat "$t/data/state/name")" = '{"format":1,"content":"front-desk"}' ] && r=ok || r=no
 row "a box is given a name, and a pipeosd started afterwards still has it" "$r"
 
 ask name 'Front Desk'; refused=$rc$out
@@ -119,11 +153,11 @@ echo "$refused" | grep -q '^1pipeos: refused: a name is ' && [ "$out" = front-de
 row "a name a network would not take is refused, and the saved name stays" "$r"
 
 # a name saved by a later version in a format this one does not know
-echo '{"format":2,"content":{"name":"later"}}' > "$t/state/name"
+echo '{"format":2,"content":{"name":"later"}}' > "$t/data/state/name"
 ask name; read_it=$rc$out
 ask name mine
 echo "$read_it" | grep -q '^1pipeos: refused: the saved name is in format 2, which this version cannot read' \
-    && [ "$rc" = 1 ] && [ "$(cat "$t/state/name")" = '{"format":2,"content":{"name":"later"}}' ] && r=ok || r=no
+    && [ "$rc" = 1 ] && [ "$(cat "$t/data/state/name")" = '{"format":2,"content":{"name":"later"}}' ] && r=ok || r=no
 row "a part saved in a format this version cannot read is not read, and not written over" "$r"
 stop
 
