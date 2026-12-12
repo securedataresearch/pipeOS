@@ -31,7 +31,8 @@ belongs to the whole repository, not to a branch.
   money and power; a push goes up only when both runs pass here.
 - `scripts/check-image` builds the real system image and starts it in a
   virtual machine. It needs `newuidmap` (Debian package `uidmap`) or root,
-  `qemu-system-x86_64` (Debian package `qemu-system-x86`), room under `TMPDIR` for about 1.5 GB (`/tmp` here is too small:
+  `qemu-system-x86_64` and UEFI firmware (Debian packages
+  `qemu-system-x86` and `ovmf`), room under `TMPDIR` for about 1.5 GB (`/tmp` here is too small:
   `TMPDIR=$PWD/target/tmp`), and the Alpine packages, which it downloads
   once into `~/.cache/pipeos/packages`. Without `/dev/kvm` the machine is
   emulated and the check takes several times longer.

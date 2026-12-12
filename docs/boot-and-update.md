@@ -41,7 +41,7 @@ read.
 
 ## 3. The stick
 
-*Proposed layout*, GPT, four partitions:
+GPT, four partitions (`scripts/make-stick` makes it):
 
 | # | Name | Format | Size | Holds | Written when |
 |---|---|---|---|---|---|
@@ -62,11 +62,11 @@ read.
   with `pipeos.slot=a` or `b`, and the start-up image takes partition 2 or 3
   of the disk that partition 1 is on (`docs/releases.md`, "The start-up
   image"; tried in a VM with a second stick carrying the same names,
-  2026-12-11). GRUB can read that ID with `probe --part-uuid`; that it does
-  so on a stick is tried with GRUB (section 10).
-- The slot size is a placeholder. Today's single boot partition is 3.6 GB and
-  nobody has measured how full it is (#372). The real size is set once the
-  first image is built, with room for the system to double.
+  2026-12-11). GRUB reads that ID with `probe --part-uuid` from the
+  partition it was itself loaded from (`image/grub/grub.cfg`).
+- **A slot is 3 GB** (Sam, 2026-12-11). The first real image is 255 MB, with
+  no firmware and none of our services in it yet, so there is room for it to
+  grow about twelve times. The size is fixed when a stick is made.
 - Shipped boxes use a 32 GB stick. On
   such a stick this layout leaves about 25 GB for data, where today's leaves
   about 27 GB.
@@ -347,11 +347,17 @@ Tried in a VM on 2026-12-11 with the real image and our own start-up image
 - [x] How large the real image is: 255 MB, from 200 packages and with no
       firmware (#404). The slot size (section 3) is still to be set from it.
 
+Tried the same day with the whole stick (`scripts/make-stick`: Alpine's
+GRUB 2.14 as a locked build tool, QEMU with UEFI firmware, the stick
+attached by USB):
+
+- [x] GRUB passes the ID of the disk it was loaded from and the slot, and
+      the system starts from them. With a second stick attached, the same.
+- [x] With slot b marked good, GRUB starts slot b.
+
 Still to be tried in a VM:
 
-- [ ] GRUB passing the ID of the disk it started from (`probe --part-uuid`)
-      and the slot, on a stick made with the four partitions.
-
+- [ ] Try once with the real image and this GRUB, healthy and broken.
 - [ ] How much memory the running system takes compared with today's.
 - [ ] The second copy of the settings on the data volume, and the repair
       when the two disagree.

@@ -11,7 +11,8 @@
 # ~/.cache/pipeos/packages); every use compares the checksum again. It needs
 # what scripts/build-release needs for the image step: root, newuidmap or
 # sudo. The image is then started in a virtual machine by scripts/try-in-vm,
-# which needs qemu-system-x86_64; each start has VM_DEADLINE
+# directly and from a stick made by scripts/make-stick, which needs
+# qemu-system-x86_64 and UEFI firmware (ovmf); each start has VM_DEADLINE
 # seconds, which is many times what the slowest machine tried needed.
 set -eu
 cd "$(dirname "$0")/.."
@@ -22,6 +23,9 @@ t=$(mktemp -d)
 trap 'rm -rf "$t"' EXIT
 
 n=0; fail=0
+# the end of a machine's log, for a row that failed; the log may not end in a
+# new line, and the row's own line must start one
+show() { tail -n 5 "$@"; echo; }
 row() { n=$((n + 1)); if [ "$2" = ok ]; then echo "PASS $n $1"; else echo "FAIL $n $1"; fail=1; fi; }
 
 # the scratch repository: every file here that git would take, as one commit
@@ -113,7 +117,7 @@ started() { # started LOG ID SLOT: the start-up line, then the system's own init
         && sed -n '/^pipeos-startup: disk /,$p' "$1" | grep -Eq 'OpenRC .* is starting up'
 }
 
-if id=$(vm "$img" "$t/vm-a.log") && [ -n "$id" ] && started "$t/vm-a.log" "$id" a; then r=ok; else r=no; tail -5 "$t/vm-a.log"; fi
+if id=$(vm "$img" "$t/vm-a.log") && [ -n "$id" ] && started "$t/vm-a.log" "$id" a; then r=ok; else r=no; show "$t/vm-a.log"; fi
 row "started from a USB stick, slot a: it names the disk's ID, slot a and version 2027.03, and the system's own init starts" "$r"
 
 # /system is the slot, read-only; /newroot, which becomes /, is that with
@@ -125,7 +129,7 @@ grep -q "^pipeos-startup: mounted: $part /system squashfs ro," "$t/vm-a.log" \
     && r=ok || r=no
 row "the system runs from the read-only image with a memory layer on top" "$r"
 
-if id=$(vm --slot b "$img" "$t/vm-b.log") && started "$t/vm-b.log" "$id" b; then r=ok; else r=no; tail -5 "$t/vm-b.log"; fi
+if id=$(vm --slot b "$img" "$t/vm-b.log") && started "$t/vm-b.log" "$id" b; then r=ok; else r=no; show "$t/vm-b.log"; fi
 row "slot b, with slot a left empty, starts the same way" "$r"
 
 # a second stick, seen first, whose partitions carry the same names (and
@@ -144,7 +148,7 @@ dd if="$t/other.squashfs" of="$t/decoy" bs=1M seek=9 conv=notrunc status=none
 dd if="$t/other.squashfs" of="$t/decoy" bs=1M seek=17 conv=notrunc status=none
 before=$(sha256sum "$t/decoy" | cut -d' ' -f1)
 if id=$(vm --decoy "$t/decoy" "$img" "$t/vm-two.log") && started "$t/vm-two.log" "$id" a \
-    && [ "$(sha256sum "$t/decoy" | cut -d' ' -f1)" = "$before" ]; then r=ok; else r=no; tail -5 "$t/vm-two.log"; fi
+    && [ "$(sha256sum "$t/decoy" | cut -d' ' -f1)" = "$before" ]; then r=ok; else r=no; show "$t/vm-two.log"; fi
 row "with a second stick attached that carries the same partition names, it starts from its own, and the second is not written" "$r"
 
 # the same two sticks, told the second one's ID: it starts that one. This is
@@ -157,8 +161,33 @@ row "which stick it uses is decided by the ID alone (tried by giving it the seco
 absent=00000000-0000-4000-8000-000000000000
 if vm --disk-id "$absent" --append pipeos.wait=3 --until-restart "$img" "$t/vm-none.log" >/dev/null \
     && grep -q "^pipeos-startup: cannot start: no disk with the ID $absent appeared in 3 seconds" "$t/vm-none.log" \
-    && ! grep -q '^pipeos-startup: disk ' "$t/vm-none.log"; then r=ok; else r=no; tail -5 "$t/vm-none.log"; fi
+    && ! grep -q '^pipeos-startup: disk ' "$t/vm-none.log"; then r=ok; else r=no; show "$t/vm-none.log"; fi
 row "told the ID of a disk that is not there, it says so and restarts instead of hanging" "$r"
+
+# the whole stick, started as a box starts it: UEFI firmware, GRUB on
+# partition 1, and GRUB's settings choosing the slot
+stick() { "$here/scripts/make-stick" --serial "$@"; }
+boot() { # boot STICK LOG [options]
+    boot_stick=$1 boot_log=$2; shift 2
+    "$here/scripts/try-in-vm" --deadline "$VM_DEADLINE" "$@" --stick "$boot_stick" "$boot_log"
+}
+by_grub() { # by_grub LOG ID SLOT VERSION: GRUB passed the ID and the slot, and that slot started
+    grep -aq "pipeos-grub: disk $2 slot $3" "$1" \
+        && grep -aq "^pipeos-startup: disk $2 slot $3 (/dev/[a-z0-9]*) version $4" "$1"
+}
+
+if id=$(stick "$img" "$t/stick") && boot "$t/stick" "$t/g-a.log" && by_grub "$t/g-a.log" "$id" a 2027.03; then r=ok; else r=no; show "$t/g-a.log"; fi
+row "a stick with GRUB starts under UEFI firmware: GRUB passes the disk's ID and slot a, and the system's own init starts" "$r"
+
+if id=$(stick --slot b "$img" "$t/stick") && boot "$t/stick" "$t/g-b.log" && by_grub "$t/g-b.log" "$id" b 2027.03; then r=ok; else r=no; show "$t/g-b.log"; fi
+row "with slot b marked good, GRUB starts slot b" "$r"
+
+rm -f "$t/stick.firmware"
+before=$(sha256sum "$t/decoy" | cut -d' ' -f1)
+if id=$(stick "$img" "$t/stick") && boot "$t/stick" "$t/g-two.log" --decoy "$t/decoy" && by_grub "$t/g-two.log" "$id" a 2027.03 \
+    && [ "$(sha256sum "$t/decoy" | cut -d' ' -f1)" = "$before" ]; then r=ok; else r=no; show "$t/g-two.log"; fi
+row "through GRUB too, a second stick with the same partition names is not used and not written" "$r"
+rm -f "$t/stick" "$t/stick.firmware"
 
 first=$(sha256sum "$img" | cut -d' ' -f1)
 rm -rf "$t/a" "$t/x" "$t/s"
