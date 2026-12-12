@@ -225,7 +225,8 @@ Sam, by answering questions.
 
 1. **Build order.** Updates first (#368), then the core (#369), then the
    first hour (#370), then clustering (#425). A single box is complete before
-   clustering is built.
+   clustering is built. Pilots (#159) may go out at that point, before
+   clustering, on a release that passes the single-box release test (#381).
 2. **Hardware.** The M920q is the only machine pipeOS is shipped on and
    tested on in the first release (#404). Anything else is best effort.
 3. **The assistant is optional in fact** (#405). Script jobs, schedules,
