@@ -28,10 +28,10 @@ jobs:
       # scripts/check-image starts the image in a virtual machine. The UEFI
       # firmware it starts a stick with is a locked package, not Ubuntu's.
       - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends qemu-system-x86
-      # let the job open /dev/kvm where the builder has it. Without it the
-      # machine is emulated, which is slower and still passes.
-      - run: |
-          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
-          sudo udevadm control --reload-rules
-          sudo udevadm trigger --name-match=kvm || true
+      # The virtual machines are emulated here, without KVM. This builder is
+      # itself a virtual machine, and with KVM inside it the machine's
+      # firmware twice stopped before it reached GRUB (#465, #468). Emulated
+      # is what the one-CPU run before every push does too (CLAUDE.md).
       - run: sh scripts/ci.sh
+        env:
+          PIPEOS_NO_KVM: "1"

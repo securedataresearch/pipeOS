@@ -24,17 +24,21 @@ belongs to the whole repository, not to a branch.
 - Each "Done when" line of an issue becomes a test in an executable
   `scripts/check-*`; a check proves itself by breaking the thing it guards.
 - **Before every push: `sh scripts/ci.sh`, and then
-  `taskset -c 0 sh scripts/ci.sh`.** It runs every `scripts/check-*`, which
-  is all CI runs. The second run is on one CPU because GitHub's builder is a
-  small machine: on 2026-12-11 a test that passed here every time failed
-  there, on a race only a slow machine loses. A failed run on GitHub costs
+  `PIPEOS_NO_KVM=1 taskset -c 0 sh scripts/ci.sh`.** It runs every
+  `scripts/check-*`, which is all CI runs. The second run is on one CPU
+  because GitHub's builder is a small machine: on 2026-12-11 a test that
+  passed here every time failed there, on a race only a slow machine loses.
+  It is without KVM because GitHub's run is: virtual machines there are
+  emulated, after KVM inside GitHub's own virtual machine twice left a
+  machine's firmware stopped before GRUB (2026-12-12). The two runs may go
+  side by side, each with its own `TMPDIR`. A failed run on GitHub costs
   money and power; a push goes up only when both runs pass here.
 - `scripts/check-image` builds the real system image and starts it in a
   virtual machine. It needs `newuidmap` (Debian package `uidmap`) or root,
   `qemu-system-x86_64` (Debian package `qemu-system-x86`), room under `TMPDIR` for about 1.5 GB (`/tmp` here is too small:
   `TMPDIR=$PWD/target/tmp`), and the Alpine packages, which it downloads
-  once into `~/.cache/pipeos/packages`. Without `/dev/kvm` the machine is
-  emulated and the check takes several times longer.
+  once into `~/.cache/pipeos/packages`. Without `/dev/kvm`, or with
+  `PIPEOS_NO_KVM=1`, the machine is emulated, which is slower.
 - A build of the programs fetches nothing; the image fetches only what
   `image/*.lock` names, each checked. A new outside library needs its source in
   `vendor/` and a row with a reason in `docs/libraries.md`
