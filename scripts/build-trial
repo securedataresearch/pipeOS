@@ -1,0 +1,34 @@
+#!/bin/sh
+# Build the system image from this checkout as it stands, to try it: in a
+# virtual machine (scripts/check-image) or on a machine on the bench. It is
+# not a release and is never published.
+#
+#   scripts/build-trial OUT [VERSION]
+#
+# Every file here that git would take, committed or not, becomes one commit
+# in a scratch repository, tagged with VERSION (default: this year and
+# month), and scripts/build-release builds that tag into OUT exactly as it
+# builds a release. The commit carries the time of this checkout's last
+# commit, so the same files give the same image.
+set -eu
+case $# in 1|2) ;; *) echo "usage: scripts/build-trial OUT [VERSION]" >&2; exit 2 ;; esac
+out=$1
+version=${2:-$(date +%Y.%m)}
+cd "$(dirname "$0")/.."
+here=$PWD
+t=$(mktemp -d)
+trap 'rm -rf "$t"' EXIT
+
+mkdir "$t/repo"
+git ls-files -z --cached --others --exclude-standard | tar --null -T - -c -f - | tar -x -f - -C "$t/repo"
+when=$(git log -1 --format=%ct)
+g() {
+    GIT_AUTHOR_DATE="$when +0000" GIT_COMMITTER_DATE="$when +0000" \
+        git -C "$t/repo" -c user.name=trial -c user.email=trial@invalid -c init.defaultBranch=next "$@"
+}
+g init -q
+g checkout -q -b next 2>/dev/null || true
+g add -A
+g commit -q -m "a trial build"
+g tag "v$version"
+"$here/scripts/build-release" --repo "$t/repo" --branch refs/heads/next "v$version" "$out"

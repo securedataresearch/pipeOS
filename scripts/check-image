@@ -28,16 +28,9 @@ n=0; fail=0
 show() { tail -n 5 "$@" 2>/dev/null || true; echo; }
 row() { n=$((n + 1)); if [ "$2" = ok ]; then echo "PASS $n $1"; else echo "FAIL $n $1"; fail=1; fi; }
 
-# the scratch repository: every file here that git would take, as one commit
-mkdir "$t/repo"
-git ls-files -z --cached --others --exclude-standard | tar --null -T - -c -f - | tar -x -f - -C "$t/repo"
-g() { git -C "$t/repo" -c user.name=check -c user.email=check@invalid -c init.defaultBranch=next "$@"; }
-g init -q
-g checkout -q -b next 2>/dev/null || true
-g add -A
-g commit -q -m "the release"
-g tag v2027.03
-build() { "$here/scripts/build-release" --repo "$t/repo" --branch refs/heads/next v2027.03 "$1"; }
+# built twice by scripts/build-trial: this checkout as it stands, as a tag
+# on a scratch repository
+build() { "$here/scripts/build-trial" "$1" 2027.03; }
 
 if build "$t/a" >"$t/a.log" 2>&1; then r=ok; else r=no; tail -30 "$t/a.log"; fi
 row "the image is built from a tag" "$r"
@@ -195,12 +188,7 @@ row "a slot to try is started once; switched on again, the box starts the good s
 
 # a version made to fail: the real kernel and start-up image, and a system
 # whose init cannot run, so the kernel panics
-unsq -q -n -d "$t/broken" "$img" boot >/dev/null 2>&1 || true
-mkdir -p "$t/broken/etc" "$t/broken/sbin" "$t/broken/dev" "$t/broken/proc" "$t/broken/sys"
-echo 2027.04 > "$t/broken/etc/pipeos-release"
-printf '#!/no/such/program\n' > "$t/broken/sbin/init"
-chmod 0755 "$t/broken/sbin/init"
-locked usr/bin/mksquashfs "$t/broken" "$t/broken.squashfs" -comp xz -noappend -no-progress >/dev/null 2>&1
+"$here/scripts/make-broken-image" "$img" "$t/broken.squashfs" 2027.04
 rm -f "$t/stick.firmware"
 if id=$(stick --other "$t/broken.squashfs" --try b "$img" "$t/stick") \
     && boot "$t/stick" "$t/g-broken.log" --until "^pipeos-startup: disk $id slot a .* version 2027.03" \
