@@ -12,6 +12,8 @@
 //! calls itself [`UNRELEASED`]. `Cargo.toml` stays at `0.0.0`: nothing reads
 //! it.
 
+pub mod cpio;
+
 use std::fmt;
 use std::str::FromStr;
 

@@ -1,0 +1,101 @@
+#!/bin/busybox sh
+# The first program the kernel runs. It finds the disk this box started
+# from, by the ID the boot loader passed, mounts the slot it was told to
+# start as a read-only system with a memory layer on top, and hands over to
+# that system's /sbin/init. (docs/boot-and-update.md sections 3 and 4.)
+#
+# The kernel command line carries:
+#   pipeos.disk=ID   the unique ID of partition 1 of the disk started from
+#                    (its GPT PARTUUID)
+#   pipeos.slot=a|b  the slot to start: partition 2 or 3 of that same disk
+#   pipeos.wait=N    seconds to wait for the disk to appear (default 30)
+#
+# A partition is never chosen by its name or its label: a second stick with
+# the same names is not this box's (#455).
+#
+# If anything fails it says why in one line and restarts the machine. A
+# restart is what sends a box that was trying a new slot back to the old one
+# (#375).
+
+/bin/busybox mkdir -p /bin /proc /sys /dev /system /memory /newroot
+/bin/busybox --install -s /bin
+export PATH=/bin
+
+say() { echo "pipeos-startup: $*"; }
+fail() {
+    say "cannot start: $*"
+    say "restarting in 5 seconds"
+    sleep 5
+    reboot -f
+    sleep 5
+    echo b > /proc/sysrq-trigger
+    sleep 60
+    exit 1
+}
+
+mount -t proc proc /proc || fail "/proc could not be mounted"
+mount -t sysfs sysfs /sys || fail "/sys could not be mounted"
+mount -t devtmpfs devtmpfs /dev || fail "/dev could not be mounted"
+exec < /dev/console > /dev/console 2>&1
+
+while read -r module _; do
+    case $module in ''|'#'*) continue ;; esac
+    modprobe "$module" || fail "the driver $module did not load"
+done < /modules
+
+disk='' slot='' wait=30
+# shellcheck disable=SC2013  # the command line is words
+for word in $(cat /proc/cmdline); do
+    case $word in
+        pipeos.disk=*) disk=$(echo "${word#*=}" | tr 'A-F' 'a-f') ;;
+        pipeos.slot=*) slot=${word#*=} ;;
+        pipeos.wait=*) wait=${word#*=} ;;
+    esac
+done
+[ -n "$disk" ] || fail "the command line names no disk (pipeos.disk=)"
+case $slot in
+    a) number=2 ;;
+    b) number=3 ;;
+    *) fail "the command line names no slot (pipeos.slot=a or pipeos.slot=b)" ;;
+esac
+
+# the partition whose ID is $disk; the disk it is on is ours
+our_disk() {
+    for entry in /sys/class/block/*; do
+        [ -e "$entry/partition" ] || continue
+        if grep -qix "PARTUUID=$disk" "$entry/uevent" 2>/dev/null; then
+            entry=$(readlink -f "$entry")
+            echo "${entry%/*}"
+            return 0
+        fi
+    done
+    return 1
+}
+waited=0
+until found=$(our_disk); do
+    [ "$waited" -lt "$wait" ] || fail "no disk with the ID $disk appeared in $wait seconds"
+    sleep 1
+    waited=$((waited + 1))
+done
+
+device=''
+for entry in "$found"/*; do
+    [ -e "$entry/partition" ] && [ "$(cat "$entry/partition")" = "$number" ] && device=/dev/${entry##*/}
+done
+[ -b "$device" ] || fail "the disk $disk has no partition $number for slot $slot"
+
+mount -t squashfs -o ro "$device" /system || fail "slot $slot of the disk $disk ($device) holds no system image"
+mount -t tmpfs -o mode=0755 memory /memory || fail "the memory layer could not be made"
+mkdir /memory/changes /memory/work
+mount -t overlay -o lowerdir=/system,upperdir=/memory/changes,workdir=/memory/work system /newroot \
+    || fail "the memory layer could not be put over the system"
+[ -x /newroot/sbin/init ] || fail "slot $slot of the disk $disk has no /sbin/init"
+version=$(cat /newroot/etc/pipeos-release 2>/dev/null) || fail "slot $slot of the disk $disk does not say its version"
+
+say "disk $disk slot $slot ($device) version $version"
+grep -E ' (/system|/memory|/newroot) ' /proc/mounts | while read -r line; do say "mounted: $line"; done
+
+for place in /dev /sys /proc; do
+    mount -o move "$place" "/newroot$place" || fail "$place could not be handed to the system"
+done
+exec switch_root /newroot /sbin/init

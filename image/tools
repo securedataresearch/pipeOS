@@ -5,3 +5,7 @@
 
 # packs the system into the one file a slot holds
 squashfs-tools
+
+# makes the disk a virtual machine is started from in scripts/try-in-vm: the
+# trial must not depend on which sfdisk the build machine has
+sfdisk

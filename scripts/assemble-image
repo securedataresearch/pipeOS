@@ -7,8 +7,8 @@
 #   scripts/assemble-image SOURCE OUT VERSION EPOCH IMAGE
 #
 # SOURCE is the exported tagged commit. OUT holds packages/ (the image's
-# packages), tool-packages/ (the build's own tools), apk.static, pipeos and
-# pipeosd. IMAGE is the file to write; it must exist already, so that it
+# packages), tool-packages/ (the build's own tools), apk.static, pipeos,
+# pipeosd and pipeos-cpio. IMAGE is the file to write; it must exist already, so that it
 # stays owned by whoever asked. Every file in the image is given the time
 # EPOCH, which is the tagged commit's.
 set -eu
@@ -35,7 +35,7 @@ root=$work/root
 # what the package tool leaves that depends on when or how it ran
 rm -f "$root/var/log/apk.log"
 # Alpine's own start-up image: built by a package script, different on every
-# run, and not the one a box starts from. The release build makes its own.
+# run, and not the one a box starts from. Ours is made below.
 rm -f "$root/boot/initramfs-lts"
 # the list of what is installed, as names: the tool records each package by
 # the checksum of the file it came from, which nothing later needs
@@ -46,6 +46,41 @@ install -m 0755 -o 0 -g 0 "$out/pipeos" "$root/usr/bin/pipeos"
 install -m 0755 -o 0 -g 0 "$out/pipeosd" "$root/usr/sbin/pipeosd"
 echo "$version" > "$root/etc/pipeos-release"
 chmod 0644 "$root/etc/pipeos-release"
+
+# the start-up image: the first program (image/startup/init), the image's own
+# busybox to run it, and the drivers image/startup/modules names with the
+# ones they need. Written by our own cpio writer, which gives the same bytes
+# every time; not compressed, because it sits inside the compressed image.
+no() { echo "assemble-image: $*" >&2; exit 1; }
+startup=$work/startup
+mkdir -p "$startup/bin" "$startup/lib"
+cp "$source/image/startup/init" "$startup/init"
+chmod 0755 "$startup/init"
+cp "$source/image/startup/modules" "$startup/modules"
+chmod 0644 "$startup/modules"
+cp "$root/bin/busybox" "$startup/bin/busybox"
+cp -P "$root/lib/ld-musl-x86_64.so.1" "$root/lib/libc.musl-x86_64.so.1" "$startup/lib/"
+kernel=$(ls "$root/lib/modules")
+[ -f "$root/lib/modules/$kernel/modules.dep" ] || no "expected one kernel in the image, found: $kernel"
+modules=$root/lib/modules/$kernel
+: > "$work/drivers"
+grep -v '^[[:space:]]*#' "$source/image/startup/modules" | grep -v '^[[:space:]]*$' | while read -r name _; do
+    # a line of modules.dep: the driver's file, a colon, the files it needs
+    line=$(grep -E "/$name\.ko(\.[a-z0-9]+)?:" "$modules/modules.dep") \
+        || no "the kernel package has no driver named $name (image/startup/modules)"
+    echo "$line" | tr -d ':' | tr ' ' '\n' >> "$work/drivers"
+done
+sort -u "$work/drivers" | grep . > "$work/drivers.sorted" || no "image/startup/modules names no driver"
+while read -r file; do
+    mkdir -p "$startup/lib/modules/$kernel/$(dirname "$file")"
+    cp "$modules/$file" "$startup/lib/modules/$kernel/$file"
+done < "$work/drivers.sorted"
+# modules.dep, cut down to the drivers that are here
+sed 's/$/:/' "$work/drivers.sorted" > "$work/drivers.keys"
+awk 'NR == FNR { here[$1]; next } $1 in here' "$work/drivers.keys" "$modules/modules.dep" \
+    > "$startup/lib/modules/$kernel/modules.dep"
+"$out/pipeos-cpio" "$startup" "$epoch" "$root/boot/initramfs-pipeos" || no "the start-up image was not written"
+chmod 0644 "$root/boot/initramfs-pipeos"
 
 # packed by the locked mksquashfs, run through its own loader and libraries,
 # so that the build machine's copy is never used. xz, because GRUB reads it.

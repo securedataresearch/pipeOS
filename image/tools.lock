@@ -1,8 +1,16 @@
 # Written by scripts/lock-packages from image/tools. Do not edit by hand.
 # Every package the release build runs on the build machine: SHA-256, then where it is fetched from.
+2512c2bff496ac2b8561a3c814d21d35ce10cda579b3d410f9f96da93a5aaac1  https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/libblkid-2.42.3-r1.apk
+2a791c7957961f830cf31b04f35f814a63afcf633badc9052425ff1cf2f64380  https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/libeconf-0.8.3-r0.apk
+9775aae10e103c128e6b8424585f5d2dac6d8e8e386cc8365a46358ccd6aa7d0  https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/libfdisk-2.42.3-r1.apk
+cf8caa8a88bc4ce9d9e395567fefaf9ef7fbd55c50ae6155b35c1b58f3755023  https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/libncursesw-6.6_p20260516-r0.apk
+5e3a457257d9c0e6799ab5d544ca4f172c4e19e02adcde94c72343ed3f6d8b26  https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/libsmartcols-2.42.3-r1.apk
+8306e5bb577696c9069fe1dfd9e1dcc39d2d481c6a1b0e707fd03c3e21aa6aa2  https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/libuuid-2.42.3-r1.apk
 3ad4912ab8ecf5f6236fdb751f88243006b3a8f152684e455b781e16284dd298  https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/lz4-libs-1.10.0-r1.apk
 a7705056c24a8f37bd22eb8cc5a1f7713de7cd06d294baaa34ba148cbc0bbd2a  https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/lzo-2.10-r5.apk
 e142255d0fa397f14318996bc10378093dcc069dc3dd1b6818c8f28a789c21da  https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/musl-1.2.6-r3.apk
+ce83be6d0bd10584a53c3a5868cc1595ce5f0f8e0b621f8f7f70b6144e521fc9  https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/ncurses-terminfo-base-6.6_p20260516-r0.apk
+114578ca36b9bb9597eaee999dfc83e05367fe842d77d63793ee0264b51544ce  https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/sfdisk-2.42.3-r1.apk
 a267a4eafd78492c98978bb8d919f6047444cde0e938d3e7ea0383cf2b5e4fd0  https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/squashfs-tools-4.7.5-r0.apk
 5cd1ac132a17db86562fa5858331739d54e07186981595dd7e878e25f9f7af2c  https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/xz-libs-5.8.5-r0.apk
 7b05bc778b8b25cd880835b40114182bd4d1581717504d0129c810c0a14291cb  https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/zlib-1.4-r0.apk

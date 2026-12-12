@@ -19,8 +19,13 @@
 # step installs files with their real owners, so it runs as root: directly,
 # or as root in a user namespace (needs newuidmap), or through sudo.
 #
+# The image also holds the start-up image a box starts from,
+# boot/initramfs-pipeos: image/startup/init, the image's own busybox and the
+# drivers image/startup/modules names, written by pipeos-cpio (crates/release),
+# which is built here and stays out of the image.
+#
 # Leaves in OUT: source/ (the export), packages/ and tool-packages/ (the
-# locked packages), pipeos and pipeosd, VERSION, and the image.
+# locked packages), pipeos, pipeosd and pipeos-cpio, VERSION, and the image.
 #
 # Two options exist for scripts/check-release, which tries this on a scratch
 # repository. A release is made with neither.
@@ -92,7 +97,7 @@ export RUSTFLAGS="--remap-path-prefix=$out/source=/pipeos"
 target=x86_64-unknown-linux-musl
 ( cd "$out/source" && cargo build --locked --release --target "$target" )
 
-for bin in pipeos pipeosd; do
+for bin in pipeos pipeosd pipeos-cpio; do
     cp "$out/target/$target/release/$bin" "$out/$bin"
 done
 # the programs must say the version they were built as

@@ -25,4 +25,12 @@ jobs:
         with:
           path: ~/.cache/pipeos/packages
           key: alpine-packages-${{ hashFiles('image/*.lock', 'image/apk-tools') }}
+      # scripts/check-image starts the image in a virtual machine
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends qemu-system-x86
+      # let the job open /dev/kvm where the builder has it. Without it the
+      # machine is emulated, which is slower and still passes.
+      - run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm || true
       - run: sh scripts/ci.sh

@@ -1,14 +1,18 @@
 #!/bin/sh
-# The system image is the locked packages, our two programs and nothing
-# else, and building it twice gives the same file. (#380: "The image
-# contains only files that are in the tagged commit"; "Every input to the
-# build is pinned to a version and checked".)
+# The system image is the locked packages, our two programs, our start-up
+# image and nothing else; building it twice gives the same file; and a
+# machine starts from it. (#380: "The image contains only files that are in
+# the tagged commit"; "Every input to the build is pinned to a version and
+# checked". #455: the system finds its slot by the ID of the disk it started
+# from, never by a name.)
 #
 # This builds the real image, from the real lock, on a scratch repository.
 # The packages are downloaded once and kept in PIPEOS_PACKAGE_CACHE (default
 # ~/.cache/pipeos/packages); every use compares the checksum again. It needs
 # what scripts/build-release needs for the image step: root, newuidmap or
-# sudo.
+# sudo. The image is then started in a virtual machine by scripts/try-in-vm,
+# which needs qemu-system-x86_64; each start has VM_DEADLINE
+# seconds, which is many times what the slowest machine tried needed.
 set -eu
 cd "$(dirname "$0")/.."
 here=$PWD
@@ -39,7 +43,8 @@ img=$t/a/pipeos-2027.03.squashfs
 # read the image with the locked unsquashfs, not this machine's
 mkdir "$t/tools"
 for p in "$t"/a/tool-packages/*.apk; do tar -xzf "$p" -C "$t/tools" 2>/dev/null; done
-unsq() { "$t/tools/lib/ld-musl-x86_64.so.1" --library-path "$t/tools/lib:$t/tools/usr/lib" "$t/tools/usr/bin/unsquashfs" "$@"; }
+locked() { tool=$1; shift; "$t/tools/lib/ld-musl-x86_64.so.1" --library-path "$t/tools/lib:$t/tools/usr/lib" "$t/tools/$tool" "$@"; }
+unsq() { locked usr/bin/unsquashfs "$@"; }
 # every entry: type-and-mode, owner/group as numbers, path
 unsq -lln "$img" | awk '$NF ~ /^squashfs-root\// || / -> / {
         path=$0; sub(/^.*squashfs-root\//, "", path); sub(/ -> .*$/, "", path)
@@ -67,7 +72,7 @@ row "its own list of packages is image/packages" "$r"
 # every file is a locked package's, or ours, or on the short list of files
 # package scripts write; links need no owner
 awk '/^F:/{d=substr($0,3)} /^R:/{print (d==""?"":d"/") substr($0,3)}' "$t/x/lib/apk/db/installed" | sort -u > "$t/owned"
-printf '%s\n' usr/bin/pipeos usr/sbin/pipeosd etc/pipeos-release > "$t/ours"
+printf '%s\n' usr/bin/pipeos usr/sbin/pipeosd etc/pipeos-release boot/initramfs-pipeos > "$t/ours"
 strays() { # strays GENERATED-LIST: files nobody accounts for
     grep -v '^[[:space:]]*#' "$1" | grep -v '^[[:space:]]*$' | sed 's/[.+]/\\&/g; s/\*/[^\/]*/g; s/^/^/; s/$/$/' > "$t/generated.re"
     awk '$1 == "-" { print $4 }' "$t/entries" | sort | comm -23 - "$t/owned" | grep -v -x -F -f "$t/ours" | grep -v -E -f "$t/generated.re" || true
@@ -91,8 +96,72 @@ grep -q ' boot/vmlinuz-lts$' "$t/entries" && ! grep -q ' boot/initramfs-lts$' "$
     && ! grep -q ' var/log/apk.log$' "$t/entries" && r=ok || r=no
 row "it has the kernel, and not the two files that differ from one build to the next" "$r"
 
+# the start-up image is ours: the first program is the one in this commit
+# (unpacked by the image's own busybox, through its own loader)
+unsq -q -n -d "$t/s" "$img" boot/initramfs-pipeos bin/busybox lib/ld-musl-x86_64.so.1 >/dev/null 2>&1 || true
+mkdir "$t/startup"
+( cd "$t/startup" && "$t/s/lib/ld-musl-x86_64.so.1" "$t/s/bin/busybox" cpio -i init modules \
+    < "$t/s/boot/initramfs-pipeos" ) >/dev/null 2>&1 || true
+cmp -s "$t/startup/init" image/startup/init && cmp -s "$t/startup/modules" image/startup/modules && r=ok || r=no
+row "it holds the start-up image, with this commit's first program and list of drivers" "$r"
+
+# started in a virtual machine, from a USB stick, as a box starts it
+VM_DEADLINE=${VM_DEADLINE:-600}
+vm() { "$here/scripts/try-in-vm" --deadline "$VM_DEADLINE" "$@"; }
+started() { # started LOG ID SLOT: the start-up line, then the system's own init
+    grep -q "^pipeos-startup: disk $2 slot $3 (/dev/[a-z0-9]*) version 2027.03" "$1" \
+        && sed -n '/^pipeos-startup: disk /,$p' "$1" | grep -Eq 'OpenRC .* is starting up'
+}
+
+if id=$(vm "$img" "$t/vm-a.log") && [ -n "$id" ] && started "$t/vm-a.log" "$id" a; then r=ok; else r=no; tail -5 "$t/vm-a.log"; fi
+row "started from a USB stick, slot a: it names the disk's ID, slot a and version 2027.03, and the system's own init starts" "$r"
+
+# /system is the slot, read-only; /newroot, which becomes /, is that with
+# /memory (a tmpfs) over it
+part=$(sed -n 's|^pipeos-startup: disk .* slot a (\(/dev/[a-z0-9]*\)) .*|\1|p' "$t/vm-a.log")
+grep -q "^pipeos-startup: mounted: $part /system squashfs ro," "$t/vm-a.log" \
+    && grep -q '^pipeos-startup: mounted: memory /memory tmpfs rw,' "$t/vm-a.log" \
+    && grep -q '^pipeos-startup: mounted: system /newroot overlay rw,.*lowerdir=/system,upperdir=/memory/changes,' "$t/vm-a.log" \
+    && r=ok || r=no
+row "the system runs from the read-only image with a memory layer on top" "$r"
+
+if id=$(vm --slot b "$img" "$t/vm-b.log") && started "$t/vm-b.log" "$id" b; then r=ok; else r=no; tail -5 "$t/vm-b.log"; fi
+row "slot b, with slot a left empty, starts the same way" "$r"
+
+# a second stick, seen first, whose partitions carry the same names (and
+# today's PIPEWORK) and whose slots both hold a system that says it is
+# another version: a box that chose by name, or took the first disk, would
+# start that one
+mkdir -p "$t/other/etc" "$t/other/sbin"
+echo 9999.12 > "$t/other/etc/pipeos-release"
+printf '#!/bin/sh\necho the wrong system\n' > "$t/other/sbin/init"
+chmod 0755 "$t/other/sbin/init"
+locked usr/bin/mksquashfs "$t/other" "$t/other.squashfs" -comp xz -noappend -no-progress >/dev/null 2>&1
+truncate -s 48M "$t/decoy"
+printf 'label: gpt\nsize=8M, name=PIPEOS-BOOT\nsize=8M, name=PIPEOS-A\nsize=8M, name=PIPEOS-B\nsize=8M, name=PIPEOS-DATA\nname=PIPEWORK\n' \
+    | locked sbin/sfdisk -q "$t/decoy" >/dev/null
+dd if="$t/other.squashfs" of="$t/decoy" bs=1M seek=9 conv=notrunc status=none
+dd if="$t/other.squashfs" of="$t/decoy" bs=1M seek=17 conv=notrunc status=none
+before=$(sha256sum "$t/decoy" | cut -d' ' -f1)
+if id=$(vm --decoy "$t/decoy" "$img" "$t/vm-two.log") && started "$t/vm-two.log" "$id" a \
+    && [ "$(sha256sum "$t/decoy" | cut -d' ' -f1)" = "$before" ]; then r=ok; else r=no; tail -5 "$t/vm-two.log"; fi
+row "with a second stick attached that carries the same partition names, it starts from its own, and the second is not written" "$r"
+
+# the same two sticks, told the second one's ID: it starts that one. This is
+# what shows the row above could fail.
+other=$(locked sbin/sfdisk --part-uuid "$t/decoy" 1 | tr 'A-F' 'a-f')
+vm --decoy "$t/decoy" --disk-id "$other" --until 'version 9999.12|cannot start' "$img" "$t/vm-other.log" >/dev/null || true
+grep -q "^pipeos-startup: disk $other slot a (/dev/[a-z0-9]*) version 9999.12" "$t/vm-other.log" && r=ok || r=no
+row "which stick it uses is decided by the ID alone (tried by giving it the second stick's)" "$r"
+
+absent=00000000-0000-4000-8000-000000000000
+if vm --disk-id "$absent" --append pipeos.wait=3 --until-restart "$img" "$t/vm-none.log" >/dev/null \
+    && grep -q "^pipeos-startup: cannot start: no disk with the ID $absent appeared in 3 seconds" "$t/vm-none.log" \
+    && ! grep -q '^pipeos-startup: disk ' "$t/vm-none.log"; then r=ok; else r=no; tail -5 "$t/vm-none.log"; fi
+row "told the ID of a disk that is not there, it says so and restarts instead of hanging" "$r"
+
 first=$(sha256sum "$img" | cut -d' ' -f1)
-rm -rf "$t/a" "$t/x"
+rm -rf "$t/a" "$t/x" "$t/s"
 if build "$t/b" >"$t/b.log" 2>&1 && [ "$(sha256sum "$t/b/pipeos-2027.03.squashfs" | cut -d' ' -f1)" = "$first" ]; then r=ok; else r=no; tail -5 "$t/b.log"; fi
 row "built a second time, in another place, it is the same file byte for byte" "$r"
 
