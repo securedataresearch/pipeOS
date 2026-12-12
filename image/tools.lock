@@ -1,5 +1,6 @@
 # Written by scripts/lock-packages from image/tools. Do not edit by hand.
 # Every package the release build runs on the build machine: SHA-256, then where it is fetched from.
+abbfe6ee4a2b2d19a3a7c140c253015deed098d9731a0326db6465740d747846  https://dl-cdn.alpinelinux.org/alpine/v3.24/community/x86_64/ovmf-0.0.202605-r0.apk
 98239ea644e80a15919036b316e47cf182aeba291ea27627072ae7a8c87f70f0  https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/apk-tools-3.0.12-r0.apk
 5aa726009dd00e4b0f07cc78b8ed7310c02dd628e2cc093cd8d2af577538b88b  https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/busybox-1.37.0-r32.apk
 d07c503fd58968b3246c37a03084f053e58aaa81e7317a89983e603e93c30b8b  https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/busybox-binsh-1.37.0-r32.apk

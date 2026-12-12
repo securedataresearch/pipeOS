@@ -16,3 +16,7 @@ grub
 grub-efi
 dosfstools
 mtools
+
+# the UEFI firmware a virtual machine starts a stick with in
+# scripts/try-in-vm, so that a trial is the same machine wherever it runs
+ovmf
