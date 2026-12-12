@@ -9,3 +9,10 @@ squashfs-tools
 # makes the disk a virtual machine is started from in scripts/try-in-vm: the
 # trial must not depend on which sfdisk the build machine has
 sfdisk
+
+# the boot loader on the stick's first partition, and what makes that
+# partition and puts files on it without root (scripts/make-stick)
+grub
+grub-efi
+dosfstools
+mtools
