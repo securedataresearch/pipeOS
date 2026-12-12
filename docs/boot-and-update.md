@@ -134,14 +134,48 @@ At each start:
 
 The same two values are also kept on the data volume, written safely (new
 file, then rename). **That copy is the authority.** GRUB's file is not safe
-against a power cut during a write (#373), so every start-up compares the two:
+against a power cut during a write (#373), so every start-up compares the two.
 
-- If the box finds itself running a slot that is neither `good` nor the slot
-  it was told to try, it repairs GRUB's file and restarts into the right one.
-  This covers a damaged file sending the box to slot A when B was the good
-  one.
-- If GRUB's file is damaged but the box is on the right slot, it is rewritten
-  and nothing else happens.
+### The copy on the data volume, and the repair
+
+The copy is one file, `/data/system/slots`, with a format number. It holds:
+
+- `good` and `try`, as in GRUB's file;
+- with `try`: the version being tried, whether this is an update or a
+  going back, and `handed-over`, set once GRUB's file has been written.
+
+It is **not part of the saved state**: it is not copied before an update and
+never put back after a failed one. Putting it back would undo the record of
+what was tried.
+
+Every write is in the same order: **the data volume first, then GRUB's
+file.** So after a power cut the copy is never behind GRUB's file.
+
+At each start, before the saved state is touched, `pipeosd` reads the slot
+it is running from (`pipeos.slot=`), the copy, and GRUB's file, and does the
+first of these that fits:
+
+| The box is running | The copy says | What happened | What it does |
+|---|---|---|---|
+| `good` | no `try` | An ordinary start | If GRUB's file is damaged, or disagrees, it is rewritten from the copy. Nothing else |
+| the `try` slot | `try` set | The new version started | The health check runs. Pass: `good` becomes this slot and `try` is cleared, in the copy and then in GRUB's file. Fail: the reason is recorded and the box restarts; GRUB has already cleared its `try` |
+| `good` | `try` set, handed over | The new version was started and did not last: a panic, a hang, a failed check, a power cut | `try` is cleared. The saved state is put back (section 7). What was tried, and that it did not stay up, is recorded for the Owner |
+| `good` | `try` set, not handed over | The power went between the two writes; nothing was tried | `try` is cleared and the update is recorded as interrupted. It is not resumed: the Owner asks again |
+| neither `good` nor `try` | anything | GRUB's file was damaged and GRUB fell back to slot A | GRUB's file is rewritten from the copy and the box restarts into `good`. The saved state is not touched from the wrong slot |
+
+- **One repair, not a loop.** The copy counts a repair that was followed by
+  another start from the wrong slot. After one, the box stays up where it
+  is, and the health check fails and says GRUB's file cannot be written.
+- **If the copy itself cannot be read** (it is renamed into place, so this
+  means a damaged volume, or a new stick): `good` is taken from GRUB's file
+  if that can be read, otherwise it is the running slot; the copy is written
+  again, and the health check says so.
+- A power cut between the pass and the write of GRUB's file leaves the copy
+  saying the new slot is `good` and GRUB starting the old one. That is the
+  last row: one repair, one restart, and the box is on the new version.
+- *Hardware only:* whether an M920q's firmware lets GRUB save its file at
+  all is the first hardware try (`docs/hardware-tries.md`). If it does not,
+  GRUB cannot clear `try`, and this section changes (section 10).
 
 ### The version list (#382, #456)
 
@@ -173,7 +207,7 @@ the list itself says how new it is.
    stops here; the idle slot is marked empty and the box carries on as it was.
 4. A copy of the saved state is taken (section 7).
 5. `try` is set to the idle slot, on the data volume first and then in GRUB's
-   file. The box restarts.
+   file, and the copy is marked handed over. The box restarts.
 6. The new version starts, upgrades the saved state if it needs to, and runs
    the health check (#394), which must end in pass or fail within a set time.
 7. **Pass:** `good` becomes the new slot. The update is done.
