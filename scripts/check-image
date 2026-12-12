@@ -157,6 +157,24 @@ if vm --disk-id "$absent" --append pipeos.wait=3 --until-restart "$img" "$t/vm-n
     && ! grep -q '^pipeos-startup: disk ' "$t/vm-none.log"; then r=ok; else r=no; show "$t/vm-none.log"; fi
 row "told the ID of a disk that is not there, it says so and restarts instead of hanging" "$r"
 
+# a command run in the started system. The image has no login: the trial
+# adds a file of its own to the start-up image as QEMU loads it (see
+# scripts/try-in-vm), and nothing of that may be in the image itself. (A
+# line from the serial port ends in a carriage return.)
+if vm --run 'id -u; cat /etc/pipeos-release; grep " / " /proc/mounts' "$img" "$t/vm-run.log" >/dev/null \
+    && [ "$(sed -n '/^pipeos-test: begin/,/^pipeos-test: end/p' "$t/vm-run.log" | sed -n '2,3p' | tr -d '\r' | tr '\n' ' ')" = "0 2027.03 " ] \
+    && grep -q '^system / overlay rw,' "$t/vm-run.log"; then r=ok; else r=no; show "$t/vm-run.log"; fi
+row "a command given to the trial runs as root in the started system, and what it prints comes back" "$r"
+
+vm --run 'echo reached; false' "$img" "$t/vm-fails.log" >/dev/null 2>&1 && code=0 || code=$?
+[ "$code" = 4 ] && grep -q '^reached' "$t/vm-fails.log" && grep -q '^pipeos-test: end 1' "$t/vm-fails.log" && r=ok || r=no
+row "a command that fails in the started system fails the trial" "$r"
+
+"$t/s/lib/ld-musl-x86_64.so.1" "$t/s/bin/busybox" cpio -t < "$t/s/boot/initramfs-pipeos" > "$t/startup.list" 2>/dev/null || true
+grep -qx init "$t/startup.list" && ! grep -q 'switch_root\|pipeos-test' "$t/startup.list" \
+    && ! grep -q ' etc/pipeos-test' "$t/entries" && r=ok || r=no
+row "the image holds nothing of the trial's: no stand-in in its start-up image, no test file in the system" "$r"
+
 # the whole stick, started as a box starts it: UEFI firmware, GRUB on
 # partition 1, and GRUB's settings choosing the slot
 stick() { "$here/scripts/make-stick" --serial "$@"; }
