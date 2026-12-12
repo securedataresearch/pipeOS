@@ -14,17 +14,23 @@
 # to the system.
 #
 #   --slot a|b   the slot IMAGE is written to, and GRUB's `good` (a)
+#   --other FILE another image, written to the other slot
+#   --try a|b    set GRUB's `try`, as an update does
+#   --garbage    fill GRUB's settings file with noise instead
 #   --serial     GRUB and the kernel also talk on the first serial port,
 #                for a virtual machine
 #   --data MB    the size of the data partition (64; a real stick's takes
 #                the rest of the stick, which is the installer's work, #426)
 set -eu
-slot=a serial=no data=64
+slot=a serial=no data=64 other='' try='' garbage=no
 image='' stick=''
 while [ $# -gt 0 ]; do
     case "$1" in
         --slot) slot=$2; shift 2 ;;
         --serial) serial=yes; shift ;;
+        --other) other=$2; shift 2 ;;
+        --try) try=$2; shift 2 ;;
+        --garbage) garbage=yes; shift ;;
         --data) data=$2; shift 2 ;;
         -*) echo "make-stick: unknown option $1" >&2; exit 2 ;;
         *) if [ -z "$image" ]; then image=$1; elif [ -z "$stick" ]; then stick=$1
@@ -34,7 +40,9 @@ while [ $# -gt 0 ]; do
 done
 if [ -z "$image" ] || [ -z "$stick" ]; then echo "usage: scripts/make-stick [options] IMAGE STICK" >&2; exit 2; fi
 no() { echo "make-stick: $*" >&2; exit 1; }
-case $slot in a) number=2 ;; b) number=3 ;; *) no "--slot is a or b" ;; esac
+case $slot in a) number=2 other_number=3 ;; b) number=3 other_number=2 ;; *) no "--slot is a or b" ;; esac
+case $try in ''|a|b) ;; *) no "--try is a or b" ;; esac
+[ -z "$other" ] || [ -s "$other" ] || no "$other is not an image"
 [ -s "$image" ] || no "$image is not an image"
 packages=$(dirname "$image")/tool-packages
 [ -d "$packages" ] || no "there is no tool-packages/ beside $image"
@@ -61,6 +69,9 @@ else
 fi
 locked usr/bin/grub-editenv "$t/grubenv" create
 locked usr/bin/grub-editenv "$t/grubenv" set "good=$slot"
+[ -z "$try" ] || locked usr/bin/grub-editenv "$t/grubenv" set "try=$try"
+# noise of the same length: the file is 1024 bytes and GRUB never grows it
+[ "$garbage" = no ] || od -An -v -tx1 "$t/BOOTX64.EFI" | tr -d ' \n' | head -c 1024 > "$t/grubenv"
 
 # partition 1: FAT32, with GRUB where the firmware looks for it
 truncate -s "${boot_mb}M" "$t/boot"
@@ -77,4 +88,5 @@ printf 'label: gpt\nsize=%sM, type=U, name=PIPEOS-BOOT\nsize=%sM, name=PIPEOS-A\
 start() { locked sbin/sfdisk -d "$stick" | sed -n "s/^.*$1 : start= *\([0-9]*\),.*$/\1/p"; }
 dd if="$t/boot" of="$stick" bs=512 seek="$(start 1)" conv=notrunc,sparse status=none
 dd if="$image" of="$stick" bs=512 seek="$(start "$number")" conv=notrunc,sparse status=none
+[ -z "$other" ] || dd if="$other" of="$stick" bs=512 seek="$(start "$other_number")" conv=notrunc,sparse status=none
 locked sbin/sfdisk --part-uuid "$stick" 1 | tr 'A-F' 'a-f'

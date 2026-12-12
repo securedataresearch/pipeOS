@@ -183,6 +183,38 @@ if id=$(stick --slot b "$img" "$t/stick") && boot "$t/stick" "$t/g-b.log" && by_
 row "with slot b marked good, GRUB starts slot b" "$r"
 
 rm -f "$t/stick.firmware"
+if id=$(stick --garbage "$img" "$t/stick") && boot "$t/stick" "$t/g-noise.log" && by_grub "$t/g-noise.log" "$id" a 2027.03; then r=ok; else r=no; show "$t/g-noise.log"; fi
+row "with GRUB's settings file filled with noise, GRUB starts slot a" "$r"
+
+# a slot to try is started once: switched on again, the box is back on the
+# good slot, because GRUB cleared the word before starting it
+rm -f "$t/stick.firmware"
+if id=$(stick --other "$img" --try b "$img" "$t/stick") && boot "$t/stick" "$t/g-try1.log" && by_grub "$t/g-try1.log" "$id" b 2027.03 \
+    && boot "$t/stick" "$t/g-try2.log" && by_grub "$t/g-try2.log" "$id" a 2027.03; then r=ok; else r=no; show "$t/g-try1.log" "$t/g-try2.log"; fi
+row "a slot to try is started once; switched on again, the box starts the good slot" "$r"
+
+# a version made to fail: the real kernel and start-up image, and a system
+# whose init cannot run, so the kernel panics
+unsq -q -n -d "$t/broken" "$img" boot >/dev/null 2>&1 || true
+mkdir -p "$t/broken/etc" "$t/broken/sbin" "$t/broken/dev" "$t/broken/proc" "$t/broken/sys"
+echo 2027.04 > "$t/broken/etc/pipeos-release"
+printf '#!/no/such/program\n' > "$t/broken/sbin/init"
+chmod 0755 "$t/broken/sbin/init"
+locked usr/bin/mksquashfs "$t/broken" "$t/broken.squashfs" -comp xz -noappend -no-progress >/dev/null 2>&1
+rm -f "$t/stick.firmware"
+if id=$(stick --other "$t/broken.squashfs" --try b "$img" "$t/stick") \
+    && boot "$t/stick" "$t/g-broken.log" --until "^pipeos-startup: disk $id slot a .* version 2027.03" \
+    && by_grub "$t/g-broken.log" "$id" b 2027.04 && grep -aq 'Kernel panic' "$t/g-broken.log" \
+    && [ "$(grep -a '^pipeos-startup: disk ' "$t/g-broken.log" | sed 's/.* slot \(.\) .*/\1/' | tr -d '\n')" = ba ]; then r=ok; else r=no; show "$t/g-broken.log"; fi
+row "a new version that panics is tried once, and the box restarts by itself into the old one" "$r"
+
+rm -f "$t/stick.firmware"
+if id=$(stick --try b "$img" "$t/stick") \
+    && boot "$t/stick" "$t/g-empty.log" --until "^pipeos-startup: disk $id slot a .* version 2027.03" \
+    && grep -aq 'pipeos-grub: slot b cannot be started' "$t/g-empty.log"; then r=ok; else r=no; show "$t/g-empty.log"; fi
+row "told to try a slot with nothing in it, GRUB says so and the box restarts into the good one" "$r"
+
+rm -f "$t/stick.firmware"
 before=$(sha256sum "$t/decoy" | cut -d' ' -f1)
 if id=$(stick "$img" "$t/stick") && boot "$t/stick" "$t/g-two.log" --decoy "$t/decoy" && by_grub "$t/g-two.log" "$id" a 2027.03 \
     && [ "$(sha256sum "$t/decoy" | cut -d' ' -f1)" = "$before" ]; then r=ok; else r=no; show "$t/g-two.log"; fi

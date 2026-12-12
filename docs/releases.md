@@ -150,25 +150,25 @@ the image in a slot. It needs no root, and uses only tools the build locked
 - GRUB is one file, `EFI/BOOT/BOOTX64.EFI`, made by `grub-mkimage` with the
   parts it needs to read the stick, a slot and its settings. Its menu is
   `image/grub/grub.cfg`; its settings file is `EFI/pipeos/grubenv`.
-- The settings file holds one word, `good`: the slot that last started and
-  was found healthy, which is the slot GRUB starts. A file it cannot read
-  means slot a.
+- The settings file holds two words. `good` is the slot that last started
+  and was found healthy. `try` is a slot to start once. GRUB starts `try`
+  if it is set, and clears it before starting, so the next start is from
+  `good` whatever happens. A file it cannot read means slot a.
 - GRUB reads the kernel and start-up image out of the slot, and passes
   `pipeos.disk=` (from `probe --part-uuid` on its own partition),
   `pipeos.slot=` and `panic=10`, so a kernel panic restarts the box.
 - If the slot cannot be started GRUB says so, waits five seconds and
   restarts.
 - `scripts/try-in-vm --stick STICK LOG` starts such a stick under UEFI
-  firmware, as a box does. `scripts/check-image` does so for slot a, for
-  slot b marked good, and with a second stick attached that carries the
-  same partition names.
+  firmware, as a box does. `scripts/check-image` does so for: slot a; slot
+  b marked good; a settings file of noise; a slot tried once and then the
+  good slot again; a version made to panic, which ends on the old slot by
+  itself; an empty slot to try; and a second stick with the same names.
 - The stick is not a release file. The installer (#426) writes sticks, and
   will share this layout.
 
 ## Not yet
 
-- Starting a new slot once, to try it, and going back to the good one by
-  itself (#375): the next pull request.
 - Marking a slot good: that is the running system's, after its health check
   (#375, #437). Today nothing changes `good`.
 - That an M920q starts from this stick, and that its firmware lets GRUB

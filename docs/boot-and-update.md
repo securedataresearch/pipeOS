@@ -353,11 +353,17 @@ attached by USB):
 
 - [x] GRUB passes the ID of the disk it was loaded from and the slot, and
       the system starts from them. With a second stick attached, the same.
-- [x] With slot b marked good, GRUB starts slot b.
+- [x] Try once with the real image: the slot to try is started once, and
+      switched on again the box starts the good slot.
+- [x] Try once with a version made to fail (its init cannot run, the kernel
+      panics): the box restarts by itself into the old slot. The kernel is
+      started with `panic=10`.
+- [x] Told to try a slot with nothing in it: GRUB says so and restarts into
+      the good slot.
+- [x] Settings file filled with noise: GRUB starts slot a.
 
 Still to be tried in a VM:
 
-- [ ] Try once with the real image and this GRUB, healthy and broken.
 - [ ] How much memory the running system takes compared with today's.
 - [ ] The second copy of the settings on the data volume, and the repair
       when the two disagree.
