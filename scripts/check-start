@@ -163,5 +163,17 @@ if id=$(stick "$img" "$t/stick") && boot "$t/stick" "$t/g-two.log" --decoy "$t/d
     && [ "$(sha256sum "$t/decoy" | cut -d' ' -f1)" = "$before" ]; then r=ok; else r=no; show "$t/g-two.log"; fi
 row "through GRUB too, a second stick with the same partition names is not used and not written" "$r"
 
+# the stick's fourth partition, taken out of the stick just started: the
+# locked e2fsck finds nothing wrong in it, it carries the name, and it is
+# ext4 and not an older kind (it has extents: bit 0x40 of the features at
+# byte 1120)
+part4=$(locked sbin/sfdisk -d "$t/stick" | sed -n 's/^.*4 : start= *\([0-9]*\), size= *\([0-9]*\),.*$/\1 \2/p')
+dd if="$t/stick" of="$t/data" bs=512 skip="${part4% *}" count="${part4#* }" status=none 2>/dev/null || true
+features=$(od -An -tx4 -j1120 -N4 "$t/data" 2>/dev/null | tr -d ' ')
+if locked sbin/e2fsck -fn "$t/data" >"$t/fsck.log" 2>&1 \
+    && [ "$(dd if="$t/data" bs=1 skip=1144 count=11 status=none)" = PIPEOS-DATA ] \
+    && [ $(( 0x${features:-0} & 0x40 )) -ne 0 ]; then r=ok; else r=no; show "$t/fsck.log"; fi
+row "the stick's data partition is a sound ext4 volume named PIPEOS-DATA" "$r"
+
 echo "$n rows run"
 exit "$fail"

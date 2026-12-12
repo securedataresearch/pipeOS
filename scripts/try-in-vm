@@ -159,7 +159,8 @@ STAND_IN
         cat "$t/extra.cpio" >> "$t/x/boot/initramfs-pipeos"
     fi
 
-    # the stick: four partitions, each slot just large enough for the image
+    # the stick: four partitions, each slot just large enough for the image,
+    # and a data volume of 64 MB
     size=$(( $(stat -c %s "$image") / 1048576 + 8 ))
     truncate -s "$(( 64 + size + size + 64 + 2 ))M" "$t/stick"
     printf 'label: gpt\nsize=64M, name=PIPEOS-BOOT\nsize=%sM, name=PIPEOS-A\nsize=%sM, name=PIPEOS-B\nname=PIPEOS-DATA\n' \
@@ -167,6 +168,14 @@ STAND_IN
     start=$(sfdisk -d "$t/stick" | sed -n "s/^.*stick$number : start= *\([0-9]*\),.*$/\1/p")
     [ -n "$start" ] || no "the disk was not made"
     dd if="$image" of="$t/stick" bs=512 seek="$start" conv=notrunc,sparse status=none
+    # the data volume, as scripts/make-stick makes it; without the locked
+    # tools the partition is left as empty space
+    if [ -x "$t/tools/sbin/mke2fs" ]; then
+        truncate -s 64M "$t/data"
+        locked sbin/mke2fs -q -t ext4 -L PIPEOS-DATA -E root_owner=0:0 "$t/data" >/dev/null || no "the data volume was not made"
+        start=$(sfdisk -d "$t/stick" | sed -n "s/^.*stick4 : start= *\([0-9]*\),.*$/\1/p")
+        dd if="$t/data" of="$t/stick" bs=512 seek="$start" conv=notrunc,sparse status=none
+    fi
     own=$(sfdisk --part-uuid "$t/stick" 1 | tr 'A-F' 'a-f')
     [ -n "$id" ] || id=$own
     echo "$own"

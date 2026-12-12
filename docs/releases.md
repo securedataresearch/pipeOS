@@ -144,8 +144,9 @@ yet; this is what they do when they are.
 
 `scripts/make-stick IMAGE STICK` makes a whole stick as a file: the four
 partitions of `docs/boot-and-update.md` section 3, GRUB on the first, and
-the image in a slot. It needs no root, and uses only tools the build locked
-(`sfdisk`, `mkfs.vfat`, `mtools`, GRUB).
+the image in a slot, and an empty ext4 data volume on the fourth. It needs
+no root, and uses only tools the build locked
+(`sfdisk`, `mkfs.vfat`, `mtools`, GRUB, `mke2fs`).
 
 - GRUB is one file, `EFI/BOOT/BOOTX64.EFI`, made by `grub-mkimage` with the
   parts it needs to read the stick, a slot and its settings. Its menu is

@@ -1,11 +1,12 @@
 #!/bin/sh
 # Make a pipeOS stick, as a file: the four partitions, GRUB on the first,
-# and a system image in one slot. (docs/boot-and-update.md section 3.)
+# a system image in one slot, and an empty ext4 data volume on the fourth.
+# (docs/boot-and-update.md section 3.)
 #
 #   scripts/make-stick [options] IMAGE STICK
 #
 # IMAGE is a system image from scripts/build-release, with tool-packages/
-# beside it: the partition table, the FAT partition and GRUB are made with
+# beside it: the partition table, the two filesystems and GRUB are made with
 # the tools the build locked, never this machine's, and nothing here needs
 # root. STICK is the file to write. It is sparse: the two slots are 3 GB
 # each and mostly empty.
@@ -87,6 +88,13 @@ printf 'label: gpt\nsize=%sM, type=U, name=PIPEOS-BOOT\nsize=%sM, name=PIPEOS-A\
     "$boot_mb" "$slot_mb" "$slot_mb" | locked sbin/sfdisk -q "$stick" >/dev/null || no "the partition table was not written"
 start() { locked sbin/sfdisk -d "$stick" | sed -n "s/^.*$1 : start= *\([0-9]*\),.*$/\1/p"; }
 dd if="$t/boot" of="$stick" bs=512 seek="$(start 1)" conv=notrunc,sparse status=none
+
+# partition 4: ext4, empty, its top directory root's. Made as a file of
+# --data MB, which is never more than the partition, and copied in; the
+# installer (#426) is what makes one that fills a real stick.
+truncate -s "${data}M" "$t/data"
+locked sbin/mke2fs -q -t ext4 -L PIPEOS-DATA -E root_owner=0:0 "$t/data" >/dev/null || no "the data partition was not made"
+dd if="$t/data" of="$stick" bs=512 seek="$(start 4)" conv=notrunc,sparse status=none
 dd if="$image" of="$stick" bs=512 seek="$(start "$number")" conv=notrunc,sparse status=none
 [ -z "$other" ] || dd if="$other" of="$stick" bs=512 seek="$(start "$other_number")" conv=notrunc,sparse status=none
 locked sbin/sfdisk --part-uuid "$stick" 1 | tr 'A-F' 'a-f'
