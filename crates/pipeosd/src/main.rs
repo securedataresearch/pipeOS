@@ -4,6 +4,7 @@
 //! in the `door` crate, for one user only. It does nothing else, and nothing
 //! by itself.
 
+mod boot;
 mod caller;
 mod hardware;
 mod health;
@@ -37,11 +38,12 @@ struct Settings {
     mounts: PathBuf,
     dev_root: PathBuf,
     command_line: PathBuf,
+    boot_dir: Option<PathBuf>,
 }
 
 const USAGE: &str = "usage: pipeosd --allow-uid UID [--socket PATH] [--sys-root DIR] [--health-limit SECONDS]
                [--data-volume DIR] [--state-dir DIR] [--mounts FILE]
-               [--dev-root DIR] [--command-line FILE]
+               [--dev-root DIR] [--command-line FILE] [--boot-dir DIR]
        pipeosd --version
 
   --allow-uid UID   the one user whose requests are carried out (required)
@@ -56,7 +58,9 @@ const USAGE: &str = "usage: pipeosd --allow-uid UID [--socket PATH] [--sys-root 
   --dev-root DIR    find devices in DIR instead of /dev
   --command-line FILE
                     read the kernel command line from FILE instead of
-                    /proc/cmdline";
+                    /proc/cmdline
+  --boot-dir DIR    the stick's first partition is mounted at DIR; without
+                    this pipeosd mounts it itself for as long as it needs";
 
 fn parse_args(mut args: impl Iterator<Item = String>) -> Result<Option<Settings>, String> {
     let mut socket = PathBuf::from(door::DEFAULT_SOCKET);
@@ -68,6 +72,7 @@ fn parse_args(mut args: impl Iterator<Item = String>) -> Result<Option<Settings>
     let mut mounts = PathBuf::from("/proc/mounts");
     let mut dev_root = PathBuf::from("/dev");
     let mut command_line = PathBuf::from("/proc/cmdline");
+    let mut boot_dir = None;
     while let Some(arg) = args.next() {
         let mut value = |name: &str| args.next().ok_or(format!("{name} needs a value"));
         match arg.as_str() {
@@ -79,6 +84,7 @@ fn parse_args(mut args: impl Iterator<Item = String>) -> Result<Option<Settings>
             "--mounts" => mounts = value("--mounts")?.into(),
             "--dev-root" => dev_root = value("--dev-root")?.into(),
             "--command-line" => command_line = value("--command-line")?.into(),
+            "--boot-dir" => boot_dir = Some(PathBuf::from(value("--boot-dir")?)),
             "--allow-uid" => {
                 let text = value("--allow-uid")?;
                 allow_uid = Some(
@@ -111,6 +117,7 @@ fn parse_args(mut args: impl Iterator<Item = String>) -> Result<Option<Settings>
         mounts,
         dev_root,
         command_line,
+        boot_dir,
     }))
 }
 
@@ -137,6 +144,7 @@ fn main() -> ExitCode {
 
 /// Makes the socket and answers until killed.
 fn serve(settings: Settings) -> io::Result<()> {
+    meet_slots(&settings);
     meet_saved_state(&settings);
     let listener = listen(&settings.socket)?;
     eprintln!(
@@ -303,6 +311,109 @@ fn meet_saved_state(settings: &Settings) {
     }
 }
 
+/// The stick this box started from, or why that cannot be told.
+fn own_stick(settings: &Settings) -> Result<slots::Stick, String> {
+    let command_line = fs::read_to_string(&settings.command_line)
+        .map_err(|e| format!("{} cannot be read: {e}", settings.command_line.display()))?;
+    Ok(slots::Stick {
+        sys_root: settings.sys_root.clone(),
+        dev_root: settings.dev_root.clone(),
+        started: slots::started(&command_line)?,
+    })
+}
+
+/// Runs `work` on GRUB's settings file. The stick's first partition is
+/// mounted only for as long as that takes: it is a FAT filesystem, which a
+/// power cut can damage while it is mounted for writing.
+fn with_grub_file<T>(settings: &Settings, stick: &slots::Stick, work: impl FnOnce(&Path) -> T) -> Result<T, String> {
+    const FILE: &str = "EFI/pipeos/grubenv";
+    if let Some(dir) = &settings.boot_dir {
+        return Ok(work(&dir.join(FILE)));
+    }
+    let device = stick.partition(1)?;
+    let dir = Path::new("/run/pipeos/boot");
+    fs::create_dir_all(dir).map_err(|e| format!("{} cannot be made: {e}", dir.display()))?;
+    let run = |program: &str, args: &[&std::ffi::OsStr]| {
+        let done = std::process::Command::new(program).args(args).status();
+        match done {
+            Ok(status) if status.success() => Ok(()),
+            Ok(status) => Err(format!("{program} failed for {}: {status}", device.display())),
+            Err(e) => Err(format!("{program} could not be run: {e}")),
+        }
+    };
+    let options = "rw,nodev,nosuid,noexec,sync";
+    run(
+        "mount",
+        &[
+            "-t".as_ref(),
+            "vfat".as_ref(),
+            "-o".as_ref(),
+            options.as_ref(),
+            device.as_ref(),
+            dir.as_ref(),
+        ],
+    )?;
+    let result = work(&dir.join(FILE));
+    run("umount", &[dir.as_ref()])?;
+    Ok(result)
+}
+
+/// At a start: compares the slot the box is running, the copy of the two
+/// slot words on the data volume, and GRUB's file, and says which of the
+/// starts in `docs/boot-and-update.md` section 5 this is. On an ordinary
+/// start, and on one with no copy yet, the copy is written and GRUB's file
+/// is put right if it is damaged or disagrees. The other starts are
+/// reported here and acted on by the update itself, which is not built yet.
+fn meet_slots(settings: &Settings) {
+    // a pipeosd that was not started as a box has no slots
+    let Ok(stick) = own_stick(settings) else { return };
+    if let Err(why) = health::data_volume_is_mounted(&places(settings)) {
+        eprintln!("pipeosd: slots: not looked at: {why}");
+        return;
+    }
+    let path = boot::copy_path(&settings.data_volume);
+    let copy = boot::read_copy(&path);
+    let grub = match with_grub_file(settings, &stick, release::grubenv::read) {
+        Ok(Ok(grub)) => Some(grub),
+        Ok(Err(e)) => {
+            eprintln!("pipeosd: slots: GRUB's settings file cannot be read: {e}");
+            None
+        }
+        Err(why) => {
+            eprintln!("pipeosd: slots: GRUB's settings file was not reached: {why}");
+            None
+        }
+    };
+    let running = stick.started.slot;
+    let (start, words) = boot::at_start(running, copy.clone(), grub.as_ref());
+    eprintln!("pipeosd: slots: running slot {}; {start:?}", running.letter());
+    if !matches!(start, boot::Start::Ordinary | boot::Start::NoCopy) {
+        return;
+    }
+    if copy.as_ref() != Some(&words)
+        && let Err(e) = boot::write_copy(&path, &words)
+    {
+        eprintln!("pipeosd: slots: the copy could not be written: {e}");
+        return;
+    }
+    if boot::grub_agrees(&words, false, grub.as_ref()) {
+        return;
+    }
+    let (good, trying) = boot::for_grub(&words, false);
+    let mut right = grub.unwrap_or_default();
+    let set = right
+        .set_slot("good", good)
+        .and_then(|()| right.set_slot("try", trying));
+    let written = with_grub_file(settings, &stick, |file| {
+        set.map_err(|e| e.to_string())
+            .and_then(|()| release::grubenv::write_in_place(file, &right).map_err(|e| e.to_string()))
+    });
+    match written {
+        Ok(Ok(())) => eprintln!("pipeosd: slots: GRUB's settings file was put right from the copy"),
+        Ok(Err(why)) | Err(why) => eprintln!("pipeosd: slots: GRUB's settings file could not be put right: {why}"),
+    }
+}
+
 /// One image is written at a time.
 static WRITING: AtomicBool = AtomicBool::new(false);
 
@@ -311,13 +422,7 @@ fn update(file: &Path, settings: &Settings) -> Result<release::grubenv::Slot, St
     if !file.is_absolute() {
         return Err("the image must be named by its whole path".into());
     }
-    let command_line = fs::read_to_string(&settings.command_line)
-        .map_err(|e| format!("{} cannot be read: {e}", settings.command_line.display()))?;
-    let stick = slots::Stick {
-        sys_root: settings.sys_root.clone(),
-        dev_root: settings.dev_root.clone(),
-        started: slots::started(&command_line)?,
-    };
+    let stick = own_stick(settings)?;
     if WRITING.swap(true, Ordering::SeqCst) {
         return Err("another image is being written; wait for it".into());
     }

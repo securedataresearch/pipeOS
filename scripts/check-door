@@ -181,8 +181,13 @@ stand_in sda 1111aaaa; stand_in sdb 2222bbbb
 sums() { sha256sum "$t"/dev/sd* | grep -v "/$1\$" | sha256sum; }
 on_slot() { # on_slot a|b: a pipeosd on a box that started the second disk's slot
     echo "console=ttyS0 pipeos.disk=2222BBBB-01 pipeos.slot=$1 panic=10" > "$t/cmdline"
-    start "$(id -u)" --dev-root "$t/dev" --command-line "$t/cmdline"
+    start "$(id -u)" --dev-root "$t/dev" --command-line "$t/cmdline" --boot-dir "$t/boot"
 }
+# the stick's first partition, with GRUB's settings file as grub-editenv made it
+made=crates/release/tests/grubenv
+mkdir -p "$t/boot/EFI/pipeos"
+grubenv=$t/boot/EFI/pipeos/grubenv
+cp "$made/good-a" "$grubenv"
 on_slot a
 before=$(sums sdb3)
 ask update "$t/image"
@@ -205,6 +210,27 @@ ask update "$t/image"
     && [ "$(sums sdb2)" = "$before" ] && r=ok || r=no
 row "update FILE: started from slot b, it is slot a that is written, and slot b is not" "$r"
 stop
+
+# the copy of GRUB's two words on the data volume (#375), which is the
+# authority: made at the first start, and GRUB's file is put right from it
+rm -rf "$t/data/system"
+cp "$made/good-a" "$grubenv"
+on_slot a; stop
+[ "$(cat "$t/data/system/slots")" = '{"format":1,"good":"a","trying":null,"repairs":0}' ] \
+    && grep -q 'slots: running slot a; NoCopy' "$t/daemon.log" && r=ok || r=no
+row "at the first start the two slot words are copied to the data volume" "$r"
+head -c 1024 /dev/urandom > "$grubenv"
+on_slot a; stop
+cmp -s "$grubenv" "$made/good-a-try-cleared" && grep -q "GRUB's settings file was put right from the copy" "$t/daemon.log" && r=ok || r=no
+row "GRUB's settings file filled with noise is written again from the copy, as grub-editenv would write it" "$r"
+cp "$made/good-a-try-b" "$grubenv"
+on_slot a; stop
+cmp -s "$grubenv" "$made/good-a-try-cleared" && r=ok || r=no
+row "GRUB's settings file saying something the copy does not is put right" "$r"
+before=$(sha256sum "$grubenv")
+on_slot a; stop
+[ "$(sha256sum "$grubenv")" = "$before" ] && ! grep -q 'put right' "$t/daemon.log" && grep -q 'slots: running slot a; Ordinary' "$t/daemon.log" && r=ok || r=no
+row "an ordinary start writes nothing" "$r"
 
 # two versions of pipeosd meet the same saved state (#379): the newer one
 # copies it first, and the older one, coming back, finds the name it can
