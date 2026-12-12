@@ -19,8 +19,9 @@
 # stick, and GRUB starts the slot. The stick is written to, as GRUB writes
 # its settings, and the firmware's own settings are kept beside it
 # (STICK.firmware), so a second start is the same machine switched on
-# again. This needs the firmware files of Debian's package `ovmf`, in
-# /usr/share/OVMF or in PIPEOS_OVMF.
+# again. The firmware is the one the build locked (Alpine's ovmf, in
+# tool-packages/): --tools names a directory those packages are unpacked
+# in, as scripts/check-image has one.
 #
 # Without --stick it prints the ID the disk was given (the unique ID of its partition 1),
 # and ends when a line matching --until is in LOG (exit 0), when the machine
@@ -47,7 +48,7 @@
 # and with this machine's otherwise.
 set -eu
 PATH=$PATH:/usr/sbin:/sbin
-slot=a id='' decoy='' stick='' append='' until='OpenRC .* is starting up' restart=no deadline=300 memory=2048
+slot=a id='' decoy='' stick='' tools='' append='' until='OpenRC .* is starting up' restart=no deadline=300 memory=2048
 image='' log=''
 while [ $# -gt 0 ]; do
     case "$1" in
@@ -55,6 +56,7 @@ while [ $# -gt 0 ]; do
         --disk-id) id=$2; shift 2 ;;
         --decoy) decoy=$2; shift 2 ;;
         --stick) stick=$2; shift 2 ;;
+        --tools) tools=$2; shift 2 ;;
         --append) append=$2; shift 2 ;;
         --until) until=$2; shift 2 ;;
         --until-restart) restart=yes; shift ;;
@@ -93,11 +95,11 @@ trap 'exit 1' INT TERM
 
 if [ -n "$stick" ]; then
     [ -s "$stick" ] || no "$stick is not a stick"
-    ovmf=${PIPEOS_OVMF:-/usr/share/OVMF}
-    for f in OVMF_CODE_4M.fd OVMF_VARS_4M.fd; do
-        [ -f "$ovmf/$f" ] || no "there is no UEFI firmware in $ovmf (package ovmf)"
+    ovmf=$tools/usr/share/OVMF
+    for f in OVMF_CODE.fd OVMF_VARS.fd; do
+        [ -f "$ovmf/$f" ] || no "--tools must name the unpacked tool-packages: there is no UEFI firmware in $ovmf"
     done
-    [ -f "$stick.firmware" ] || cp "$ovmf/OVMF_VARS_4M.fd" "$stick.firmware"
+    [ -f "$stick.firmware" ] || cp "$ovmf/OVMF_VARS.fd" "$stick.firmware"
 else
     # the kernel and the start-up image, out of the image itself
     packages=$(dirname "$image")/tool-packages
@@ -135,7 +137,7 @@ set -- -accel "$accel"
 [ "$accel" = tcg ] || set -- "$@" -accel tcg
 set -- "$@" -m "$memory" -display none -monitor none -nic none -serial "file:$log" -device qemu-xhci,id=usb
 if [ -n "$stick" ]; then
-    set -- "$@" -drive "if=pflash,format=raw,readonly=on,file=$ovmf/OVMF_CODE_4M.fd" \
+    set -- "$@" -drive "if=pflash,format=raw,readonly=on,file=$ovmf/OVMF_CODE.fd" \
         -drive "if=pflash,format=raw,file=$stick.firmware"
     own=$stick
 else

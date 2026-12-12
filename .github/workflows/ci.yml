@@ -25,9 +25,9 @@ jobs:
         with:
           path: ~/.cache/pipeos/packages
           key: alpine-packages-${{ hashFiles('image/*.lock', 'image/apk-tools') }}
-      # scripts/check-image starts the image in a virtual machine, and a
-      # whole stick under UEFI firmware
-      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends qemu-system-x86 ovmf
+      # scripts/check-image starts the image in a virtual machine. The UEFI
+      # firmware it starts a stick with is a locked package, not Ubuntu's.
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends qemu-system-x86
       # let the job open /dev/kvm where the builder has it. Without it the
       # machine is emulated, which is slower and still passes.
       - run: |

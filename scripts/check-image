@@ -12,7 +12,7 @@
 # what scripts/build-release needs for the image step: root, newuidmap or
 # sudo. The image is then started in a virtual machine by scripts/try-in-vm,
 # directly and from a stick made by scripts/make-stick, which needs
-# qemu-system-x86_64 and UEFI firmware (ovmf); each start has VM_DEADLINE
+# qemu-system-x86_64; each start has VM_DEADLINE
 # seconds, which is many times what the slowest machine tried needed.
 set -eu
 cd "$(dirname "$0")/.."
@@ -110,7 +110,7 @@ cmp -s "$t/startup/init" image/startup/init && cmp -s "$t/startup/modules" image
 row "it holds the start-up image, with this commit's first program and list of drivers" "$r"
 
 # started in a virtual machine, from a USB stick, as a box starts it
-VM_DEADLINE=${VM_DEADLINE:-600}
+VM_DEADLINE=${VM_DEADLINE:-120}
 vm() { "$here/scripts/try-in-vm" --deadline "$VM_DEADLINE" "$@"; }
 started() { # started LOG ID SLOT: the start-up line, then the system's own init
     grep -q "^pipeos-startup: disk $2 slot $3 (/dev/[a-z0-9]*) version 2027.03" "$1" \
@@ -169,7 +169,7 @@ row "told the ID of a disk that is not there, it says so and restarts instead of
 stick() { "$here/scripts/make-stick" --serial "$@"; }
 boot() { # boot STICK LOG [options]
     boot_stick=$1 boot_log=$2; shift 2
-    "$here/scripts/try-in-vm" --deadline "$VM_DEADLINE" "$@" --stick "$boot_stick" "$boot_log"
+    "$here/scripts/try-in-vm" --deadline "$VM_DEADLINE" --tools "$t/tools" "$@" --stick "$boot_stick" "$boot_log"
 }
 by_grub() { # by_grub LOG ID SLOT VERSION: GRUB passed the ID and the slot, and that slot started
     grep -aq "pipeos-grub: disk $2 slot $3" "$1" \
