@@ -6,12 +6,13 @@
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-use door::{Request, Response};
+use door::{Request, Response, Verdict};
 
 const USAGE: &str = "usage: pipeos [--socket PATH] COMMAND
 
   version     the version of this program and of pipeosd
   hardware    what this box's hardware says it is
+  health      is this box healthy: pass, or fail and why
 
   --socket PATH   where pipeosd listens (default /run/pipeos/door.sock)";
 
@@ -54,6 +55,26 @@ fn main() -> ExitCode {
                 println!("serial    {}", show(serial));
                 println!("firmware  {}", show(firmware));
                 ExitCode::SUCCESS
+            }
+            Ok(other) => unexpected(other),
+            Err(e) => {
+                eprintln!("pipeos: pipeosd not reached at {}: {e}", socket.display());
+                ExitCode::FAILURE
+            }
+        },
+        // anything but a pass fails: a verdict that did not arrive is not one
+        Some("health") => match door::ask_within(&socket, &Request::Health {}, door::HEALTH_LIMIT + door::TIMEOUT) {
+            Ok(Response::Health {
+                verdict: Verdict::Pass {},
+            }) => {
+                println!("pass");
+                ExitCode::SUCCESS
+            }
+            Ok(Response::Health {
+                verdict: Verdict::Fail { check, reason },
+            }) => {
+                println!("fail: {check}: {reason}");
+                ExitCode::FAILURE
             }
             Ok(other) => unexpected(other),
             Err(e) => {
