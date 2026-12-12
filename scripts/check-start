@@ -164,6 +164,16 @@ if id=$(vm --decoy "$t/decoy" --run 'd=$(awk "\$2 == \"/data\" { print \$1 }" /p
     && [ "$(sha256sum "$t/decoy" | cut -d' ' -f1)" = "$before" ]; then r=ok; else r=no; show "$t/vm-two-data.log"; fi
 row "with a second stick that has real PIPEOS-DATA and PIPEWORK volumes, /data is the box's own, nothing of the second is mounted, and it is unchanged byte for byte" "$r"
 
+# what running costs, printed so that a change shows, and bounded so that a
+# jump stops the check: memory in use once the system has started (total
+# less what the kernel says is available), of the machine's 2048 MB
+vm --run 'sleep 2; awk "/^MemTotal:/ { t = \$2 } /^MemAvailable:/ { a = \$2 } END { print \"in use: \" int((t - a) / 1024) }" /proc/meminfo' \
+    "$img" "$t/vm-memory.log" >/dev/null || true
+used=$(sed -n 's/^in use: \([0-9]*\).*/\1/p' "$t/vm-memory.log")
+echo "memory in use after the start: ${used:-unknown} MB"
+[ -n "$used" ] && [ "$used" -gt 0 ] && [ "$used" -le 256 ] && r=ok || r=no
+row "after the start the system uses no more than 256 MB of memory" "$r"
+
 # the whole stick, started as a box starts it: UEFI firmware, GRUB on
 # partition 1, and GRUB's settings choosing the slot
 stick() { "$here/scripts/make-stick" --serial "$@"; }

@@ -20,19 +20,27 @@ belongs to the whole repository, not to a branch.
 
 ## Working here
 
-- Changes arrive by pull request into `next`, one issue at a time.
-- Each "Done when" line of an issue becomes a test in an executable
-  `scripts/check-*`; a check proves itself by breaking the thing it guards.
-- **Before every push: `sh scripts/ci.sh`, and then
-  `PIPEOS_NO_KVM=1 taskset -c 0 sh scripts/ci.sh`.** It runs every
-  `scripts/check-*`, which is all CI runs. The second run is on one CPU
-  because GitHub's builder is a small machine: on 2026-12-11 a test that
-  passed here every time failed there, on a race only a slow machine loses.
-  It is without KVM because GitHub's run is: virtual machines there are
-  emulated, after KVM inside GitHub's own virtual machine twice left a
-  machine's firmware stopped before GRUB (2026-12-12). The two runs may go
-  side by side, each with its own `TMPDIR`. A failed run on GitHub costs
-  money and power; a push goes up only when both runs pass here.
+- Changes arrive by pull request into `next`: one pull request for each
+  piece of a milestone, of several commits if that is what the piece is.
+- Each "Done when" line of an issue becomes a row in an executable
+  `scripts/check-*`: one row for the line. Edge cases are unit tests in the
+  Rust code.
+- **Before every push: `sh scripts/ci.sh`.** It runs the checks the change
+  can reach: a check says what it depends on in an `# inputs:` line, and is
+  skipped when nothing there differs from `next`. A check without that line
+  always runs, and `sh scripts/ci.sh --all` runs every one
+  (`scripts/check-ci` holds the rules). A push goes up only when that run
+  passes here.
+- GitHub runs the same script on each pull request, with virtual machines
+  emulated (`PIPEOS_NO_KVM=1`): KVM inside GitHub's own virtual machine
+  twice left a machine's firmware stopped before GRUB (2026-12-12). Its
+  builder is a small machine, and a race only a slow machine loses has
+  failed there after passing here (2026-12-11); to try for one here:
+  `PIPEOS_NO_KVM=1 taskset -c 0 sh scripts/ci.sh --all`.
+- Every merge into `next` gets a run of every check. A failed run on `next`
+  is put right before anything else is merged.
+- A branch that passed and is then rebased onto `next`, or merged with it,
+  without a conflict needs no second run here.
 - `scripts/check-image` builds the real system image and `scripts/check-start`
   starts it in a virtual machine; a run of `scripts/ci.sh` builds it once
   for both. They need `newuidmap` (Debian package `uidmap`) or root,
