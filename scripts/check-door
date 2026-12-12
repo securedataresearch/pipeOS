@@ -1,4 +1,6 @@
 #!/bin/sh
+# inputs: Cargo.toml Cargo.lock crates/ vendor/ rust-toolchain.toml rustfmt.toml .cargo/
+#
 # The two programs, end to end, as built for the box: pipeos asks pipeosd
 # through the door and prints the answer; a user who is not the allowed one
 # is refused; with no pipeosd, pipeos says so and fails. (#436: "The

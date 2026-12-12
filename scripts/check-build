@@ -1,4 +1,6 @@
 #!/bin/sh
+# inputs: Cargo.toml Cargo.lock crates/ vendor/ rust-toolchain.toml rustfmt.toml .cargo/
+#
 # The workspace builds both programs with no network, from the library source
 # in vendor/, with the pinned toolchain; it is formatted, free of lint
 # warnings, and its tests pass. The release programs are built for Alpine

@@ -1,4 +1,6 @@
 #!/bin/sh
+# inputs: Cargo.toml Cargo.lock crates/ vendor/ rust-toolchain.toml rustfmt.toml .cargo/ image/ scripts/ .gitignore LICENSE NOTICE
+#
 # The system image is the locked packages, our two programs, our start-up
 # image and nothing else; and building it twice gives the same file. (#380:
 # "The image contains only files that are in the tagged commit"; "Every

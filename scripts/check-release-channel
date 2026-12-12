@@ -1,4 +1,6 @@
 #!/bin/sh
+# No inputs line: this reads the whole tree, so it runs on every change.
+#
 # Nothing on this branch can reach a box running the current version.
 #
 # Those boxes ask GitHub for the repository's "latest" release and fetch three
