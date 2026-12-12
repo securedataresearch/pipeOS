@@ -27,7 +27,8 @@ update from that branch's releases.
   `door` is the fixed list of things the first may ask of the second.
 - `vendor/` holds the source of every outside library, and
   `docs/libraries.md` says why each is allowed. A build fetches nothing.
-- `scripts/check-*` are the tests CI runs; `sh scripts/ci.sh` runs them all.
+- `scripts/check-*` are the tests CI runs; `sh scripts/ci.sh` runs the ones
+  a change can reach, and `sh scripts/ci.sh --all` every one.
 - The work is tracked in the `next` milestone of this repository's issues.
 
 ## Licence
