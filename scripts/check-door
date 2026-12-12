@@ -131,5 +131,10 @@ stop
 [ "$rc" = 2 ] && r=ok || r=no
 row "an unknown command is a usage error" "$r"
 
+# the reader has gone before pipeos writes: it ends as it would have
+{ sleep 0.3; "$bin/pipeos" --socket "$t/none" version 2>"$t/crash" && echo 0 > "$t/rc" || echo $? > "$t/rc"; } | true
+[ "$(cat "$t/rc")" = 0 ] && [ ! -s "$t/crash" ] && r=ok || r=no
+row "pipeos does not crash when nobody reads what it prints" "$r"
+
 echo "$((n))/$n rows run"
 exit "$fail"
