@@ -133,12 +133,69 @@ yet; this is what they do when they are.
 
 - The version list (#382) and add-on bundles are signed the same way, by the
   same workflow. The format of a signature, with its algorithm identifier,
-  is #360's to set.
+  is in "The signature file" below.
 - Who can therefore ship: anyone who can push a workflow to the repository
   or change its secrets can sign a release. Access to the repository is as
   sensitive as the keys (`docs/core.md` section 9).
 - A box installs nothing for which either signature fails (#360), and
   nothing its Owner has not asked for (#376).
+
+## The signature file
+
+Set here for #360. One format for everything that is signed: the image, the
+version list (#382) and add-on bundles.
+
+A signed file `F` has a signature file `F.sig` beside it: one line of JSON.
+
+```
+{"format":1,"purpose":"image","size":231078912,"sha512":"…",
+ "signatures":[{"algorithm":"ed25519","key":"…","signature":"…"},
+               {"algorithm":"ml-dsa-87","key":"…","signature":"…"}]}
+```
+
+- `format` is this format's number, 1.
+- `purpose` says what kind of file was signed: `image`, `version-list` or
+  `add-on`. A signature made for one kind does not pass for another.
+- `size` and `sha512` are the signed file's length in bytes and its SHA-512,
+  in hexadecimal. The length is what lets a slot hold the image with its
+  signature file straight after it (`docs/boot-and-update.md` section 4):
+  the reader knows where one ends.
+- Each entry of `signatures` names its `algorithm`, the `key` it was made
+  with (the first 16 hexadecimal digits of the SHA-256 of the public key),
+  and the `signature`, in hexadecimal.
+
+**What is signed** is not the file but these four lines of text, each ending
+in a newline, with the values from the signature file:
+
+```
+pipeos signature 1
+image
+231078912
+<sha512>
+```
+
+Both algorithms sign the same lines. Signing the lines and not the file
+means a 220 MB image is read once, and that the purpose and the length are
+covered by both signatures.
+
+**A box accepts a signature file only if all of this holds**, and otherwise
+installs nothing and says which line failed:
+
+1. `format` is a number it knows, and `purpose` is the one it expects.
+2. There are exactly two signatures, one `ed25519` and one `ml-dsa-87`.
+   A third, a missing one, or an algorithm it does not know is a refusal:
+   a file cannot offer a weaker choice.
+3. The file's length and SHA-512 are the ones written.
+4. **Both** signatures verify, each against a public key the running image
+   carries for that algorithm.
+
+- `key` is a hint for people and for telling which key to try when a key
+  is being replaced. It is never what makes a signature trusted.
+- A new algorithm is a new `algorithm` name and, with it, a new `format`
+  number, shipped by an ordinary update: the old version checks the update
+  that brings the new rule (`docs/core.md` section 9).
+- Hexadecimal, so that reading the file needs no library of its own. An
+  ML-DSA-87 signature is 4627 bytes; the file is about 10 kB.
 
 ## The stick
 
