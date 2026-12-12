@@ -167,6 +167,30 @@ the image in a slot. It needs no root, and uses only tools the build locked
 - The stick is not a release file. The installer (#426) writes sticks, and
   will share this layout.
 
+## The version list
+
+Which releases a box may be offered (`docs/boot-and-update.md` section 5,
+#382, #456). One JSON object, read by `crates/release/src/list.rs`:
+
+```
+{"format":1,"number":12,"signed":"2027-03-02","stale-after":"2027-05-31",
+ "versions":[{"version":"2027.03","size":231078912,"sha512":"…"}]}
+```
+
+- `number` only goes up. A box refuses a list with a lower number than one
+  it has accepted; the same number again is the same list.
+- `signed` and `stale-after` are days (UTC). The list is good through
+  `stale-after` and not the day after. A list signed on a day the box's
+  clock says has not come is refused too: that clock is behind, and by it
+  no list could be judged stale.
+- `versions` names each release once, oldest first, with its image's
+  length and SHA-512. A version that is not there has been withdrawn. A
+  list with none is a list.
+- An unknown format number or field, a day that does not exist, or a
+  version that is not one, and the whole list is not read.
+
+Whether the list is genuine is the signature's business, checked first.
+
 ## Not yet
 
 - Marking a slot good: that is the running system's, after its health check
