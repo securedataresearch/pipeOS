@@ -13,6 +13,8 @@ const USAGE: &str = "usage: pipeos [--socket PATH] COMMAND
   version     the version of this program and of pipeosd
   hardware    what this box's hardware says it is
   health      is this box healthy: pass, or fail and why
+  update FILE write the system image in FILE to the slot this box is not
+              running from, and read it back
   name        this box's name
   name NEW    give this box a name
 
@@ -51,7 +53,7 @@ fn main() -> ExitCode {
                 return ExitCode::SUCCESS;
             }
             _ if command.is_none() => command = Some(arg),
-            _ if command.as_deref() == Some("name") && new_name.is_none() => new_name = Some(arg),
+            _ if matches!(command.as_deref(), Some("name" | "update")) && new_name.is_none() => new_name = Some(arg),
             other => return usage(&format!("unexpected argument '{other}'")),
         }
     }
@@ -83,6 +85,24 @@ fn main() -> ExitCode {
                 ExitCode::FAILURE
             }
         },
+        Some("update") => {
+            let Some(file) = new_name else {
+                return usage("update needs the image's file");
+            };
+            // pipeosd reads the file itself, so it needs the whole path
+            let file = std::path::absolute(&file).map_or(file, |path| path.display().to_string());
+            match door::ask_within(&socket, &Request::Update { file }, door::UPDATE_LIMIT) {
+                Ok(Response::Written { slot }) => {
+                    println!("written to slot {slot} and read back");
+                    ExitCode::SUCCESS
+                }
+                Ok(other) => unexpected(other),
+                Err(e) => {
+                    eprintln!("pipeos: pipeosd not reached at {}: {e}", socket.display());
+                    ExitCode::FAILURE
+                }
+            }
+        }
         Some("name") => {
             let request = match new_name {
                 Some(name) => Request::SetName { name },

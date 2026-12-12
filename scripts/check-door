@@ -163,6 +163,49 @@ echo "$read_it" | grep -q '^1pipeos: refused: the saved name is in format 2, whi
 row "a part saved in a format this version cannot read is not read, and not written over" "$r"
 stop
 
+# an update from a file (#374): the image goes to the slot the box did not
+# start from, and the one it did start from is not written. The stick here
+# is a stand-in: what the kernel says about a disk's partitions, and a file
+# for each partition.
+stand_in() { # stand_in DISK ID: a disk with four partitions of 2 MB
+    for number in 1 2 3 4; do
+        mkdir -p "$t/sys/devices/$1/$1$number" "$t/sys/class/block" "$t/dev"
+        echo "$number" > "$t/sys/devices/$1/$1$number/partition"
+        printf 'PARTN=%s\nPARTUUID=%s-0%s\nPARTNAME=PIPEOS-X\n' "$number" "$2" "$number" > "$t/sys/devices/$1/$1$number/uevent"
+        ln -sfn "$t/sys/devices/$1/$1$number" "$t/sys/class/block/$1$number"
+        head -c 2097152 /dev/urandom > "$t/dev/$1$number"
+    done
+}
+stand_in sda 1111aaaa; stand_in sdb 2222bbbb
+{ printf hsqs; head -c 1000000 /dev/urandom; } > "$t/image"
+sums() { sha256sum "$t"/dev/sd* | grep -v "/$1\$" | sha256sum; }
+on_slot() { # on_slot a|b: a pipeosd on a box that started the second disk's slot
+    echo "console=ttyS0 pipeos.disk=2222BBBB-01 pipeos.slot=$1 panic=10" > "$t/cmdline"
+    start "$(id -u)" --dev-root "$t/dev" --command-line "$t/cmdline"
+}
+on_slot a
+before=$(sums sdb3)
+ask update "$t/image"
+[ "$rc" = 0 ] && [ "$out" = "written to slot b and read back" ] && cmp -s -n 1000004 "$t/image" "$t/dev/sdb3" \
+    && [ "$(sums sdb3)" = "$before" ] && r=ok || r=no
+row "update FILE: started from slot a, the image is written to slot b, and no other partition of either disk changes" "$r"
+before=$(sums none)
+echo "not an image" > "$t/notes"
+ask update "$t/notes"; said=$rc$out
+{ cat "$t/image"; head -c 2000000 /dev/urandom; } | head -c 3000000 > "$t/big"
+ask update "$t/big"
+echo "$said" | grep -q '^1pipeos: refused: .* is not a system image' && echo "$rc$out" | grep -q '^1pipeos: refused: the image is 3000000 bytes and slot b holds 2097152' \
+    && [ "$(sums none)" = "$before" ] && r=ok || r=no
+row "update FILE: a file that is not an image, or does not fit the slot, is refused and nothing is written" "$r"
+stop
+on_slot b
+before=$(sums sdb2)
+ask update "$t/image"
+[ "$rc" = 0 ] && [ "$out" = "written to slot a and read back" ] && cmp -s -n 1000004 "$t/image" "$t/dev/sdb2" \
+    && [ "$(sums sdb2)" = "$before" ] && r=ok || r=no
+row "update FILE: started from slot b, it is slot a that is written, and slot b is not" "$r"
+stop
+
 # two versions of pipeosd meet the same saved state (#379): the newer one
 # copies it first, and the older one, coming back, finds the name it can
 # still read. Built as releases are, with the version given to the build.

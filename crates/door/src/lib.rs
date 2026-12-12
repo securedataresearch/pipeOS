@@ -30,6 +30,10 @@ pub const TIMEOUT: Duration = Duration::from_secs(5);
 /// [`TIMEOUT`] more.
 pub const HEALTH_LIMIT: Duration = Duration::from_secs(30);
 
+/// How long writing an image to a slot and reading it back may take. A slow
+/// stick needs minutes for it.
+pub const UPDATE_LIMIT: Duration = Duration::from_secs(30 * 60);
+
 /// Everything `pipeos` may ask `pipeosd` to do. Adding a line here is how a
 /// new privileged action comes to exist, and each one gets a test.
 ///
@@ -48,6 +52,12 @@ pub enum Request {
     Health {},
     /// The box's name, from the saved state.
     Name {},
+    /// Write the system image in a file to the idle slot of the box's own
+    /// stick, and read it back.
+    Update {
+        /// The file, as a whole path.
+        file: String,
+    },
     /// Give the box a name, and save it.
     SetName {
         /// The new name.
@@ -84,6 +94,11 @@ pub enum Response {
     Name {
         /// The box's name.
         name: Option<String>,
+    },
+    /// The answer to [`Request::Update`]: the image is in the slot.
+    Written {
+        /// The slot that now holds it, `a` or `b`.
+        slot: String,
     },
     /// The request was not carried out.
     Refused {
@@ -215,6 +230,7 @@ mod tests {
             Request::HardwareFacts {},
             Request::Health {},
             Request::Name {},
+            Request::Update { file: "/x".into() },
             named,
         ] {
             let mut out = Vec::new();

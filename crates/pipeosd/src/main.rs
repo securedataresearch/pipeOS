@@ -7,6 +7,7 @@
 mod caller;
 mod hardware;
 mod health;
+mod slots;
 mod state;
 
 use std::fs;
@@ -16,7 +17,7 @@ use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::thread;
 use std::time::Duration;
 
@@ -34,10 +35,13 @@ struct Settings {
     state_dir: PathBuf,
     data_volume: PathBuf,
     mounts: PathBuf,
+    dev_root: PathBuf,
+    command_line: PathBuf,
 }
 
 const USAGE: &str = "usage: pipeosd --allow-uid UID [--socket PATH] [--sys-root DIR] [--health-limit SECONDS]
                [--data-volume DIR] [--state-dir DIR] [--mounts FILE]
+               [--dev-root DIR] [--command-line FILE]
        pipeosd --version
 
   --allow-uid UID   the one user whose requests are carried out (required)
@@ -48,7 +52,11 @@ const USAGE: &str = "usage: pipeosd --allow-uid UID [--socket PATH] [--sys-root 
   --data-volume DIR where the data volume is mounted (default /data)
   --state-dir DIR   where the saved state is kept (default state, in the
                     data volume)
-  --mounts FILE     read what is mounted from FILE instead of /proc/mounts";
+  --mounts FILE     read what is mounted from FILE instead of /proc/mounts
+  --dev-root DIR    find devices in DIR instead of /dev
+  --command-line FILE
+                    read the kernel command line from FILE instead of
+                    /proc/cmdline";
 
 fn parse_args(mut args: impl Iterator<Item = String>) -> Result<Option<Settings>, String> {
     let mut socket = PathBuf::from(door::DEFAULT_SOCKET);
@@ -58,6 +66,8 @@ fn parse_args(mut args: impl Iterator<Item = String>) -> Result<Option<Settings>
     let mut state_dir = None;
     let mut data_volume = PathBuf::from("/data");
     let mut mounts = PathBuf::from("/proc/mounts");
+    let mut dev_root = PathBuf::from("/dev");
+    let mut command_line = PathBuf::from("/proc/cmdline");
     while let Some(arg) = args.next() {
         let mut value = |name: &str| args.next().ok_or(format!("{name} needs a value"));
         match arg.as_str() {
@@ -67,6 +77,8 @@ fn parse_args(mut args: impl Iterator<Item = String>) -> Result<Option<Settings>
             "--state-dir" => state_dir = Some(PathBuf::from(value("--state-dir")?)),
             "--data-volume" => data_volume = value("--data-volume")?.into(),
             "--mounts" => mounts = value("--mounts")?.into(),
+            "--dev-root" => dev_root = value("--dev-root")?.into(),
+            "--command-line" => command_line = value("--command-line")?.into(),
             "--allow-uid" => {
                 let text = value("--allow-uid")?;
                 allow_uid = Some(
@@ -97,6 +109,8 @@ fn parse_args(mut args: impl Iterator<Item = String>) -> Result<Option<Settings>
         state_dir: state_dir.unwrap_or_else(|| data_volume.join("state")),
         data_volume,
         mounts,
+        dev_root,
+        command_line,
     }))
 }
 
@@ -218,6 +232,12 @@ fn carry_out(request: &Request, settings: &Settings) -> Response {
             version: release::Version::built_as_text(),
         },
         Request::HardwareFacts {} => hardware::facts(&settings.sys_root),
+        Request::Update { file } => match update(Path::new(file), settings) {
+            Ok(slot) => Response::Written {
+                slot: slot.letter().into(),
+            },
+            Err(reason) => Response::Refused { reason },
+        },
         Request::Name {} => name(settings),
         Request::SetName { name: new } => {
             if !state::is_a_box_name(new) {
@@ -281,6 +301,36 @@ fn meet_saved_state(settings: &Settings) {
         }
         Err(e) => eprintln!("pipeosd: {e}"),
     }
+}
+
+/// One image is written at a time.
+static WRITING: AtomicBool = AtomicBool::new(false);
+
+/// Writes the image in `file` to the idle slot of the box's own stick.
+fn update(file: &Path, settings: &Settings) -> Result<release::grubenv::Slot, String> {
+    if !file.is_absolute() {
+        return Err("the image must be named by its whole path".into());
+    }
+    let command_line = fs::read_to_string(&settings.command_line)
+        .map_err(|e| format!("{} cannot be read: {e}", settings.command_line.display()))?;
+    let stick = slots::Stick {
+        sys_root: settings.sys_root.clone(),
+        dev_root: settings.dev_root.clone(),
+        started: slots::started(&command_line)?,
+    };
+    if WRITING.swap(true, Ordering::SeqCst) {
+        return Err("another image is being written; wait for it".into());
+    }
+    let written = stick.write_idle(file);
+    WRITING.store(false, Ordering::SeqCst);
+    if let Ok(slot) = &written {
+        eprintln!(
+            "pipeosd: {} written to slot {} and read back",
+            file.display(),
+            slot.letter()
+        );
+    }
+    written
 }
 
 /// The box's name as it is saved now.
