@@ -8,6 +8,8 @@ bb008f6d214b6af7576324659856fb63dc8dcb4373f8345ff706388696f1254d  https://dl-cdn
 4e2803c61f4459800ff9b9b335138a9dfca6aeae2d2ea09d2fe97f8b06c30780  https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/cryptsetup-libs-2.8.6-r0.apk
 ba6522d2e88296a44b71a7038043552256feb14564a1886030102a262843abac  https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/device-mapper-libs-2.03.35-r3.apk
 54387981e6dd2e432f9bf401d04845e4bc7f7e20d279ef7bcc96b6dc6e24232e  https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/dosfstools-4.2-r2.apk
+c7a99a18206827b09f0cfa2373e6f1db0963845ad8468a378a3b99a7e716a0e8  https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/e2fsprogs-1.47.4-r0.apk
+2e067395a6981b06cfd2cd3abf0e6c6574f7ef64d02e01f75fc5323d4a337fb9  https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/e2fsprogs-libs-1.47.4-r0.apk
 81c5d7a0c4195e8c6cb40c3f1b0e4028f55d210a6bb3d7bb0f9988e61d199c49  https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/grub-2.14-r0.apk
 f3d7abb78544ccd0d59abacb80464145e1d5630243392dd5d0d5bd976867a93e  https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/grub-efi-2.14-r0.apk
 22dc7a8fe3eda0d22635615cca682b2a575ef25e8c2f401445e12be4cbf77302  https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/json-c-0.18-r1.apk
@@ -16,6 +18,7 @@ d6504eb204a47a35e1dd5eaa1018301b2dc0b1809f84d88fab2fdbadfc9c3c73  https://dl-cdn
 f7ae234208dc65f1d27e5a2976909fe4039096adfbd7d725b4e0daba7ef31d2d  https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/lddtree-1.27-r0.apk
 f4096e560465609147d075bd6a80f6fe1d1000b173aba83ee2e46c27ce85c7cd  https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/libapk-3.0.12-r0.apk
 2512c2bff496ac2b8561a3c814d21d35ce10cda579b3d410f9f96da93a5aaac1  https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/libblkid-2.42.3-r1.apk
+4723d0fb8e286dc6adb54dd3cdaedcd8db54260f75ee778a5acb4c16922c0f52  https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/libcom_err-1.47.4-r0.apk
 4d83ddbbfb98473a7a203abcef0388a1ded210d9e08d9605cc3efb1f5904c817  https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/libcrypto3-3.5.10-r0.apk
 2a791c7957961f830cf31b04f35f814a63afcf633badc9052425ff1cf2f64380  https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/libeconf-0.8.3-r0.apk
 9775aae10e103c128e6b8424585f5d2dac6d8e8e386cc8365a46358ccd6aa7d0  https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/libfdisk-2.42.3-r1.apk

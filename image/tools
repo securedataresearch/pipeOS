@@ -20,3 +20,7 @@ mtools
 # the UEFI firmware a virtual machine starts a stick with in
 # scripts/try-in-vm, so that a trial is the same machine wherever it runs
 ovmf
+
+# formats the stick's data partition and puts its first files there
+# without root (mke2fs -d, in scripts/make-stick)
+e2fsprogs

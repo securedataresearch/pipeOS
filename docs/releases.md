@@ -38,7 +38,7 @@ How a release is numbered and what it is built from (issue #380). Signing is
   package that list resolves to (200 today), each with its SHA-256 and the
   address it is fetched from. Both are in the tagged commit. `image/tools`
   and `image/tools.lock` are the same for what the build and its trials run
-  on the build machine (`mksquashfs`, `sfdisk`, GRUB, `mkfs.vfat`, `mtools`).
+  on the build machine (`mksquashfs`, `sfdisk`, GRUB, `mkfs.vfat`, `mtools`, `mke2fs`).
 - `scripts/lock-packages` writes the lock. It reads Alpine's index, checks
   the index and then every package against Alpine's public keys in
   `image/keys`, and takes each checksum. A person runs it; the change to the
