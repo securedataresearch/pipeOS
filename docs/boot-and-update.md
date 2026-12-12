@@ -137,10 +137,31 @@ against a power cut during a write (#373), so every start-up compares the two:
 - If GRUB's file is damaged but the box is on the right slot, it is rewritten
   and nothing else happens.
 
+### The version list (#382, #456)
+
+A release is withdrawn by taking it off the signed version list. An older
+copy of the list is still validly signed and still names that release, so
+the list itself says how new it is.
+
+- The list carries **a number that only goes up** and **a date after which
+  it is stale**. Both are covered by both signatures (#360).
+- **A box refuses a list with a lower number than one it has accepted**,
+  however well it is signed. The highest number accepted is kept in the
+  saved state, and neither going back (#377) nor restoring saved state lets
+  it go down.
+- **A list is stale 90 days after it is signed** (Sam, 2026-12-11). A stale
+  list is not used to offer an update, and the Updates page and the health
+  check say the list is out of date.
+- So the list is signed again at least every 90 days, even when there is no
+  release. *Not settled:* how that happens without someone having to
+  remember, and what a box does when its clock is wrong or it has no clock
+  source (#456).
+
 ### An update, step by step
 
 1. The Owner presses the button (#376). The box checks that the version is on
-   the signed version list and not withdrawn (#382).
+   the signed version list and not withdrawn (#382), and that the list is
+   one it accepts (above).
 2. The image is downloaded straight onto the idle slot, never held in memory.
 3. The slot is read back and checked against the signature (#360). A failure
    stops here; the idle slot is marked empty and the box carries on as it was.
