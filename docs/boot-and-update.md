@@ -56,8 +56,14 @@ read.
   during the move both sticks are in one machine (#384).
 - **The running system finds its slot and its data volume by the ID of the
   disk it started from, never by a name** (#455). A second stick is not the
-  system's own, whatever its partitions are called. How the ID reaches the
-  system is part of the start-up image (section 10).
+  system's own, whatever its partitions are called. **The ID is the unique
+  ID of partition 1** (its GPT PARTUUID), which the kernel reports for each
+  partition without any tool. The boot loader passes it as `pipeos.disk=`
+  with `pipeos.slot=a` or `b`, and the start-up image takes partition 2 or 3
+  of the disk that partition 1 is on (`docs/releases.md`, "The start-up
+  image"; tried in a VM with a second stick carrying the same names,
+  2026-12-11). GRUB can read that ID with `probe --part-uuid`; that it does
+  so on a stick is tried with GRUB (section 10).
 - The slot size is a placeholder. Today's single boot partition is 3.6 GB and
   nobody has measured how full it is (#372). The real size is set once the
   first image is built, with room for the system to double.
@@ -330,10 +336,22 @@ plain disk and once as a USB stick):
       itself into the old slot.
 - [x] Settings file filled with garbage: GRUB starts slot A.
 
+Tried in a VM on 2026-12-11 with the real image and our own start-up image
+(`scripts/check-image`; QEMU loads the kernel, there is no GRUB in it yet):
+
+- [x] A machine starts from a USB stick, from either slot, finding the slot
+      by the ID of the disk and never by a name. With a second stick
+      attached that carries the same partition names, it starts its own and
+      the second is not written.
+- [x] Told an ID no disk has, it says so and restarts.
+- [x] How large the real image is: 255 MB, from 200 packages and with no
+      firmware (#404). The slot size (section 3) is still to be set from it.
+
 Still to be tried in a VM:
 
-- [ ] How large the real image is, to set the slot size. (The toy image with
-      Alpine's full hardware kernel and every module is 140 MB.)
+- [ ] GRUB passing the ID of the disk it started from (`probe --part-uuid`)
+      and the slot, on a stick made with the four partitions.
+
 - [ ] How much memory the running system takes compared with today's.
 - [ ] The second copy of the settings on the data volume, and the repair
       when the two disagree.

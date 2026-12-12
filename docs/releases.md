@@ -37,7 +37,8 @@ How a release is numbered and what it is built from (issue #380). Signing is
 - `image/packages` is the list people choose. `image/packages.lock` is every
   package that list resolves to (200 today), each with its SHA-256 and the
   address it is fetched from. Both are in the tagged commit. `image/tools`
-  and `image/tools.lock` are the same for what the build itself runs.
+  and `image/tools.lock` are the same for what the build and its trials run
+  on the build machine (`mksquashfs`, `sfdisk`).
 - `scripts/lock-packages` writes the lock. It reads Alpine's index, checks
   the index and then every package against Alpine's public keys in
   `image/keys`, and takes each checksum. A person runs it; the change to the
@@ -70,13 +71,49 @@ How a release is numbered and what it is built from (issue #380). Signing is
 - **Building the same tag twice gives the same file, byte for byte.** Every
   file carries the tagged commit's time, the programs do not record where
   they were built, and two files that differ between runs are left out: the
-  package tool's log, and Alpine's own start-up image.
+  package tool's log, and Alpine's own start-up image. Ours is written by
+  our own archive writer (`pipeos-cpio`, in `crates/release`), which sorts
+  the entries and gives each the same owner and time.
 - Every file in the image is accounted for: it belongs to a locked package,
   or is one of ours, or is a link, or is on the short list in
   `image/generated` of files that package scripts write.
 - `scripts/check-image` builds the real image and checks all of this. The
   packages are kept in `~/.cache/pipeos/packages` between runs, and on
   GitHub in the workflow's cache; each use compares the checksum again.
+
+## The start-up image
+
+The image holds what a box runs first, `boot/initramfs-pipeos`, beside the
+kernel. Alpine's own is left out: it cannot find a slot by an ID and has no
+USB disk driver (`docs/boot-and-update.md` section 10).
+
+- It is three things: the first program, `image/startup/init`, which is
+  shell; the image's own busybox, with its loader, to run it; and the
+  drivers `image/startup/modules` names, with the ones they need: USB,
+  squashfs, the memory layer, and the disks a virtual machine has. 2.5 MB.
+  It is not compressed, because the image around it is.
+- The boot loader passes two words on the kernel command line:
+  `pipeos.disk=`, the unique ID of partition 1 of the disk it started from
+  (the partition's GPT PARTUUID), and `pipeos.slot=a` or `b`.
+- The first program loads the drivers, waits up to 30 seconds for a
+  partition with that ID to appear, and takes partition 2 (slot a) or 3
+  (slot b) **of the same disk**. It never looks at a partition's name or
+  label, so a second stick with the same names is not used (#455).
+- It mounts the slot read-only, puts a memory layer over it, prints one
+  line (`pipeos-startup: disk <ID> slot a (/dev/sda2) version 2027.03`), and
+  hands over to the system's `/sbin/init`.
+- If anything fails it says why in one line, waits five seconds and
+  restarts the machine. A restart is what sends a box that was trying a new
+  slot back to the old one (#375).
+- `scripts/try-in-vm IMAGE LOG` starts an image this way in QEMU: a disk
+  with the four partitions, attached as a USB stick, the kernel and start-up
+  image taken out of the image. There is no boot loader yet, so QEMU loads
+  the two files and passes the command line.
+- `scripts/check-image` starts the image it built: from slot a, from slot b
+  with slot a empty, with a second stick attached that carries the same
+  partition names and a system claiming another version (the box starts its
+  own, and the second stick's checksum is unchanged), and told the ID of a
+  disk that is not there (it says so and restarts).
 
 ## From a tag to a signed file
 
@@ -105,9 +142,12 @@ yet; this is what they do when they are.
 
 ## Not yet
 
-- The start-up image the box starts from, with the USB disk driver and the
-  slot found by its ID, and a trial in a VM. Until then the image has a
-  kernel and nothing to start it.
+- GRUB on the stick's first partition, passing the disk's ID and the slot,
+  and the stick itself made by one script. Until then a machine starts the
+  image only when something else loads the kernel and start-up image, as
+  QEMU does in the trial.
+- The memory layer takes the kernel's default limit, half the machine's
+  memory. What it should be is set with the working set (#413).
 - Firmware for the M920q (#404).
 - The release workflow on GitHub's builders. When it exists it publishes a
   pre-release that is never marked latest (`CLAUDE.md`,

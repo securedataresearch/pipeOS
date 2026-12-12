@@ -1,0 +1,20 @@
+# The drivers the start-up image carries and loads, in this order, before it
+# looks for the disk. One name per line, as modules.dep spells it; what each
+# needs is added by the build. Everything else is loaded later, from the
+# system image.
+
+# a USB stick: the host controller, the stick, and the disk it presents
+xhci-pci
+usb-storage
+uas
+sd_mod
+
+# the slot is a squashfs image; the running system is that with a memory
+# layer over it
+squashfs
+overlay
+
+# a disk in a virtual machine, for the trials in scripts/check-image
+virtio_pci
+virtio_blk
+virtio_scsi
