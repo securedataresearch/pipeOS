@@ -1,0 +1,34 @@
+#!/bin/sh
+# Make a version that fails to start, for trying what a box does with one:
+# the real kernel and start-up image out of IMAGE, and a system whose init
+# cannot run, so the kernel panics as soon as the start-up image hands over.
+#
+#   scripts/make-broken-image IMAGE BROKEN [VERSION]
+#
+# IMAGE is a system image from scripts/build-release with tool-packages/
+# beside it. BROKEN is the file to write. It says it is VERSION (default
+# 2027.04).
+set -eu
+case $# in 2|3) ;; *) echo "usage: scripts/make-broken-image IMAGE BROKEN [VERSION]" >&2; exit 2 ;; esac
+image=$1 broken=$2 version=${3:-2027.04}
+no() { echo "make-broken-image: $*" >&2; exit 1; }
+[ -s "$image" ] || no "$image is not an image"
+packages=$(dirname "$image")/tool-packages
+[ -d "$packages" ] || no "there is no tool-packages/ beside $image"
+
+t=$(mktemp -d)
+trap 'rm -rf "$t"' EXIT
+mkdir "$t/tools"
+for p in "$packages"/*.apk; do tar -xzf "$p" -C "$t/tools" 2>/dev/null; done
+locked() { tool=$1; shift; "$t/tools/lib/ld-musl-x86_64.so.1" --library-path "$t/tools/lib:$t/tools/usr/lib" "$t/tools/$tool" "$@"; }
+
+locked usr/bin/unsquashfs -q -n -d "$t/root" "$image" boot >/dev/null 2>&1 || true
+for f in vmlinuz-lts initramfs-pipeos; do
+    [ -s "$t/root/boot/$f" ] || no "$image has no boot/$f"
+done
+mkdir -p "$t/root/etc" "$t/root/sbin" "$t/root/dev" "$t/root/proc" "$t/root/sys"
+echo "$version" > "$t/root/etc/pipeos-release"
+printf '#!/no/such/program\n' > "$t/root/sbin/init"
+chmod 0755 "$t/root/sbin/init"
+rm -f "$broken"
+locked usr/bin/mksquashfs "$t/root" "$broken" -comp xz -noappend -no-progress >/dev/null 2>&1 || no "the image was not written"
