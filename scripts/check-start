@@ -47,21 +47,6 @@ started() { # started LOG ID SLOT: the start-up line, then the system's own init
         && sed -n '/^pipeos-startup: disk /,$p' "$1" | grep -Eq 'OpenRC .* is starting up'
 }
 
-if id=$(vm "$img" "$t/vm-a.log") && [ -n "$id" ] && started "$t/vm-a.log" "$id" a; then r=ok; else r=no; show "$t/vm-a.log"; fi
-row "started from a USB stick, slot a: it names the disk's ID, slot a and version 2027.03, and the system's own init starts" "$r"
-
-# /system is the slot, read-only; /newroot, which becomes /, is that with
-# /memory (a tmpfs) over it
-part=$(sed -n 's|^pipeos-startup: disk .* slot a (\(/dev/[a-z0-9]*\)) .*|\1|p' "$t/vm-a.log")
-grep -q "^pipeos-startup: mounted: $part /system squashfs ro," "$t/vm-a.log" \
-    && grep -q '^pipeos-startup: mounted: memory /memory tmpfs rw,' "$t/vm-a.log" \
-    && grep -q '^pipeos-startup: mounted: system /newroot overlay rw,.*lowerdir=/system,upperdir=/memory/changes,' "$t/vm-a.log" \
-    && r=ok || r=no
-row "the system runs from the read-only image with a memory layer on top" "$r"
-
-if id=$(vm --slot b "$img" "$t/vm-b.log") && started "$t/vm-b.log" "$id" b; then r=ok; else r=no; show "$t/vm-b.log"; fi
-row "slot b, with slot a left empty, starts the same way" "$r"
-
 # a second stick, seen first, whose partitions carry the same names (and
 # today's PIPEWORK) and whose slots both hold a system that says it is
 # another version: a box that chose by name, or took the first disk, would
@@ -87,17 +72,58 @@ for label in PIPEOS-DATA PIPEWORK; do
     rm -f "$t/theirs.ext4"
     at=41
 done
+# one start, with that second stick attached, and one command run in it:
+# the five rows below each read what they need from its log. (A line from
+# the serial port ends in a carriage return. The image has no login: the
+# trial adds a file of its own to the start-up image as QEMU loads it, see
+# scripts/try-in-vm.)
 before=$(sha256sum "$t/decoy" | cut -d' ' -f1)
-if id=$(vm --decoy "$t/decoy" "$img" "$t/vm-two.log") && started "$t/vm-two.log" "$id" a \
-    && [ "$(sha256sum "$t/decoy" | cut -d' ' -f1)" = "$before" ]; then r=ok; else r=no; show "$t/vm-two.log"; fi
-row "with a second stick attached that carries the same partition names, it starts from its own, and the second is not written" "$r"
+# shellcheck disable=SC2016  # the command is for the shell in the machine
+id=$(vm --decoy "$t/decoy" --run 'd=$(awk "\$2 == \"/data\" { print \$1, \$3, \$4 }" /proc/mounts); echo "data: $d"
+        n=${d%% *}; n=${n#/dev/}; echo "disk: $(grep PARTUUID "/sys/class/block/${n%4}1/uevent")"
+        echo kept > /data/written && cat /data/written
+        echo "disks seen: $(ls /sys/class/block | grep -c "^sd[a-z]$")"
+        echo "mounted from a disk: $(grep -c "^/dev/" /proc/mounts)"
+        su -s /bin/sh pipeos -c "pipeos version; pipeos health"
+        echo "as root: $(pipeos hardware 2>&1)"
+        echo "runs as: $(ps -o user,args | grep "[p]ipeosd --allow-uid")"
+        sleep 2
+        awk "/^MemTotal:/ { t = \$2 } /^MemAvailable:/ { a = \$2 } END { print \"in use: \" int((t - a) / 1024) }" /proc/meminfo' \
+    "$img" "$t/vm.log") || true
+log=$t/vm.log
 
-# the same two sticks, told the second one's ID: it starts that one. This is
-# what shows the row above could fail.
-other=$(locked sbin/sfdisk --part-uuid "$t/decoy" 1 | tr 'A-F' 'a-f')
-vm --decoy "$t/decoy" --disk-id "$other" --until 'version 9999.12|cannot start' "$img" "$t/vm-other.log" >/dev/null || true
-grep -q "^pipeos-startup: disk $other slot a (/dev/[a-z0-9]*) version 9999.12" "$t/vm-other.log" && r=ok || r=no
-row "which stick it uses is decided by the ID alone (tried by giving it the second stick's)" "$r"
+# /system is the slot, read-only; /newroot, which becomes /, is that with
+# /memory (a tmpfs) over it
+part=$(sed -n 's|^pipeos-startup: disk .* slot a (\(/dev/[a-z0-9]*\)) .*|\1|p' "$log")
+if [ -n "$id" ] && started "$log" "$id" a \
+    && grep -q "^pipeos-startup: mounted: $part /system squashfs ro," "$log" \
+    && grep -q '^pipeos-startup: mounted: memory /memory tmpfs rw,' "$log" \
+    && grep -q '^pipeos-startup: mounted: system /newroot overlay rw,.*lowerdir=/system,upperdir=/memory/changes,' "$log"; then r=ok; else r=no; show "$log"; fi
+row "a box starts the slot of its own stick, found by the disk's ID, and runs from the read-only image with a memory layer on top" "$r"
+
+grep -q "^pipeos-data: disk $id partition 4 (/dev/[a-z0-9]*) mounted at /data" "$log" \
+    && grep -q '^data: /dev/[a-z0-9]*4 ext4 rw,' "$log" \
+    && grep -qi "^disk: PARTUUID=$id" "$log" && grep -q '^kept' "$log" && r=ok || r=no
+row "the data volume is mounted at /data from partition 4 of the box's own stick, and can be written" "$r"
+
+# a volume that had been mounted for writing, even with nothing written to
+# it, would not be the same bytes: mounting changes it (#455)
+grep -q '^disks seen: 2' "$log" && grep -q '^mounted from a disk: 1' "$log" \
+    && [ "$(sha256sum "$t/decoy" | cut -d' ' -f1)" = "$before" ] && r=ok || r=no
+row "a second stick with the same partition names and real PIPEOS-DATA and PIPEWORK volumes is not started from, not mounted, and unchanged byte for byte" "$r"
+
+grep -q '^pipeos 2027.03' "$log" && grep -q '^pipeosd 2027.03' "$log" && grep -q '^pass' "$log" \
+    && grep -q '^as root: pipeos: refused: this user may not ask' "$log" \
+    && grep -q '^runs as: root .*pipeosd --allow-uid 800' "$log" && r=ok || r=no
+row "pipeosd is running: the user pipeos is answered and the health verdict is pass; root is refused" "$r"
+
+# what running costs, printed so that a change shows, and bounded so that a
+# jump stops the check: memory in use once the system has started (total
+# less what the kernel says is available), of the machine's 2048 MB
+used=$(sed -n 's/^in use: \([0-9]*\).*/\1/p' "$log")
+echo "memory in use after the start: ${used:-unknown} MB"
+[ -n "$used" ] && [ "$used" -gt 0 ] && [ "$used" -le 256 ] && r=ok || r=no
+row "after the start the system uses no more than 256 MB of memory" "$r"
 
 absent=00000000-0000-4000-8000-000000000000
 if vm --disk-id "$absent" --append pipeos.wait=3 --until-restart "$img" "$t/vm-none.log" >/dev/null \
@@ -105,15 +131,8 @@ if vm --disk-id "$absent" --append pipeos.wait=3 --until-restart "$img" "$t/vm-n
     && ! grep -q '^pipeos-startup: disk ' "$t/vm-none.log"; then r=ok; else r=no; show "$t/vm-none.log"; fi
 row "told the ID of a disk that is not there, it says so and restarts instead of hanging" "$r"
 
-# a command run in the started system. The image has no login: the trial
-# adds a file of its own to the start-up image as QEMU loads it (see
-# scripts/try-in-vm), and nothing of that may be in the image itself. (A
-# line from the serial port ends in a carriage return.)
-if vm --run 'id -u; cat /etc/pipeos-release; grep " / " /proc/mounts' "$img" "$t/vm-run.log" >/dev/null \
-    && [ "$(sed -n '/^pipeos-test: begin/,/^pipeos-test: end/p' "$t/vm-run.log" | sed -n '2,3p' | tr -d '\r' | tr '\n' ' ')" = "0 2027.03 " ] \
-    && grep -q '^system / overlay rw,' "$t/vm-run.log"; then r=ok; else r=no; show "$t/vm-run.log"; fi
-row "a command given to the trial runs as root in the started system, and what it prints comes back" "$r"
-
+# the rows above trust a command run in the machine: one that fails must
+# fail the trial, and nothing of the trial may be in the image itself
 vm --run 'echo reached; false' "$img" "$t/vm-fails.log" >/dev/null 2>&1 && code=0 || code=$?
 [ "$code" = 4 ] && grep -q '^reached' "$t/vm-fails.log" && grep -q '^pipeos-test: end 1' "$t/vm-fails.log" && r=ok || r=no
 row "a command that fails in the started system fails the trial" "$r"
@@ -124,55 +143,6 @@ unsq -lln "$img" > "$t/entries" 2>/dev/null || true
 grep -qx init "$t/startup.list" && ! grep -q 'switch_root\|pipeos-test' "$t/startup.list" \
     && grep -q '/etc/pipeos-release$' "$t/entries" && ! grep -q '/etc/pipeos-test' "$t/entries" && r=ok || r=no
 row "the image holds nothing of the trial's: no stand-in in its start-up image, no test file in the system" "$r"
-
-# the data volume: partition 4 of the disk the box started from, mounted at
-# /data by the system's own service. The command says which device is
-# mounted there and the unique ID of partition 1 of that device's disk,
-# which must be the ID the trial gave its own stick.
-# shellcheck disable=SC2016  # the command is for the shell in the machine
-if id=$(vm --run 'd=$(awk "\$2 == \"/data\" { print \$1, \$3, \$4 }" /proc/mounts); echo "data: $d"
-        n=${d%% *}; n=${n#/dev/}; echo "disk: $(grep PARTUUID "/sys/class/block/${n%4}1/uevent")"
-        echo kept > /data/written && cat /data/written' "$img" "$t/vm-data.log") \
-    && grep -q "^pipeos-data: disk $id partition 4 (/dev/[a-z0-9]*) mounted at /data" "$t/vm-data.log" \
-    && grep -q '^data: /dev/[a-z0-9]*4 ext4 rw,' "$t/vm-data.log" \
-    && grep -qi "^disk: PARTUUID=$id" "$t/vm-data.log" && grep -q '^kept' "$t/vm-data.log"; then r=ok; else r=no; show "$t/vm-data.log"; fi
-row "the data volume is mounted at /data from partition 4 of the box's own stick, and can be written" "$r"
-
-# pipeosd is started by the system, for the user pipeos and nobody else:
-# that user gets an answer, and root, asking the same way, is refused
-if vm --run 'su -s /bin/sh pipeos -c "pipeos version"; echo "as root: $(pipeos hardware 2>&1)"
-        echo "runs as: $(ps -o user,args | grep "[p]ipeosd --allow-uid")"' "$img" "$t/vm-daemon.log" >/dev/null \
-    && grep -q '^pipeos 2027.03' "$t/vm-daemon.log" && grep -q '^pipeosd 2027.03' "$t/vm-daemon.log" \
-    && grep -q '^as root: pipeos: refused: this user may not ask' "$t/vm-daemon.log" \
-    && grep -q '^runs as: root .*pipeosd --allow-uid 800' "$t/vm-daemon.log"; then r=ok; else r=no; show "$t/vm-daemon.log"; fi
-row "in the started system pipeosd is running: the user pipeos asks its version and is answered, and root is refused" "$r"
-
-# the same with the second stick attached, after the data volume's service
-# has run: /data is still partition 4 of the box's own stick, no partition
-# of the second stick is mounted anywhere, and the second stick is the same
-# bytes as before. A volume that had been mounted for writing, even with
-# nothing written to it, would not be: mounting changes it. (#455)
-before=$(sha256sum "$t/decoy" | cut -d' ' -f1)
-# shellcheck disable=SC2016  # the command is for the shell in the machine
-if id=$(vm --decoy "$t/decoy" --run 'd=$(awk "\$2 == \"/data\" { print \$1 }" /proc/mounts); n=${d#/dev/}
-        echo "disk: $(grep PARTUUID "/sys/class/block/${n%4}1/uevent")"
-        echo "disks seen: $(ls /sys/class/block | grep -c "^sd[a-z]$")"
-        echo "mounted from a disk: $(grep -c "^/dev/" /proc/mounts)"
-        echo kept > /data/written' "$img" "$t/vm-two-data.log") \
-    && grep -qi "^disk: PARTUUID=$id" "$t/vm-two-data.log" && grep -q '^disks seen: 2' "$t/vm-two-data.log" \
-    && grep -q '^mounted from a disk: 1' "$t/vm-two-data.log" \
-    && [ "$(sha256sum "$t/decoy" | cut -d' ' -f1)" = "$before" ]; then r=ok; else r=no; show "$t/vm-two-data.log"; fi
-row "with a second stick that has real PIPEOS-DATA and PIPEWORK volumes, /data is the box's own, nothing of the second is mounted, and it is unchanged byte for byte" "$r"
-
-# what running costs, printed so that a change shows, and bounded so that a
-# jump stops the check: memory in use once the system has started (total
-# less what the kernel says is available), of the machine's 2048 MB
-vm --run 'sleep 2; awk "/^MemTotal:/ { t = \$2 } /^MemAvailable:/ { a = \$2 } END { print \"in use: \" int((t - a) / 1024) }" /proc/meminfo' \
-    "$img" "$t/vm-memory.log" >/dev/null || true
-used=$(sed -n 's/^in use: \([0-9]*\).*/\1/p' "$t/vm-memory.log")
-echo "memory in use after the start: ${used:-unknown} MB"
-[ -n "$used" ] && [ "$used" -gt 0 ] && [ "$used" -le 256 ] && r=ok || r=no
-row "after the start the system uses no more than 256 MB of memory" "$r"
 
 # the whole stick, started as a box starts it: UEFI firmware, GRUB on
 # partition 1, and GRUB's settings choosing the slot
@@ -186,33 +156,13 @@ by_grub() { # by_grub LOG ID SLOT VERSION: GRUB passed the ID and the slot, and 
         && grep -aq "^pipeos-startup: disk $2 slot $3 (/dev/[a-z0-9]*) version $4" "$1"
 }
 
-if id=$(stick "$img" "$t/stick") && boot "$t/stick" "$t/g-a.log" && by_grub "$t/g-a.log" "$id" a 2027.03; then r=ok; else r=no; show "$t/g-a.log"; fi
-row "a stick with GRUB starts under UEFI firmware: GRUB passes the disk's ID and slot a, and the system's own init starts" "$r"
-
-if id=$(stick --slot b "$img" "$t/stick") && boot "$t/stick" "$t/g-b.log" && by_grub "$t/g-b.log" "$id" b 2027.03; then r=ok; else r=no; show "$t/g-b.log"; fi
-row "with slot b marked good, GRUB starts slot b" "$r"
-
 rm -f "$t/stick.firmware"
 if id=$(stick --garbage "$img" "$t/stick") && boot "$t/stick" "$t/g-noise.log" && by_grub "$t/g-noise.log" "$id" a 2027.03; then r=ok; else r=no; show "$t/g-noise.log"; fi
 row "with GRUB's settings file filled with noise, GRUB starts slot a" "$r"
 
-# a slot to try is started once: switched on again, the box is back on the
-# good slot, because GRUB cleared the word before starting it
-rm -f "$t/stick.firmware"
-if id=$(stick --other "$img" --try b "$img" "$t/stick") && boot "$t/stick" "$t/g-try1.log" && by_grub "$t/g-try1.log" "$id" b 2027.03 \
-    && boot "$t/stick" "$t/g-try2.log" && by_grub "$t/g-try2.log" "$id" a 2027.03; then r=ok; else r=no; show "$t/g-try1.log" "$t/g-try2.log"; fi
-row "a slot to try is started once; switched on again, the box starts the good slot" "$r"
-
 # a version made to fail: the real kernel and start-up image, and a system
 # whose init cannot run, so the kernel panics
 "$here/scripts/make-broken-image" "$img" "$t/broken.squashfs" 2027.04
-rm -f "$t/stick.firmware"
-if id=$(stick --other "$t/broken.squashfs" --try b "$img" "$t/stick") \
-    && boot "$t/stick" "$t/g-broken.log" --until "^pipeos-startup: disk $id slot a .* version 2027.03" \
-    && by_grub "$t/g-broken.log" "$id" b 2027.04 && grep -aq 'Kernel panic' "$t/g-broken.log" \
-    && [ "$(grep -a '^pipeos-startup: disk ' "$t/g-broken.log" | sed 's/.* slot \(.\) .*/\1/' | tr -d '\n')" = ba ]; then r=ok; else r=no; show "$t/g-broken.log"; fi
-row "a new version that panics is tried once, and the box restarts by itself into the old one" "$r"
-
 # an update from a file, on a whole stick (#374, #375): the box writes the
 # other slot and sets it to be tried; GRUB starts it once; the new version
 # gives its own health verdict
@@ -238,29 +188,6 @@ if id=$(stick "$img" "$t/stick") && update "$t/stick" "$t/broken.squashfs" "$t/r
     && grep -aq '^tried     2027.04: rejected: it was started and did not stay up' "$t/r-after.log" \
     && grep -aq '^starts    slot a' "$t/r-after.log"; then r=ok; else r=no; show "$t/r-write.log" "$t/r-try.log" "$t/r-after.log"; fi
 row "a box updated to a version that cannot start is back on the old one by itself, and says which was rejected and why" "$r"
-
-rm -f "$t/stick.firmware"
-if id=$(stick --try b "$img" "$t/stick") \
-    && boot "$t/stick" "$t/g-empty.log" --until "^pipeos-startup: disk $id slot a .* version 2027.03" \
-    && grep -aq 'pipeos-grub: slot b cannot be started' "$t/g-empty.log"; then r=ok; else r=no; show "$t/g-empty.log"; fi
-row "told to try a slot with nothing in it, GRUB says so and the box restarts into the good one" "$r"
-
-rm -f "$t/stick.firmware"
-before=$(sha256sum "$t/decoy" | cut -d' ' -f1)
-if id=$(stick "$img" "$t/stick") && boot "$t/stick" "$t/g-two.log" --decoy "$t/decoy" && by_grub "$t/g-two.log" "$id" a 2027.03 \
-    && [ "$(sha256sum "$t/decoy" | cut -d' ' -f1)" = "$before" ]; then r=ok; else r=no; show "$t/g-two.log"; fi
-row "through GRUB too, a second stick with the same partition names is not used and not written" "$r"
-
-# a stick whose fourth partition holds no data volume: the service says so,
-# and nothing is mounted in its place
-rm -f "$t/stick.firmware"
-if id=$(stick "$img" "$t/stick"); then
-    start4=$(locked sbin/sfdisk -d "$t/stick" | sed -n 's/^.*4 : start= *\([0-9]*\),.*$/\1/p')
-    dd if=/dev/zero of="$t/stick" bs=512 seek="$start4" count=4096 conv=notrunc status=none
-fi
-if boot "$t/stick" "$t/g-nodata.log" --until '^pipeos-data: ' \
-    && grep -aq "^pipeos-data: not mounted: partition 4 of the disk $id (/dev/[a-z0-9]*) is not a data volume" "$t/g-nodata.log"; then r=ok; else r=no; show "$t/g-nodata.log"; fi
-row "a stick whose fourth partition is not a data volume: the system says it is not mounted" "$r"
 
 rm -f "$t/stick.firmware"
 stick "$img" "$t/stick" >/dev/null

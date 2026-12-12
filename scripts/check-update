@@ -1,0 +1,147 @@
+#!/bin/sh
+# inputs: Cargo.toml Cargo.lock crates/ vendor/ rust-toolchain.toml rustfmt.toml .cargo/ scripts/door-stand-ins
+#
+# An update, a version being tried, and going back, on a stand-in box: the
+# things a virtual machine cannot show cheaply, such as that no other
+# partition is written, what is refused, and what each kind of start does.
+# That a box really updates, keeps a good version and rejects a bad one is
+# in scripts/check-start, in a virtual machine. (#374, #375, #377)
+set -eu
+cd "$(dirname "$0")/.."
+. scripts/door-stand-ins
+
+# an update from a file (#374): the image goes to the slot the box did not
+# start from, and the one it did start from is not written. The stick here
+# is a stand-in: what the kernel says about a disk's partitions, and a file
+# for each partition.
+stand_in() { # stand_in DISK ID: a disk with four partitions of 2 MB
+    for number in 1 2 3 4; do
+        mkdir -p "$t/sys/devices/$1/$1$number" "$t/sys/class/block" "$t/dev"
+        echo "$number" > "$t/sys/devices/$1/$1$number/partition"
+        printf 'PARTN=%s\nPARTUUID=%s-0%s\nPARTNAME=PIPEOS-X\n' "$number" "$2" "$number" > "$t/sys/devices/$1/$1$number/uevent"
+        ln -sfn "$t/sys/devices/$1/$1$number" "$t/sys/class/block/$1$number"
+        head -c 2097152 /dev/urandom > "$t/dev/$1$number"
+    done
+}
+stand_in sda 1111aaaa; stand_in sdb 2222bbbb
+{ printf hsqs; head -c 1000000 /dev/urandom; } > "$t/image"
+sums() { sha256sum "$t"/dev/sd* | grep -v "/$1\$" | sha256sum; }
+on_slot() { # on_slot a|b: a pipeosd on a box that started the second disk's slot
+    echo "console=ttyS0 pipeos.disk=2222BBBB-01 pipeos.slot=$1 panic=10" > "$t/cmdline"
+    start "$(id -u)" --dev-root "$t/dev" --command-line "$t/cmdline" --boot-dir "$t/boot"
+}
+# the stick's first partition, with GRUB's settings file as grub-editenv made it
+made=crates/release/tests/grubenv
+mkdir -p "$t/boot/EFI/pipeos"
+grubenv=$t/boot/EFI/pipeos/grubenv
+cp "$made/good-a" "$grubenv"
+fresh() { rm -rf "$t/data/system" "$t/restarts"; cp "$made/good-a" "$grubenv"; [ "$1" = a ] || cp "$made/good-b" "$grubenv"; on_slot "$1"; }
+restarted() { i=0; until [ -s "$t/restarts" ]; do i=$((i + 1)); [ "$i" -lt 60 ] || return 1; sleep 0.05; done; }
+fresh a
+before=$(sums sdb3)
+ask update "$t/image"
+[ "$rc" = 0 ] && [ "$out" = "version 2027.04 written to slot b and read back; restarting to try it" ] \
+    && cmp -s -n 1000004 "$t/image" "$t/dev/sdb3" && [ "$(sums sdb3)" = "$before" ] && restarted \
+    && [ "$(cat "$t/data/system/slots")" = '{"format":1,"good":"a","trying":{"slot":"b","version":"2027.04","purpose":"update","handed-over":true},"repairs":0}' ] \
+    && cmp -s "$grubenv" "$made/good-a-try-b" && r=ok || r=no
+row "update FILE: the image is written to the other slot and no other partition of either disk changes; that slot is set to be tried once, and the box restarts" "$r"
+before=$(sums none)
+ask update "$t/image"
+[ "$rc" = 1 ] && [ "$out" = "pipeos: refused: version 2027.04 is already waiting to be tried" ] && [ "$(sums none)" = "$before" ] && r=ok || r=no
+row "update FILE: with one version waiting to be tried, another is refused and nothing is written" "$r"
+stop
+fresh a
+before=$(sums none)
+echo "not an image" > "$t/notes"
+ask update "$t/notes"; said=$rc$out
+{ cat "$t/image"; head -c 2000000 /dev/urandom; } | head -c 3000000 > "$t/big"
+ask update "$t/big"
+echo "$said" | grep -q '^1pipeos: refused: .* is not a system image' && echo "$rc$out" | grep -q '^1pipeos: refused: the image is 3000000 bytes and slot b holds 2097152' \
+    && [ "$(sums none)" = "$before" ] && [ ! -e "$t/restarts" ] && r=ok || r=no
+row "update FILE: a file that is not an image, or does not fit the slot, is refused and nothing is written" "$r"
+# GRUB's file gone: the try is taken back out of the copy, and nothing restarts
+rm "$grubenv"
+ask update "$t/image"
+echo "$rc$out" | grep -q '^1pipeos: refused: GRUB could not be told to try slot b' \
+    && [ "$(cat "$t/data/system/slots")" = '{"format":1,"good":"a","trying":null,"repairs":0}' ] && [ ! -e "$t/restarts" ] && r=ok || r=no
+row "update FILE: if GRUB cannot be told, nothing is left waiting to be tried and the box does not restart" "$r"
+stop
+
+# the copy of GRUB's two words on the data volume (#375), which is the
+# authority: made at the first start, and GRUB's file is put right from it
+rm -rf "$t/data/system"
+cp "$made/good-a" "$grubenv"
+on_slot a; stop
+head -c 1024 /dev/urandom > "$grubenv"
+on_slot a; stop
+cmp -s "$grubenv" "$made/good-a-try-cleared" && grep -q "GRUB's settings file was put right from the copy" "$t/daemon.log" && r=ok || r=no
+row "GRUB's settings file filled with noise is written again from the copy, as grub-editenv would write it" "$r"
+
+# going back (#377): the other slot is tried as it is, and nothing is written
+export MOUNT_SAYS=2027.03
+fresh a
+before=$(sums none)
+ask go-back
+[ "$rc" = 0 ] && [ "$out" = "going back to version 2027.03 in slot b; restarting to try it" ] && [ "$(sums none)" = "$before" ] && restarted \
+    && [ "$(cat "$t/data/system/slots")" = '{"format":1,"good":"a","trying":{"slot":"b","version":"2027.03","purpose":"go-back","handed-over":true},"repairs":0}' ] \
+    && cmp -s "$grubenv" "$made/good-a-try-b" && r=ok || r=no
+row "go-back: the other slot is set to be tried once and the box restarts; no partition of either disk is written" "$r"
+stop
+unset MOUNT_SAYS
+
+# the new version has started (#375): the copy says slot b is being tried,
+# GRUB has cleared its own word, and the box is on slot b
+trial='{"format":1,"good":"a","trying":{"slot":"b","version":"2027.04","purpose":"update","handed-over":HANDED},"repairs":0}'
+set_trial() { # set_trial true|false: the copy as an update left it
+    rm -rf "$t/data/system" "$t/restarts"; mkdir -p "$t/data/system"
+    echo "$trial" | sed "s/HANDED/$1/" > "$t/data/system/slots"
+    cp "$made/good-a-try-cleared" "$grubenv"
+}
+mkdir -p "$t/data/state"
+set_trial true
+echo noise > "$t/data/state/name"
+on_slot b
+restarted || true
+stop
+rm "$t/data/state/name"
+[ "$(cat "$t/data/system/slots")" = "$(echo "$trial" | sed 's/HANDED/true/')" ] && cmp -s "$grubenv" "$made/good-a-try-cleared" \
+    && [ -s "$t/restarts" ] && r=ok || r=no
+row "a new version that fails its health check changes neither word, and restarts the box" "$r"
+rm -f "$t/restarts"
+on_slot a
+ask versions
+stop
+[ "$(cat "$t/data/system/slots")" = '{"format":1,"good":"a","trying":null,"repairs":0}' ] && [ ! -e "$t/restarts" ] \
+    && echo "$out" | grep -q '^tried     2027.04: rejected: the saved state can be read and written: the saved name is damaged' \
+    && ! echo "$out" | grep -q '^waiting' && r=ok || r=no
+row "back on the old version, nothing is waiting any more, and versions says which was rejected and why" "$r"
+
+set_trial false
+on_slot a
+ask versions
+stop
+echo "$out" | grep -q '^tried     2027.04: rejected: the update was interrupted before the restart; nothing was tried' \
+    && grep -q '"trying":null' "$t/data/system/slots" && r=ok || r=no
+row "an update cut off before GRUB was told is dropped, and recorded as interrupted" "$r"
+
+# GRUB's file was damaged and GRUB fell back to slot a, when slot b is the
+# one the box starts from: repaired once, with a restart; not twice
+rm -rf "$t/data/system" "$t/restarts"; mkdir -p "$t/data/system"
+echo '{"format":1,"good":"b","trying":null,"repairs":0}' > "$t/data/system/slots"
+head -c 1024 /dev/urandom > "$grubenv"
+on_slot a
+restarted || true
+health
+stop
+first=$(wc -l < "$t/restarts" 2>/dev/null || echo 0)
+cmp -s "$grubenv" "$made/good-b-try-cleared" && [ "$first" = 1 ] && r=ok || r=no
+row "started from a slot that is not the good one, the box rewrites GRUB's file from the copy and restarts" "$r"
+on_slot a
+health
+stop
+[ "$(wc -l < "$t/restarts")" = 1 ] && [ "$rc" = 1 ] \
+    && echo "$out" | grep -q '^fail: the box started from the slot it should: it started from slot a and should start from slot b' && r=ok || r=no
+row "if that did not help, it does not restart again, and the health verdict is fail and says why" "$r"
+
+echo "$n rows run"
+exit "$fail"
