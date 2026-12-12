@@ -21,3 +21,17 @@ depend() {
 start_pre() {
 	mkdir -p /run/pipeos
 }
+
+# Started means its door is open: pipeosd looks at the slots and the saved
+# state first, and whatever starts after it may ask at once.
+start_post() {
+	i=0
+	until [ -S /run/pipeos/door.sock ]; do
+		i=$((i + 1))
+		if [ "$i" -gt 300 ]; then
+			eerror "pipeosd did not open its door"
+			return 1
+		fi
+		sleep 0.1
+	done
+}
