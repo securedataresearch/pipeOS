@@ -4,6 +4,12 @@
 set -eu
 cd "$(dirname "$0")/.."
 
+# the system image is built once for the whole run: each check that needs it
+# asks scripts/build-trial --once for it in this directory, new for this run
+PIPEOS_TRIAL=$(mktemp -d)
+export PIPEOS_TRIAL
+trap 'rm -rf "$PIPEOS_TRIAL"' EXIT
+
 ran=0
 failed=0
 for c in scripts/check-*; do

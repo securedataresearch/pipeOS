@@ -33,10 +33,11 @@ belongs to the whole repository, not to a branch.
   machine's firmware stopped before GRUB (2026-12-12). The two runs may go
   side by side, each with its own `TMPDIR`. A failed run on GitHub costs
   money and power; a push goes up only when both runs pass here.
-- `scripts/check-image` builds the real system image and starts it in a
-  virtual machine. It needs `newuidmap` (Debian package `uidmap`) or root,
+- `scripts/check-image` builds the real system image and `scripts/check-start`
+  starts it in a virtual machine; a run of `scripts/ci.sh` builds it once
+  for both. They need `newuidmap` (Debian package `uidmap`) or root,
   `qemu-system-x86_64` (Debian package `qemu-system-x86`), room under `TMPDIR` for about 1.5 GB (`/tmp` here is too small:
-  `TMPDIR=$PWD/target/tmp`), and the Alpine packages, which it downloads
+  `TMPDIR=$PWD/target/tmp`), and the Alpine packages, which are downloaded
   once into `~/.cache/pipeos/packages`. Without `/dev/kvm`, or with
   `PIPEOS_NO_KVM=1`, the machine is emulated, which is slower.
 - A build of the programs fetches nothing; the image fetches only what
