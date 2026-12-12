@@ -13,6 +13,7 @@
 //! it.
 
 pub mod cpio;
+pub mod grubenv;
 
 use std::fmt;
 use std::str::FromStr;
