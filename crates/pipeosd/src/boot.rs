@@ -95,6 +95,50 @@ pub fn write_copy(path: &Path, words: &Words) -> io::Result<()> {
     File::open(dir)?.sync_all()
 }
 
+/// How many tried versions are remembered.
+const REMEMBERED: usize = 20;
+
+/// Where the record of tried versions is kept on the data volume.
+pub fn tried_path(data_volume: &Path) -> PathBuf {
+    data_volume.join("system/tried")
+}
+
+/// What became of each version that was tried, oldest first. A record that
+/// cannot be read is an empty one.
+pub fn read_tried(path: &Path) -> Vec<door::Tried> {
+    fs::read(path)
+        .ok()
+        .and_then(|text| serde_json::from_slice(&text).ok())
+        .unwrap_or_default()
+}
+
+/// Adds one version to the record, written beside and renamed. If the last
+/// entry already says this version was not kept, it stands: the version
+/// that failed its own health check said why, and that is the better
+/// reason.
+pub fn remember(path: &Path, tried: door::Tried) -> io::Result<()> {
+    let mut all = read_tried(path);
+    if !tried.kept
+        && all
+            .last()
+            .is_some_and(|last| !last.kept && last.version == tried.version)
+    {
+        return Ok(());
+    }
+    all.push(tried);
+    let from = all.len().saturating_sub(REMEMBERED);
+    let dir = path.parent().ok_or(io::ErrorKind::InvalidInput)?;
+    fs::create_dir_all(dir)?;
+    let mut text = serde_json::to_vec(&all[from..]).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
+    text.push(b'\n');
+    let beside = path.with_extension("new");
+    let mut file = File::create(&beside)?;
+    file.write_all(&text)?;
+    file.sync_all()?;
+    fs::rename(&beside, path)?;
+    File::open(dir)?.sync_all()
+}
+
 /// What a start calls for.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Start {
@@ -295,6 +339,32 @@ mod tests {
         assert_eq!(for_grub(&handed, true), (Some(Slot::A), None));
         let not_yet = copy(Slot::A, Some(trying("b", false)));
         assert_eq!(for_grub(&not_yet, false), (Some(Slot::A), None));
+    }
+
+    #[test]
+    fn a_version_that_said_why_it_failed_keeps_its_reason() {
+        let dir = std::env::temp_dir().join(format!("tried-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let path = tried_path(&dir);
+        assert!(read_tried(&path).is_empty());
+        let failed = |reason: &str| door::Tried {
+            version: "2027.04".into(),
+            kept: false,
+            reason: Some(reason.into()),
+        };
+        remember(&path, failed("the clock is wrong")).unwrap();
+        remember(&path, failed("it did not stay up")).unwrap();
+        assert_eq!(read_tried(&path), [failed("the clock is wrong")]);
+        for _ in 0..REMEMBERED + 5 {
+            let kept = door::Tried {
+                version: "2027.05".into(),
+                kept: true,
+                reason: None,
+            };
+            remember(&path, kept).unwrap();
+        }
+        assert_eq!(read_tried(&path).len(), REMEMBERED);
+        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

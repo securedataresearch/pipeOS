@@ -59,6 +59,9 @@ pub enum Request {
         /// The file, as a whole path.
         file: String,
     },
+    /// Which version is running, which slot the box starts from, and what
+    /// became of the versions that were tried.
+    Versions {},
     /// Give the box a name, and save it.
     SetName {
         /// The new name.
@@ -104,11 +107,37 @@ pub enum Response {
         /// The version in it.
         version: String,
     },
+    /// The answer to [`Request::Versions`].
+    Versions {
+        /// The version that is running.
+        running: String,
+        /// The slot it is running from, `a` or `b`; `None` on a machine
+        /// that was not started as a box.
+        slot: Option<String>,
+        /// The slot the box starts from.
+        good: Option<String>,
+        /// The version waiting to be tried at the next start, if any.
+        waiting: Option<String>,
+        /// What became of each version that was tried, oldest first.
+        tried: Vec<Tried>,
+    },
     /// The request was not carried out.
     Refused {
         /// Why, in words a person can read.
         reason: String,
     },
+}
+
+/// What became of a version that was tried.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+pub struct Tried {
+    /// The version.
+    pub version: String,
+    /// Whether the box stayed on it.
+    pub kept: bool,
+    /// If it did not: why, in words a person can read.
+    pub reason: Option<String>,
 }
 
 /// The health verdict. There is no third answer: a check that could not be
@@ -234,6 +263,7 @@ mod tests {
             Request::HardwareFacts {},
             Request::Health {},
             Request::Name {},
+            Request::Versions {},
             Request::Update { file: "/x".into() },
             named,
         ] {

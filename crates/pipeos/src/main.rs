@@ -16,6 +16,8 @@ const USAGE: &str = "usage: pipeos [--socket PATH] COMMAND
   update FILE update to the system image in FILE: write it to the slot
               this box is not running from, read it back, and restart to
               try it once
+  versions    the version running, the slot this box starts from, and
+              what became of the versions that were tried
   name        this box's name
   name NEW    give this box a name
 
@@ -104,6 +106,37 @@ fn main() -> ExitCode {
                 }
             }
         }
+        Some("versions") => match door::ask(&socket, &Request::Versions {}) {
+            Ok(Response::Versions {
+                running,
+                slot,
+                good,
+                waiting,
+                tried,
+            }) => {
+                let slot = slot.map_or(String::new(), |slot| format!(" (slot {slot})"));
+                println!("running   {running}{slot}");
+                if let Some(good) = good {
+                    println!("starts    slot {good}");
+                }
+                if let Some(version) = waiting {
+                    println!("waiting   {version}, to be tried at the next start");
+                }
+                for entry in tried {
+                    match entry.reason {
+                        _ if entry.kept => println!("tried     {}: kept", entry.version),
+                        Some(reason) => println!("tried     {}: rejected: {reason}", entry.version),
+                        None => println!("tried     {}: rejected", entry.version),
+                    }
+                }
+                ExitCode::SUCCESS
+            }
+            Ok(other) => unexpected(other),
+            Err(e) => {
+                eprintln!("pipeos: pipeosd not reached at {}: {e}", socket.display());
+                ExitCode::FAILURE
+            }
+        },
         Some("name") => {
             let request = match new_name {
                 Some(name) => Request::SetName { name },

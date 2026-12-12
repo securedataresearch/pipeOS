@@ -17,8 +17,8 @@ use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, OnceLock};
 use std::thread;
 use std::time::Duration;
 
@@ -144,8 +144,12 @@ fn main() -> ExitCode {
 
 /// Makes the socket and answers until killed.
 fn serve(settings: Settings) -> io::Result<()> {
-    meet_slots(&settings);
-    meet_saved_state(&settings);
+    let start = meet_slots(&settings);
+    // from the wrong slot the saved state is not touched: this may be an
+    // older version than the one that last wrote it
+    if !matches!(start, Some(boot::Start::WrongSlot | boot::Start::WrongSlotAgain)) {
+        meet_saved_state(&settings);
+    }
     let listener = listen(&settings.socket)?;
     eprintln!(
         "pipeosd: listening on {} for user {}",
@@ -153,6 +157,11 @@ fn serve(settings: Settings) -> io::Result<()> {
         settings.allow_uid
     );
     let settings = Arc::new(settings);
+    if let Some(boot::Start::Trial(trying)) = start {
+        // the door is open now, which the verdict's first check needs
+        let settings = Arc::clone(&settings);
+        thread::spawn(move || decide_trial(&settings, &trying));
+    }
     let busy = Arc::new(AtomicUsize::new(0));
     for stream in listener.incoming() {
         let stream = match stream {
@@ -247,6 +256,7 @@ fn carry_out(request: &Request, settings: &Settings) -> Response {
             },
             Err(reason) => Response::Refused { reason },
         },
+        Request::Versions {} => versions(settings),
         Request::Name {} => name(settings),
         Request::SetName { name: new } => {
             if !state::is_a_box_name(new) {
@@ -272,6 +282,19 @@ fn places(settings: &Settings) -> health::Places {
         data_volume: settings.data_volume.clone(),
         mounts: settings.mounts.clone(),
         state_dir: settings.state_dir.clone(),
+        wrong_slot: WRONG_SLOT.get().cloned(),
+    }
+}
+
+/// Set once, at the start, if the box is on a slot it should not be on and
+/// a repair of GRUB's file did not change that.
+static WRONG_SLOT: OnceLock<String> = OnceLock::new();
+
+/// Restarts the box.
+fn restart(why: &str) {
+    eprintln!("pipeosd: restarting: {why}");
+    if let Err(e) = std::process::Command::new("reboot").status() {
+        eprintln!("pipeosd: the box could not be restarted: {e}");
     }
 }
 
@@ -392,19 +415,19 @@ fn tell_grub(settings: &Settings, stick: &slots::Stick, words: &boot::Words) -> 
 }
 
 /// At a start: compares the slot the box is running, the copy of the two
-/// slot words on the data volume, and GRUB's file, and says which of the
-/// starts in `docs/boot-and-update.md` section 5 this is. On an ordinary
-/// start, and on one with no copy yet, the copy is written and GRUB's file
-/// is put right if it is damaged or disagrees. The other starts are
-/// reported here and acted on by the update itself, which is not built yet.
-fn meet_slots(settings: &Settings) {
-    // a pipeosd that was not started as a box has no slots
-    let Ok(stick) = own_stick(settings) else { return };
+/// slot words on the data volume, and GRUB's file, says which of the starts
+/// in `docs/boot-and-update.md` section 5 this is, and does what that start
+/// calls for, short of the health verdict, which needs the door open
+/// ([`decide_trial`]). Returns the start, or `None` on a machine that was
+/// not started as a box.
+fn meet_slots(settings: &Settings) -> Option<boot::Start> {
+    let stick = own_stick(settings).ok()?;
     if let Err(why) = health::data_volume_is_mounted(&places(settings)) {
         eprintln!("pipeosd: slots: not looked at: {why}");
-        return;
+        return None;
     }
     let path = boot::copy_path(&settings.data_volume);
+    let tried = boot::tried_path(&settings.data_volume);
     let copy = boot::read_copy(&path);
     let grub = match with_grub_file(settings, &stick, release::grubenv::read) {
         Ok(Ok(grub)) => Some(grub),
@@ -420,21 +443,123 @@ fn meet_slots(settings: &Settings) {
     let running = stick.started.slot;
     let (start, words) = boot::at_start(running, copy.clone(), grub.as_ref());
     eprintln!("pipeosd: slots: running slot {}; {start:?}", running.letter());
-    if !matches!(start, boot::Start::Ordinary | boot::Start::NoCopy) {
-        return;
-    }
     if copy.as_ref() != Some(&words)
         && let Err(e) = boot::write_copy(&path, &words)
     {
         eprintln!("pipeosd: slots: the copy could not be written: {e}");
+        return Some(start);
+    }
+    let not_kept = |trying: &boot::Trying, reason: &str| {
+        let entry = door::Tried {
+            version: trying.version.clone(),
+            kept: false,
+            reason: Some(reason.into()),
+        };
+        if let Err(e) = boot::remember(&tried, entry) {
+            eprintln!("pipeosd: slots: what was tried could not be recorded: {e}");
+        }
+    };
+    let during_trial = matches!(start, boot::Start::Trial(_));
+    match &start {
+        boot::Start::DidNotLast(trying) => not_kept(trying, "it was started and did not stay up"),
+        boot::Start::Interrupted(trying) => {
+            not_kept(
+                trying,
+                "the update was interrupted before the restart; nothing was tried",
+            );
+        }
+        boot::Start::WrongSlotAgain => {
+            let why = format!(
+                "it started from slot {} and should start from slot {}; GRUB's settings file was rewritten and that did not help",
+                running.letter(),
+                words.good
+            );
+            let _ = WRONG_SLOT.set(why);
+            return Some(start);
+        }
+        boot::Start::Ordinary | boot::Start::NoCopy | boot::Start::Trial(_) | boot::Start::WrongSlot => {}
+    }
+    if !boot::grub_agrees(&words, during_trial, grub.as_ref()) {
+        let mut as_grub_has_it = words.clone();
+        if during_trial {
+            // GRUB cleared its own `try` before it started this slot
+            as_grub_has_it.trying = None;
+        }
+        match tell_grub(settings, &stick, &as_grub_has_it) {
+            Ok(()) => eprintln!("pipeosd: slots: GRUB's settings file was put right from the copy"),
+            Err(why) => eprintln!("pipeosd: slots: GRUB's settings file could not be put right: {why}"),
+        }
+    }
+    if start == boot::Start::WrongSlot {
+        restart(&format!(
+            "this is slot {} and the box starts from slot {}",
+            running.letter(),
+            words.good
+        ));
+    }
+    Some(start)
+}
+
+/// The new version has started: the health verdict decides whether the box
+/// stays on it. Pass: this slot becomes the one the box starts from, in the
+/// copy and then in GRUB's file. Fail: the reason is recorded, and the box
+/// restarts; GRUB has already cleared its `try`, so it starts the old slot.
+fn decide_trial(settings: &Settings, trying: &boot::Trying) {
+    let path = boot::copy_path(&settings.data_volume);
+    let tried = boot::tried_path(&settings.data_volume);
+    let verdict = health::verdict(health::checks(&places(settings)), settings.health_limit);
+    let (kept, reason) = match verdict {
+        door::Verdict::Pass {} => (true, None),
+        door::Verdict::Fail { check, reason } => (false, Some(format!("{check}: {reason}"))),
+    };
+    if let Some(reason) = &reason {
+        eprintln!(
+            "pipeosd: update: version {} failed its health check: {reason}",
+            trying.version
+        );
+    }
+    let entry = door::Tried {
+        version: trying.version.clone(),
+        kept,
+        reason,
+    };
+    if let Err(e) = boot::remember(&tried, entry) {
+        eprintln!("pipeosd: update: what was tried could not be recorded: {e}");
+    }
+    if !kept {
+        return restart("the version being tried is not healthy");
+    }
+    let slot = if trying.slot == "b" {
+        release::grubenv::Slot::B
+    } else {
+        release::grubenv::Slot::A
+    };
+    let words = boot::Words::settled(slot);
+    if let Err(e) = boot::write_copy(&path, &words) {
+        // nothing has changed: the box starts the old slot next time
+        eprintln!("pipeosd: update: the new slot could not be saved as the one to start from: {e}");
         return;
     }
-    if boot::grub_agrees(&words, false, grub.as_ref()) {
-        return;
+    eprintln!(
+        "pipeosd: update: version {} passed its health check; slot {} is now the slot this box starts from",
+        trying.version, trying.slot
+    );
+    let told = own_stick(settings).and_then(|stick| tell_grub(settings, &stick, &words));
+    if let Err(why) = told {
+        // the copy is the authority: the next start puts GRUB's file right
+        eprintln!("pipeosd: update: GRUB's settings file could not be written: {why}");
     }
-    match tell_grub(settings, &stick, &words) {
-        Ok(()) => eprintln!("pipeosd: slots: GRUB's settings file was put right from the copy"),
-        Err(why) => eprintln!("pipeosd: slots: GRUB's settings file could not be put right: {why}"),
+}
+
+/// What `pipeos versions` shows.
+fn versions(settings: &Settings) -> Response {
+    let copy = boot::read_copy(&boot::copy_path(&settings.data_volume));
+    Response::Versions {
+        running: release::Version::built_as_text(),
+        slot: own_stick(settings).ok().map(|stick| stick.started.slot.letter().into()),
+        good: copy.as_ref().map(|words| words.good.clone()),
+        waiting: copy.and_then(|words| words.trying).map(|trying| trying.version),
+        tried: boot::read_tried(&boot::tried_path(&settings.data_volume)),
     }
 }
 
@@ -512,9 +637,7 @@ fn update(file: &Path, settings: &Settings) -> Result<(release::grubenv::Slot, S
     // after the answer has gone out
     thread::spawn(|| {
         thread::sleep(Duration::from_secs(1));
-        if let Err(e) = std::process::Command::new("reboot").status() {
-            eprintln!("pipeosd: update: the box could not be restarted: {e}");
-        }
+        restart("to try the new version");
     });
     Ok((slot, version))
 }
