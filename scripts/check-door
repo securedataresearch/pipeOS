@@ -24,7 +24,7 @@ n=0; fail=0
 row() { n=$((n + 1)); if [ "$2" = ok ]; then echo "PASS $n $1"; else echo "FAIL $n $1"; fail=1; fi; }
 start() { # start UID [more options]
     uid=$1; shift
-    "$bin/pipeosd" --allow-uid "$uid" --socket "$t/door.sock" --sys-root "$t/sys" "$@" 2>"$t/daemon.log" &
+    "$bin/pipeosd" --allow-uid "$uid" --socket "$t/door.sock" --sys-root "$t/sys" --state-dir "$t/state" "$@" 2>"$t/daemon.log" &
     pid=$!
     i=0
     # until this pipeosd answers, with its version or with a refusal: not
@@ -99,6 +99,32 @@ took=$(( $(date +%s) - began ))
 row "health: a check that hangs is a fail when the time limit is reached" "$r"
 kill -KILL "$other" 2>/dev/null || true; wait "$other" 2>/dev/null || true; other=
 rm -f "$t/reach.sock"
+stop
+
+# the saved state (#379): the box's name
+ask() { out=$("$bin/pipeos" --socket "$t/door.sock" "$@" 2>&1) && rc=0 || rc=$?; }
+start "$(id -u)"
+ask name; first=$out
+ask name front-desk
+stop
+start "$(id -u)"
+ask name
+[ "$first" = "not named yet" ] && [ "$rc" = 0 ] && [ "$out" = front-desk ] \
+    && [ "$(cat "$t/state/name")" = '{"format":1,"content":"front-desk"}' ] && r=ok || r=no
+row "a box is given a name, and a pipeosd started afterwards still has it" "$r"
+
+ask name 'Front Desk'; refused=$rc$out
+ask name
+echo "$refused" | grep -q '^1pipeos: refused: a name is ' && [ "$out" = front-desk ] && r=ok || r=no
+row "a name a network would not take is refused, and the saved name stays" "$r"
+
+# a name saved by a later version in a format this one does not know
+echo '{"format":2,"content":{"name":"later"}}' > "$t/state/name"
+ask name; read_it=$rc$out
+ask name mine
+echo "$read_it" | grep -q '^1pipeos: refused: the saved name is in format 2, which this version cannot read' \
+    && [ "$rc" = 1 ] && [ "$(cat "$t/state/name")" = '{"format":2,"content":{"name":"later"}}' ] && r=ok || r=no
+row "a part saved in a format this version cannot read is not read, and not written over" "$r"
 stop
 
 "$bin/pipeos" bogus >/dev/null 2>&1 && rc=0 || rc=$?

@@ -43,6 +43,8 @@ dependencies = [
  "door",
  "libc",
  "release",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

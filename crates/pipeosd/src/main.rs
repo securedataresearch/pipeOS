@@ -7,6 +7,7 @@
 mod caller;
 mod hardware;
 mod health;
+mod state;
 
 use std::fs;
 use std::io;
@@ -30,28 +31,33 @@ struct Settings {
     allow_uid: u32,
     sys_root: PathBuf,
     health_limit: Duration,
+    state_dir: PathBuf,
 }
 
-const USAGE: &str = "usage: pipeosd --allow-uid UID [--socket PATH] [--sys-root DIR] [--health-limit SECONDS]
+const USAGE: &str =
+    "usage: pipeosd --allow-uid UID [--socket PATH] [--sys-root DIR] [--health-limit SECONDS] [--state-dir DIR]
        pipeosd --version
 
   --allow-uid UID   the one user whose requests are carried out (required)
   --socket PATH     where to listen (default /run/pipeos/door.sock)
   --sys-root DIR    read hardware facts from DIR instead of /sys
   --health-limit SECONDS
-                    how long the health verdict may take (default 30)";
+                    how long the health verdict may take (default 30)
+  --state-dir DIR   where the saved state is kept (default /data/state)";
 
 fn parse_args(mut args: impl Iterator<Item = String>) -> Result<Option<Settings>, String> {
     let mut socket = PathBuf::from(door::DEFAULT_SOCKET);
     let mut sys_root = PathBuf::from("/sys");
     let mut allow_uid = None;
     let mut health_limit = door::HEALTH_LIMIT;
+    let mut state_dir = PathBuf::from("/data/state");
     while let Some(arg) = args.next() {
         let mut value = |name: &str| args.next().ok_or(format!("{name} needs a value"));
         match arg.as_str() {
             "--version" => return Ok(None),
             "--socket" => socket = value("--socket")?.into(),
             "--sys-root" => sys_root = value("--sys-root")?.into(),
+            "--state-dir" => state_dir = value("--state-dir")?.into(),
             "--allow-uid" => {
                 let text = value("--allow-uid")?;
                 allow_uid = Some(
@@ -79,6 +85,7 @@ fn parse_args(mut args: impl Iterator<Item = String>) -> Result<Option<Settings>
         allow_uid,
         sys_root,
         health_limit,
+        state_dir,
     }))
 }
 
@@ -199,9 +206,33 @@ fn carry_out(request: &Request, settings: &Settings) -> Response {
             version: release::Version::built_as_text(),
         },
         Request::HardwareFacts {} => hardware::facts(&settings.sys_root),
+        Request::Name {} => name(settings),
+        Request::SetName { name: new } => {
+            if !state::is_a_box_name(new) {
+                return Response::Refused {
+                    reason: "a name is 1 to 63 of a to z, 0 to 9 and -, and does not begin or end with -".into(),
+                };
+            }
+            match state::State::at(&settings.state_dir).write(&state::NAME, new.as_str().into()) {
+                Ok(()) => name(settings),
+                Err(e) => Response::Refused { reason: e.to_string() },
+            }
+        }
         Request::Health {} => Response::Health {
             verdict: health::verdict(health::checks(settings.socket.clone()), settings.health_limit),
         },
+    }
+}
+
+/// The box's name as it is saved now.
+fn name(settings: &Settings) -> Response {
+    match state::State::at(&settings.state_dir).read(&state::NAME) {
+        Ok(None) => Response::Name { name: None },
+        Ok(Some(serde_json::Value::String(name))) => Response::Name { name: Some(name) },
+        Ok(Some(_)) => Response::Refused {
+            reason: state::StateError::Damaged(state::NAME.name).to_string(),
+        },
+        Err(e) => Response::Refused { reason: e.to_string() },
     }
 }
 

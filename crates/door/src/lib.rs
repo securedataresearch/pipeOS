@@ -46,6 +46,13 @@ pub enum Request {
     /// Is this box healthy: one verdict, pass or fail, within
     /// [`HEALTH_LIMIT`]. It is what decides whether a new version is kept.
     Health {},
+    /// The box's name, from the saved state.
+    Name {},
+    /// Give the box a name, and save it.
+    SetName {
+        /// The new name.
+        name: String,
+    },
 }
 
 /// What `pipeosd` says back.
@@ -71,6 +78,12 @@ pub enum Response {
     Health {
         /// Pass, or fail with the check that failed and why.
         verdict: Verdict,
+    },
+    /// The answer to [`Request::Name`] and [`Request::SetName`]: the name
+    /// that is saved now, or `None` if the box has never been named.
+    Name {
+        /// The box's name.
+        name: Option<String>,
     },
     /// The request was not carried out.
     Refused {
@@ -196,7 +209,14 @@ mod tests {
 
     #[test]
     fn every_request_survives_the_trip() {
-        for request in [Request::Version {}, Request::HardwareFacts {}, Request::Health {}] {
+        let named = Request::SetName { name: "desk".into() };
+        for request in [
+            Request::Version {},
+            Request::HardwareFacts {},
+            Request::Health {},
+            Request::Name {},
+            named,
+        ] {
             let mut out = Vec::new();
             write_frame(&mut out, &request).unwrap();
             let line = read_frame(out.as_slice()).unwrap();

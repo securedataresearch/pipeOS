@@ -13,12 +13,15 @@ const USAGE: &str = "usage: pipeos [--socket PATH] COMMAND
   version     the version of this program and of pipeosd
   hardware    what this box's hardware says it is
   health      is this box healthy: pass, or fail and why
+  name        this box's name
+  name NEW    give this box a name
 
   --socket PATH   where pipeosd listens (default /run/pipeos/door.sock)";
 
 fn main() -> ExitCode {
     let mut socket = PathBuf::from(door::DEFAULT_SOCKET);
     let mut command = None;
+    let mut new_name = None;
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
         match arg.as_str() {
@@ -31,6 +34,7 @@ fn main() -> ExitCode {
                 return ExitCode::SUCCESS;
             }
             _ if command.is_none() => command = Some(arg),
+            _ if command.as_deref() == Some("name") && new_name.is_none() => new_name = Some(arg),
             other => return usage(&format!("unexpected argument '{other}'")),
         }
     }
@@ -62,6 +66,23 @@ fn main() -> ExitCode {
                 ExitCode::FAILURE
             }
         },
+        Some("name") => {
+            let request = match new_name {
+                Some(name) => Request::SetName { name },
+                None => Request::Name {},
+            };
+            match door::ask(&socket, &request) {
+                Ok(Response::Name { name }) => {
+                    println!("{}", name.unwrap_or_else(|| "not named yet".into()));
+                    ExitCode::SUCCESS
+                }
+                Ok(other) => unexpected(other),
+                Err(e) => {
+                    eprintln!("pipeos: pipeosd not reached at {}: {e}", socket.display());
+                    ExitCode::FAILURE
+                }
+            }
+        }
         // anything but a pass fails: a verdict that did not arrive is not one
         Some("health") => match door::ask_within(&socket, &Request::Health {}, door::HEALTH_LIMIT + door::TIMEOUT) {
             Ok(Response::Health {
