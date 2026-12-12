@@ -370,7 +370,8 @@ Still to be tried in a VM:
 - [ ] A hang, as opposed to a panic: the watchdog path.
 - [ ] The whole of an update, steps 1 to 8, with real images (Milestone A).
 
-To be measured on an M920q (#404; needs Sam's hands):
+To be measured on an M920q (#404; needs Sam's hands; the steps are in
+`docs/hardware-tries.md`):
 
 - [ ] That the firmware lets GRUB write to the stick at all.
 - [ ] That a hang before the watchdog starts ends in a restart.
