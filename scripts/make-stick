@@ -71,7 +71,7 @@ locked usr/bin/grub-editenv "$t/grubenv" create
 locked usr/bin/grub-editenv "$t/grubenv" set "good=$slot"
 [ -z "$try" ] || locked usr/bin/grub-editenv "$t/grubenv" set "try=$try"
 # noise of the same length: the file is 1024 bytes and GRUB never grows it
-[ "$garbage" = no ] || od -An -v -tx1 "$t/BOOTX64.EFI" | tr -d ' \n' | head -c 1024 > "$t/grubenv"
+[ "$garbage" = no ] || head -c 512 "$t/BOOTX64.EFI" | od -An -v -tx1 | tr -d ' \n' > "$t/grubenv"
 
 # partition 1: FAT32, with GRUB where the firmware looks for it
 truncate -s "${boot_mb}M" "$t/boot"

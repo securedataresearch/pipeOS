@@ -25,7 +25,7 @@ trap 'rm -rf "$t"' EXIT
 n=0; fail=0
 # the end of a machine's log, for a row that failed; the log may not end in a
 # new line, and the row's own line must start one
-show() { tail -n 5 "$@"; echo; }
+show() { tail -n 5 "$@" 2>/dev/null || true; echo; }
 row() { n=$((n + 1)); if [ "$2" = ok ]; then echo "PASS $n $1"; else echo "FAIL $n $1"; fail=1; fi; }
 
 # the scratch repository: every file here that git would take, as one commit
