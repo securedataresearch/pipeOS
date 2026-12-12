@@ -18,6 +18,23 @@ const USAGE: &str = "usage: pipeos [--socket PATH] COMMAND
 
   --socket PATH   where pipeosd listens (default /run/pipeos/door.sock)";
 
+/// In this program `println!` and `eprintln!` are these: they write the
+/// line and do not mind if nobody is reading. The standard ones stop the
+/// program with a crash when the reader has gone, as in `pipeos version |
+/// head -n 1`.
+macro_rules! println {
+    ($($arg:tt)*) => {{
+        use std::io::Write as _;
+        let _ = writeln!(std::io::stdout(), $($arg)*);
+    }};
+}
+macro_rules! eprintln {
+    ($($arg:tt)*) => {{
+        use std::io::Write as _;
+        let _ = writeln!(std::io::stderr(), $($arg)*);
+    }};
+}
+
 fn main() -> ExitCode {
     let mut socket = PathBuf::from(door::DEFAULT_SOCKET);
     let mut command = None;
