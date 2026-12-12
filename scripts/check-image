@@ -119,6 +119,13 @@ grep -qx 'pipeos:x:800:800:pipeOS:/var/empty:/sbin/nologin' "$t/x/etc/passwd" &&
     && grep -qx 'pipeos:!::0:::::' "$t/x/etc/shadow" && [ "$(grep -c ':800:' "$t/x/etc/passwd")" = 1 ] && r=ok || r=no
 row "it has the user pipeos, number 800, with no password and no shell, and no other user with that number" "$r"
 
+# the image's size, printed so that a change shows. A slot is 3072 MB; the
+# bound is far below that, so that growth is noticed long before it matters.
+size=$(( $(stat -c %s "$img") / 1048576 ))
+echo "the image is $size MB"
+[ "$size" -le 400 ] && r=ok || r=no
+row "the image is no more than 400 MB" "$r"
+
 first=$(sha256sum "$img" | cut -d' ' -f1)
 rm -rf "$t/x" "$t/s" "$t/own"
 if build "$t/b" >"$t/b.log" 2>&1 && [ "$(sha256sum "$t/b/pipeos-2027.03.squashfs" | cut -d' ' -f1)" = "$first" ]; then r=ok; else r=no; tail -5 "$t/b.log"; fi
