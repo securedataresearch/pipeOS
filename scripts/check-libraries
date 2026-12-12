@@ -1,4 +1,6 @@
 #!/bin/sh
+# inputs: docs/libraries.md Cargo.toml Cargo.lock crates/ vendor/
+#
 # Every outside library is listed in docs/libraries.md with a reason, is in
 # vendor/, and is pinned by Cargo.lock; and nothing is in one of those three
 # places without being in the other two. (#436: "A written list names every

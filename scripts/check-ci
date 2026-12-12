@@ -1,0 +1,131 @@
+#!/bin/sh
+# scripts/ci.sh runs the checks a change can reach, and no fewer: a check
+# whose inputs did not change is skipped and said to be; everything runs
+# when the script cannot be sure. Tried on a scratch repository with
+# stand-in checks, so nothing here is built or started.
+#
+# No inputs line: this takes a second, so it runs on every change.
+set -eu
+cd "$(dirname "$0")/.."
+here=$PWD
+t=$(mktemp -d)
+trap 'rm -rf "$t"' EXIT
+n=0; fail=0
+row() { n=$((n + 1)); if [ "$2" = ok ]; then echo "PASS $n $1"; else echo "FAIL $n $1"; fail=1; fi; }
+unset PIPEOS_CI_ALL GITHUB_STEP_SUMMARY
+export PIPEOS_CI_BASE=base
+
+g() { git -C "$t/repo" -c user.name=check -c user.email=check@invalid "$@"; }
+check() { # check NAME [INPUTS]: a stand-in that passes, unless a file FAIL-NAME is there
+    {
+        echo '#!/bin/sh'
+        [ -z "${2:-}" ] || echo "# inputs: $2"
+        echo "[ ! -e \"\$(dirname \"\$0\")/../FAIL-$1\" ]"
+    } > "$t/repo/scripts/check-$1"
+    chmod 0755 "$t/repo/scripts/check-$1"
+}
+# fresh: the scratch repository as it left `base`, with three checks
+fresh() {
+    rm -rf "$t/repo"; mkdir -p "$t/repo/scripts" "$t/repo/docs" "$t/repo/crates/door"
+    cp "$here/scripts/ci.sh" "$t/repo/scripts/ci.sh"
+    check code "Cargo.toml crates/"
+    check docs "docs/libraries.md"
+    check always
+    echo one > "$t/repo/docs/design.md"; echo one > "$t/repo/docs/libraries.md"
+    echo one > "$t/repo/crates/door/lib.rs"; echo one > "$t/repo/Cargo.toml"; echo one > "$t/repo/Cargo.toml.bak"
+    g init -q; g add -A; g commit -q -m base; g branch -q base; g checkout -q -b work
+}
+run() { out=$(sh "$t/repo/scripts/ci.sh" "$@" 2>&1) && rc=0 || rc=$?; }
+ran() { echo "$out" | grep -q "^== scripts/check-$1\$"; }
+skipped() { echo "$out" | grep -q "^-- scripts/check-$1: skipped, none of its inputs changed\$"; }
+last() { echo "$out" | tail -n 1 | grep -q "^$1, in [0-9]* s\$"; }
+
+fresh
+echo two > "$t/repo/docs/design.md"; g commit -q -a -m docs
+run
+[ "$rc" = 0 ] && skipped code && skipped docs && ran always && ! ran code && last "1 checks run, 0 failed, 2 skipped" && r=ok || r=no
+row "a change to a doc skips the checks it cannot reach, says so, and runs the check with no inputs line" "$r"
+
+echo two > "$t/repo/docs/libraries.md"; g commit -q -a -m list
+run
+ran docs && skipped code && last "2 checks run, 0 failed, 1 skipped" && r=ok || r=no
+row "a change to a file a check names runs that check" "$r"
+
+fresh
+echo two > "$t/repo/crates/door/lib.rs"; g commit -q -a -m code
+run
+ran code && skipped docs && r=ok || r=no
+row "a change under a directory a check names runs that check" "$r"
+
+fresh
+echo two > "$t/repo/Cargo.toml.bak"; g commit -q -a -m near
+run
+skipped code && r=ok || r=no
+row "a file whose name only begins like an input does not count" "$r"
+
+fresh
+echo two > "$t/repo/crates/door/lib.rs"
+run
+ran code && r=ok || r=no
+row "a change that is not committed counts" "$r"
+fresh
+echo new > "$t/repo/crates/new.rs"
+run
+ran code && r=ok || r=no
+row "a new file git has not been told of counts" "$r"
+
+fresh
+g rm -q crates/door/lib.rs; g commit -q -m gone
+run
+ran code && r=ok || r=no
+row "a file taken away counts" "$r"
+
+# a check that would fail, skipped, is not a pass: the last line says skipped
+fresh
+echo two > "$t/repo/docs/design.md"; g commit -q -a -m docs
+: > "$t/repo/FAIL-code"
+run
+[ "$rc" = 0 ] && skipped code && last "1 checks run, 0 failed, 2 skipped" && r=ok || r=no
+row "a skipped check is counted as skipped, not as run" "$r"
+run --all
+[ "$rc" = 1 ] && ran code && ran docs && ran always && last "3 checks run, 1 failed, 0 skipped" && r=ok || r=no
+row "--all runs every check, and the one that fails fails the run" "$r"
+PIPEOS_CI_ALL=1 run
+[ "$rc" = 1 ] && ran code && r=ok || r=no
+row "PIPEOS_CI_ALL=1 does the same" "$r"
+
+for touched in scripts/ci.sh scripts/check-docs .github/workflows/ci.yml; do
+    fresh
+    mkdir -p "$t/repo/$(dirname "$touched")"; echo "# more" >> "$t/repo/$touched"
+    g add -A; g commit -q -m touched
+    run
+    ran code && ran docs && ran always && last "3 checks run, 0 failed, 0 skipped" && r=ok || r=no
+    row "a change to $touched runs every check" "$r"
+done
+
+fresh
+echo two > "$t/repo/docs/design.md"; g commit -q -a -m docs
+PIPEOS_CI_BASE=no-such-branch run
+ran code && ran docs && last "3 checks run, 0 failed, 0 skipped" && r=ok || r=no
+row "when the commit where this left next cannot be found, every check runs" "$r"
+
+run --some
+[ "$rc" = 2 ] && r=ok || r=no
+row "an option it does not know is a usage error, and nothing runs" "$r"
+
+# the real checks: each names inputs that exist, or says why it has none
+r=ok
+for c in scripts/check-*; do
+    inputs=$(sed -n 's/^# inputs: //p' "$c")
+    if [ -z "$inputs" ]; then
+        grep -q '^# No inputs line: ' "$c" || { echo "  $c: no inputs line, and no reason given"; r=no; }
+        continue
+    fi
+    for input in $inputs; do
+        [ -e "$input" ] || { echo "  $c: input $input is not there"; r=no; }
+    done
+done
+row "every check here names inputs that exist, or says why it always runs" "$r"
+
+echo "$((n))/$n rows run"
+exit "$fail"

@@ -1,4 +1,6 @@
 #!/bin/sh
+# inputs: Cargo.toml Cargo.lock crates/ vendor/ rust-toolchain.toml rustfmt.toml .cargo/ image/ scripts/ .gitignore LICENSE NOTICE
+#
 # A release is built from its tag and from nothing else, and carries the
 # tag's version number. (#380: "A release cannot be published from a branch
 # or from a tree with uncommitted changes"; "The image contains only files

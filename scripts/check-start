@@ -1,4 +1,6 @@
 #!/bin/sh
+# inputs: Cargo.toml Cargo.lock crates/ vendor/ rust-toolchain.toml rustfmt.toml .cargo/ image/ scripts/ .gitignore LICENSE NOTICE
+#
 # A machine starts from the system image: directly from a USB stick's slot,
 # and from a whole stick through UEFI firmware and GRUB, which starts a new
 # slot once and returns by itself. (#455: the system finds its slot by the
