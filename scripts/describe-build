@@ -1,0 +1,20 @@
+#!/bin/sh
+# Throwaway, for #446: say what one build is made of, so two machines' builds
+# can be compared. scripts/describe-build OUT (a scripts/build-trial directory)
+set -eu
+out=$1
+img=$(ls "$out"/pipeos-*.squashfs)
+t=$(mktemp -d); trap 'chmod -R u+rwX "$t" 2>/dev/null; rm -rf "$t"' EXIT
+mkdir "$t/tools"
+for p in "$out"/tool-packages/*.apk; do tar -xzf "$p" -C "$t/tools" 2>/dev/null; done
+unsq() { "$t/tools/lib/ld-musl-x86_64.so.1" --library-path "$t/tools/lib:$t/tools/usr/lib" "$t/tools/usr/bin/unsquashfs" "$@"; }
+echo "== files beside the image"
+( cd "$out" && sha256sum pipeos pipeosd pipeos-cpio pipeos-sign pipeos-*.squashfs apk.static )
+echo "== the image's superblock"
+unsq -s "$img" | grep -v '^Found a valid'
+echo "== every entry: mode, owner, size, time, name"
+unsq -lln "$img" | sed 's|squashfs-root||'
+echo "== every file's checksum"
+unsq -q -n -no-xattrs -d "$t/x" "$img" >/dev/null 2>&1 || true
+chmod -R u+rX "$t/x" 2>/dev/null || true
+( cd "$t/x" && find . -type f | sort | xargs sha256sum 2>&1 )

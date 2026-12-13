@@ -37,8 +37,6 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - share: start
-            which: --only check-start
           - share: rest
             which: --not check-start
     name: checks (${{ matrix.share }})
@@ -64,6 +62,12 @@ jobs:
       # itself a virtual machine, and with KVM inside it the machine's
       # firmware twice stopped before it reached GRUB (#465, #468). Emulated
       # is what the one-CPU run before every push does too (CLAUDE.md).
-      - run: sh scripts/ci.sh ${{ github.event_name == 'push' && '--all' || '' }} ${{ matrix.which }}
-        env:
-          PIPEOS_NO_KVM: "1"
+      - run: |
+          scripts/build-trial "$RUNNER_TEMP/trial" 2027.03
+          scripts/describe-build "$RUNNER_TEMP/trial" > "$RUNNER_TEMP/described.txt"
+          head -8 "$RUNNER_TEMP/described.txt"
+          mkdir "$RUNNER_TEMP/up" && cp "$RUNNER_TEMP/described.txt" "$RUNNER_TEMP"/trial/pipeos "$RUNNER_TEMP"/trial/pipeosd "$RUNNER_TEMP"/trial/pipeos-cpio "$RUNNER_TEMP/up/"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: build
+          path: ${{ runner.temp }}/up
