@@ -36,14 +36,12 @@ table inet pipeos {
 	}
 	chain output {
 		type filter hook output priority filter; policy accept;
-		# Jobs (UID 10000-59999) and the assistant (UID 801) cannot reach
-		# the internet, the LAN, DNS, or other local services directly. Only
-		# loopback TCP to the per-run egress proxy port range is permitted.
-		meta skuid 10000-59999 oif lo ip daddr 127.0.0.1 tcp dport 38000-38099 accept
-		meta skuid 10000-59999 oif lo ip daddr 127.0.0.1 ct state established,related accept
-		meta skuid 10000-59999 drop
-		meta skuid 801 oif lo ip daddr 127.0.0.1 tcp dport 38000-38099 accept
-		meta skuid 801 oif lo ip daddr 127.0.0.1 ct state established,related accept
-		meta skuid 801 drop
+		# A job reaches nothing: not the Internet, not the office, not a
+		# name server, not another program on this box. What it sends is
+		# dropped, but for the ports where pipeosd listens, which lets a
+		# run through to the sites an Owner allowed for its job (#571,
+		# crates/pipeosd/src/egress.rs). The assistant's user the same.
+		meta skuid { 801, 10000-59999 } oif lo ip daddr 127.0.0.1 tcp dport 38000-38099 accept
+		meta skuid { 801, 10000-59999 } drop
 	}
 }

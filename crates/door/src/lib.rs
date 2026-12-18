@@ -125,7 +125,7 @@ pub struct When {
     pub zone: String,
 }
 
-/// Where a job may send traffic, and which bound secrets the proxy may attach.
+/// What a job may reach on the network.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct EgressPolicy {
