@@ -158,6 +158,10 @@ pub struct HostTraffic {
     pub bytes_received: u64,
 }
 
+/// The name under which the sites of a run are counted together, when it
+/// reached more than are kept each by name.
+pub const OTHER_SITES: &str = "other sites";
+
 /// What one run of a job did on the network, as the box counted it: the
 /// job has no hand in it.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]

@@ -16,12 +16,12 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{self, Read, Write};
 use std::net::{IpAddr, Ipv4Addr, Shutdown, SocketAddr, TcpListener, TcpStream, ToSocketAddrs};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-use door::{DEFAULT_EGRESS_MAX_BYTES, EgressPolicy, EgressSummary, HostTraffic};
+use door::{DEFAULT_EGRESS_MAX_BYTES, EgressPolicy, EgressSummary, HostTraffic, OTHER_SITES};
 
 /// First loopback port reserved for per-run egress proxies (matched by `firewall.nft`).
 pub const FIRST_PORT: u16 = 38_000;
@@ -29,14 +29,22 @@ pub const FIRST_PORT: u16 = 38_000;
 pub const LAST_PORT: u16 = 38_099;
 
 /// Maximum concurrent proxy connections per job run.
-const MOST_WORKERS: usize = 8;
+const MOST_TUNNELS: usize = 8;
+
+/// How many may be asking at once, which takes no word: any job can connect
+/// here, and must not fill the places of the run this is for.
+const MOST_ASKING: usize = 32;
 
 /// How many refusals of one run are kept, and how long each may be.
 const MOST_REFUSALS: usize = 20;
+
+/// How many sites of one run are kept each by name; the rest are counted
+/// together under [`door::OTHER_SITES`].
+const MOST_SITES: usize = 20;
 const LONGEST_REFUSAL: usize = 100;
 
 /// How long whoever connects has to say all of what it asks.
-const TO_ASK: Duration = Duration::from_secs(10);
+const TO_ASK: Duration = Duration::from_secs(2);
 
 /// Maximum HTTP request head size accepted from a job.
 const LONGEST_HEAD: usize = 64 * 1024;
@@ -47,27 +55,53 @@ const LONGEST_HEAD: usize = 64 * 1024;
 /// spoken to by another, which the firewall lets through to these ports.
 static HELD: Mutex<Vec<TcpListener>> = Mutex::new(Vec::new());
 
-/// Takes every port there is for jobs, and says how many could not be had.
-pub fn hold_ports() -> usize {
-    let mut held = HELD.lock().unwrap_or_else(PoisonError::into_inner);
-    held.extend((FIRST_PORT..=LAST_PORT).filter_map(|port| TcpListener::bind((Ipv4Addr::LOCALHOST, port)).ok()));
-    usize::from(LAST_PORT - FIRST_PORT) + 1 - held.len()
+/// How many that wait at a port are let go in one turn.
+const MOST_WAITING: usize = 256;
+
+/// Lets go whoever connected to a port that no run has: it was meant for
+/// no run, and would wait there, with what it sent, for the next.
+fn empty(listener: &TcpListener) {
+    for _ in 0..MOST_WAITING {
+        if listener.accept().is_err() {
+            break;
+        }
+    }
 }
 
-/// A port for one run, given back by [`RunningProxy::finish`].
+/// Takes every port there is for jobs, and says how many could not be had.
+/// They never wait for a connection: a port is asked whether there is one.
+pub fn hold_ports() -> usize {
+    let mut held = HELD.lock().unwrap_or_else(PoisonError::into_inner);
+    held.extend(
+        (FIRST_PORT..=LAST_PORT)
+            .filter_map(|port| TcpListener::bind((Ipv4Addr::LOCALHOST, port)).ok())
+            .filter(|listener| listener.set_nonblocking(true).is_ok()),
+    );
+    let missing = usize::from(LAST_PORT - FIRST_PORT) + 1 - held.len();
+    drop(held);
+    let emptied = thread::Builder::new().name("egress-ports".into()).spawn(|| {
+        loop {
+            thread::sleep(Duration::from_secs(1));
+            HELD.lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .iter()
+                .for_each(empty);
+        }
+    });
+    if let Err(why) = emptied {
+        eprintln!("pipeosd: the ports for jobs' sites are not emptied between runs: {why}");
+    }
+    missing
+}
+
+/// A port for one run, which goes back when its [`RunningProxy`] ends.
 pub fn a_port() -> Result<TcpListener, String> {
     let listener = HELD
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
         .pop()
         .ok_or("no port is free for the job to reach its sites through")?;
-    // whoever connected while no run had it was not meant for this one
-    if listener.set_nonblocking(true).is_ok() {
-        while listener.accept().is_ok() {}
-    }
-    listener
-        .set_nonblocking(false)
-        .map_err(|e| format!("the port for the job's sites cannot be used: {e}"))?;
+    empty(&listener);
     Ok(listener)
 }
 
@@ -95,8 +129,9 @@ pub struct RunningProxy {
     token: String,
     stop: Arc<AtomicBool>,
     state: Arc<Mutex<AuditState>>,
-    shared: Arc<Shared>,
-    accept_thread: Option<JoinHandle<TcpListener>>,
+    shared: Option<Arc<Shared>>,
+    accept_thread: Option<JoinHandle<()>>,
+    listener: Option<Arc<TcpListener>>,
 }
 
 #[derive(Default)]
@@ -115,6 +150,12 @@ impl AuditState {
     }
 
     fn record_allowed(&mut self, host: &str, sent: u64, received: u64) {
+        // with a site allowed as *.example.com there is no end of names
+        let host = if self.allowed.contains_key(host) || self.allowed.len() < MOST_SITES {
+            host
+        } else {
+            OTHER_SITES
+        };
         let entry = self.allowed.entry(host.into()).or_insert(HostTraffic {
             host: host.into(),
             requests: 0,
@@ -147,6 +188,27 @@ struct Shared {
     opened: AtomicU64,
     /// The run is over.
     over: AtomicBool,
+    asking: AtomicUsize,
+    tunnels: AtomicUsize,
+}
+
+/// One of a counted number of places, given up when dropped.
+struct Place<'a>(&'a AtomicUsize);
+
+impl<'a> Place<'a> {
+    fn take(taken: &'a AtomicUsize, most: usize) -> Option<Self> {
+        if taken.fetch_add(1, Ordering::SeqCst) < most {
+            return Some(Self(taken));
+        }
+        taken.fetch_sub(1, Ordering::SeqCst);
+        None
+    }
+}
+
+impl Drop for Place<'_> {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
 }
 
 impl Shared {
@@ -185,9 +247,15 @@ impl RunningProxy {
         deadline: Instant,
         test: TestOptions,
     ) -> Result<Self, String> {
+        // from here the port goes back whatever fails: `held` is dropped
+        let mut held = Self::holding(listener);
+        let listener = Arc::clone(held.listener.as_ref().ok_or("no port")?);
+        listener
+            .set_nonblocking(true)
+            .map_err(|e| format!("the port for the job's sites cannot be used: {e}"))?;
         let addr = listener
             .local_addr()
-            .map_err(|e| format!("the egress proxy address could not be read: {e}"))?;
+            .map_err(|e| format!("the port for the job's sites cannot be read: {e}"))?;
         let token = crypto::password::token().map_err(|e| e.to_string())?;
         let expected_proxy_auth = format!("Basic {}", base64_encode(format!("job:{token}").as_bytes()));
         let max_bytes = policy.max_bytes.unwrap_or(DEFAULT_EGRESS_MAX_BYTES);
@@ -203,22 +271,36 @@ impl RunningProxy {
             open: Mutex::default(),
             opened: AtomicU64::new(0),
             over: AtomicBool::new(false),
+            asking: AtomicUsize::new(0),
+            tunnels: AtomicUsize::new(0),
         });
         let stop = Arc::new(AtomicBool::new(false));
         let stop_loop = Arc::clone(&stop);
         let in_loop = Arc::clone(&shared);
         let accept_thread = thread::Builder::new()
             .name(format!("egress-{}", addr.port()))
-            .spawn(move || accept_loop(listener, stop_loop, in_loop))
-            .map_err(|e| format!("the egress proxy could not start: {e}"))?;
-        Ok(Self {
-            addr,
-            token,
-            stop,
-            state,
-            shared,
-            accept_thread: Some(accept_thread),
-        })
+            .spawn(move || accept_loop(&listener, &stop_loop, &in_loop))
+            .map_err(|e| format!("the job's way to its sites could not start: {e}"))?;
+        held.addr = addr;
+        held.token = token;
+        held.stop = stop;
+        held.state = state;
+        held.shared = Some(shared);
+        held.accept_thread = Some(accept_thread);
+        Ok(held)
+    }
+
+    /// With the port and nothing else yet.
+    fn holding(listener: TcpListener) -> Self {
+        Self {
+            addr: SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 0),
+            token: String::new(),
+            stop: Arc::default(),
+            state: Arc::default(),
+            shared: None,
+            accept_thread: None,
+            listener: Some(Arc::new(listener)),
+        }
     }
 
     /// Environment variables passed to the job process.
@@ -243,19 +325,21 @@ impl RunningProxy {
     }
 
     fn stop(&mut self) {
-        let Some(accepting) = self.accept_thread.take() else {
-            return;
-        };
         self.stop.store(true, Ordering::SeqCst);
-        // the run is over: nothing that is still open is waited for
-        self.shared.over.store(true, Ordering::SeqCst);
-        for streams in self.shared.open.lock().unwrap_or_else(PoisonError::into_inner).values() {
-            for stream in streams {
-                let _ = stream.shutdown(Shutdown::Both);
+        if let Some(shared) = &self.shared {
+            // the run is over: nothing that is still open is waited for
+            shared.over.store(true, Ordering::SeqCst);
+            for streams in shared.open.lock().unwrap_or_else(PoisonError::into_inner).values() {
+                for stream in streams {
+                    let _ = stream.shutdown(Shutdown::Both);
+                }
             }
         }
-        let _ = TcpStream::connect_timeout(&self.addr, Duration::from_millis(200));
-        if let Ok(listener) = accepting.join() {
+        if let Some(accepting) = self.accept_thread.take() {
+            let _ = accepting.join();
+        }
+        // nobody else has it once the thread is over, or was never started
+        if let Some(listener) = self.listener.take().and_then(Arc::into_inner) {
             give_back(listener);
         }
     }
@@ -268,38 +352,34 @@ impl Drop for RunningProxy {
     }
 }
 
-fn accept_loop(listener: TcpListener, stop: Arc<AtomicBool>, shared: Arc<Shared>) -> TcpListener {
-    let workers = Arc::new(Mutex::new(Vec::<JoinHandle<()>>::new()));
-    for incoming in listener.incoming() {
-        if stop.load(Ordering::SeqCst) {
-            break;
-        }
-        let Ok(stream) = incoming else {
+/// Answers whoever connects, until the run is over. The port is asked, not
+/// waited at, so that the end of the run needs nothing to arrive.
+fn accept_loop(listener: &TcpListener, stop: &AtomicBool, shared: &Arc<Shared>) {
+    let mut workers = Vec::<JoinHandle<()>>::new();
+    while !stop.load(Ordering::SeqCst) {
+        let Ok((stream, _)) = listener.accept() else {
+            thread::sleep(Duration::from_millis(5));
             continue;
         };
-        if Instant::now() >= shared.deadline {
-            let _ = write_http_error(&stream, 504, "Gateway Timeout", "the job ran out of time");
+        if stream.set_nonblocking(false).is_err() {
             continue;
         }
-        let mut list = workers.lock().unwrap_or_else(PoisonError::into_inner);
-        list.retain(|h| !h.is_finished());
-        if list.len() >= MOST_WORKERS {
-            let _ = write_http_error(&stream, 503, "Service Unavailable", "too many concurrent requests");
+        workers.retain(|worker| !worker.is_finished());
+        if Instant::now() >= shared.deadline || workers.len() >= MOST_ASKING + MOST_TUNNELS {
+            let _ = write_http_error(&stream, 503, "Service Unavailable", "not now");
             continue;
         }
-        let shared = Arc::clone(&shared);
-        if let Ok(handle) = thread::Builder::new()
+        let shared = Arc::clone(shared);
+        if let Ok(worker) = thread::Builder::new()
             .name("egress-worker".into())
             .spawn(move || handle_connection(stream, &shared))
         {
-            list.push(handle);
+            workers.push(worker);
         }
     }
-    let list = std::mem::take(&mut *workers.lock().unwrap_or_else(PoisonError::into_inner));
-    for handle in list {
-        let _ = handle.join();
+    for worker in workers {
+        let _ = worker.join();
     }
-    listener
 }
 
 struct ParsedHead {
@@ -421,6 +501,10 @@ impl Drop for Open<'_> {
 }
 
 fn handle_connection(mut stream: TcpStream, shared: &Shared) {
+    let Some(asking) = Place::take(&shared.asking, MOST_ASKING) else {
+        let _ = write_http_error(&stream, 503, "Service Unavailable", "too many are asking at once");
+        return;
+    };
     let open = Open(shared, shared.opened.fetch_add(1, Ordering::Relaxed));
     open.add(&stream);
     let until = shared.deadline.min(Instant::now() + TO_ASK);
@@ -432,13 +516,13 @@ fn handle_connection(mut stream: TcpStream, shared: &Shared) {
         }
     };
     if head.method.eq_ignore_ascii_case("CONNECT") {
-        handle_connect(stream, head, shared, &open);
+        handle_connect(stream, head, shared, &open, asking);
     } else {
         let _ = write_http_error(&stream, 405, "Method Not Allowed", "only CONNECT is answered here");
     }
 }
 
-fn handle_connect(mut job: TcpStream, head: ParsedHead, shared: &Shared, open: &Open<'_>) {
+fn handle_connect(mut job: TcpStream, head: ParsedHead, shared: &Shared, open: &Open<'_>, asking: Place<'_>) {
     let auth = header_value(&head.headers, "proxy-authorization").unwrap_or("");
     if !crypto::same_bytes(auth.as_bytes(), shared.expected_proxy_auth.as_bytes()) {
         let _ = write_http_response(
@@ -450,6 +534,12 @@ fn handle_connect(mut job: TcpStream, head: ParsedHead, shared: &Shared, open: &
         );
         return;
     }
+    // it has the run's word: from here it counts among the run's own
+    drop(asking);
+    let Some(_tunnel) = Place::take(&shared.tunnels, MOST_TUNNELS) else {
+        let _ = write_http_error(&job, 503, "Service Unavailable", "too many sites at once");
+        return;
+    };
     let Some((raw_host, raw_port)) = head.target.rsplit_once(':') else {
         let _ = write_http_error(&job, 400, "Bad Request", "CONNECT target needs host:port");
         return;
@@ -487,15 +577,18 @@ fn handle_connect(mut job: TcpStream, head: ParsedHead, shared: &Shared, open: &
     // The job's first message names the site it means to speak to, in the
     // clear. It must be the site the tunnel was asked for: at one address
     // there can be many sites, and only one of them was allowed.
-    let _ = job.set_read_timeout(Some(TO_ASK));
-    let first = match first_record(&mut job, head.leftover) {
+    let first = match first_record(&mut job, head.leftover, shared.deadline.min(Instant::now() + TO_ASK)) {
         Some(first) => first,
         None => {
             shared.record_blocked(format!("{host} (not TLS)"));
             return;
         }
     };
-    let named = server_name(&first[5..]);
+    let whole = 5 + usize::from(u16::from_be_bytes([first[3], first[4]]));
+    let Ok(named) = named_site(&first[5..whole]) else {
+        shared.record_blocked(format!("{host} (a hello that cannot be read whole)"));
+        return;
+    };
     let is_address = host.parse::<Ipv4Addr>().is_ok();
     if named.as_deref() != Some(host.as_str()) && !(is_address && named.is_none()) {
         shared.record_blocked(format!("{host} (another site was named inside)"));
@@ -785,7 +878,7 @@ pub fn is_allowed_ip(ip: IpAddr, private: bool, allow_loopback: bool) -> bool {
 
 /// Reads the first TLS record a job sends, which holds its hello: `had` and
 /// what more is needed. Nothing if it is not one, or does not come whole.
-fn first_record(job: &mut TcpStream, had: Vec<u8>) -> Option<Vec<u8>> {
+fn first_record(job: &mut TcpStream, had: Vec<u8>, until: Instant) -> Option<Vec<u8>> {
     let mut got = had;
     let mut chunk = [0u8; 4096];
     loop {
@@ -797,6 +890,10 @@ fn first_record(job: &mut TcpStream, had: Vec<u8>) -> Option<Vec<u8>> {
             if got.len() >= 5 + len {
                 return Some(got);
             }
+        }
+        let wait = until.saturating_duration_since(Instant::now());
+        if wait.is_zero() || job.set_read_timeout(Some(wait)).is_err() {
+            return None;
         }
         match job.read(&mut chunk) {
             Ok(0) | Err(_) => return None,
@@ -820,34 +917,45 @@ fn take_sized<'a>(from: &mut &'a [u8], size_bytes: usize) -> Option<&'a [u8]> {
 }
 
 /// The site a TLS client hello names (RFC 6066, section 3), in small
-/// letters. `hello` is what follows the record's five bytes. Nothing when
-/// it is not a client hello, or names no site.
-#[must_use]
-pub fn server_name(hello: &[u8]) -> Option<String> {
-    let mut rest = hello;
-    if take(&mut rest, 1)? != [0x01] {
-        return None;
+/// letters; none when it names none. `record` is what the first record
+/// holds, and the hello must be whole in it: of one that goes on in a
+/// second record the site would read a name that is not seen here. Refused
+/// too is a hello with a second, encrypted hello inside (ECH), whose name
+/// nobody on the way can read.
+fn named_site(record: &[u8]) -> Result<Option<String>, ()> {
+    let mut after = record;
+    if take(&mut after, 1).ok_or(())? != [0x01] {
+        return Err(());
     }
-    // its length, the version, the random number
-    take(&mut rest, 3 + 2 + 32)?;
-    take_sized(&mut rest, 1)?; // the session
-    take_sized(&mut rest, 2)?; // the cipher suites
-    take_sized(&mut rest, 1)?; // compression
-    let mut extensions = take_sized(&mut rest, 2)?;
+    let mut rest = take_sized(&mut after, 3).ok_or(())?;
+    if !after.is_empty() {
+        return Err(());
+    }
+    // the version, the random number
+    take(&mut rest, 2 + 32).ok_or(())?;
+    take_sized(&mut rest, 1).ok_or(())?; // the session
+    take_sized(&mut rest, 2).ok_or(())?; // the cipher suites
+    take_sized(&mut rest, 1).ok_or(())?; // compression
+    let mut extensions = take_sized(&mut rest, 2).ok_or(())?;
+    let mut named = None;
     while !extensions.is_empty() {
-        let kind = take(&mut extensions, 2)?;
-        let mut inside = take_sized(&mut extensions, 2)?;
-        if kind != [0, 0] {
-            continue;
+        let kind = take(&mut extensions, 2).ok_or(())?;
+        let mut inside = take_sized(&mut extensions, 2).ok_or(())?;
+        match kind {
+            [0xfe, 0x0d] => return Err(()),
+            [0, 0] if named.is_none() => {
+                let mut names = take_sized(&mut inside, 2).ok_or(())?;
+                if take(&mut names, 1).ok_or(())? != [0] {
+                    return Err(());
+                }
+                let name = take_sized(&mut names, 2).ok_or(())?;
+                named = Some(std::str::from_utf8(name).map_err(drop)?.to_ascii_lowercase());
+            }
+            [0, 0] => return Err(()),
+            _ => {}
         }
-        let mut names = take_sized(&mut inside, 2)?;
-        if take(&mut names, 1)? != [0] {
-            return None;
-        }
-        let name = take_sized(&mut names, 2)?;
-        return std::str::from_utf8(name).ok().map(str::to_ascii_lowercase);
     }
-    None
+    Ok(named)
 }
 
 /// Checks whether a TLS Handshake record payload begins with a TLS 1.3 `ServerHello`.
@@ -958,13 +1066,24 @@ mod tests {
     }
 
     #[test]
-    fn the_site_a_client_hello_names_is_read_and_a_cut_one_names_none() {
+    fn the_site_a_hello_names_is_read_only_from_a_hello_that_is_whole_and_open() {
         let hello = hello_for(Some("API.example"));
-        assert_eq!(server_name(&hello[5..]).as_deref(), Some("api.example"));
-        assert_eq!(server_name(&hello_for(None)[5..]), None);
+        assert_eq!(named_site(&hello[5..]), Ok(Some("api.example".into())));
+        assert_eq!(named_site(&hello_for(None)[5..]), Ok(None));
         for cut in 5..hello.len() - 1 {
-            assert_eq!(server_name(&hello[5..cut]), None, "cut at {cut}");
+            assert_eq!(named_site(&hello[5..cut]), Err(()), "cut at {cut}");
         }
+        // one that goes on in a second record, whose five bytes would be
+        // read here as part of the hello
+        let mut split = hello[5..40].to_vec();
+        split.extend([0x16, 3, 1, 0, 9]);
+        split.extend(&hello[40..]);
+        assert_eq!(named_site(&split), Err(()));
+        // an encrypted hello inside: the last extension made that kind
+        let mut hidden = hello_for(Some("api.example"));
+        let kind = hidden.len() - "api.example".len() - 9;
+        hidden[kind..kind + 2].copy_from_slice(&[0xfe, 0x0d]);
+        assert_eq!(named_site(&hidden[5..]), Err(()));
     }
 
     #[test]
