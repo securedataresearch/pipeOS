@@ -20,7 +20,6 @@ mod results;
 mod slots;
 mod state;
 mod updating;
-mod vault;
 mod watchdog;
 mod when;
 mod working;
@@ -57,7 +56,6 @@ struct Settings {
     working: working::Working,
     write_out_every: Duration,
     watchdog: Option<PathBuf>,
-    ca_bundle: PathBuf,
     egress_test: egress::TestOptions,
 }
 
@@ -109,7 +107,6 @@ fn parse_args(mut args: impl Iterator<Item = String>) -> Result<Option<Settings>
     let mut working_dir = None;
     let mut write_out_every = Duration::from_secs(3600);
     let mut watchdog = None;
-    let mut ca_bundle = PathBuf::from("/etc/ssl/certs/ca-certificates.crt");
     let mut egress_test = egress::TestOptions::default();
     let mut release_keys = PathBuf::from(release::signature::Keys::IN_THE_IMAGE);
     while let Some(arg) = args.next() {
@@ -126,7 +123,6 @@ fn parse_args(mut args: impl Iterator<Item = String>) -> Result<Option<Settings>
             "--boot-dir" => boot_dir = Some(PathBuf::from(value("--boot-dir")?)),
             "--working-dir" => working_dir = Some(PathBuf::from(value("--working-dir")?)),
             "--watchdog" => watchdog = Some(PathBuf::from(value("--watchdog")?)),
-            "--ca-bundle" => ca_bundle = PathBuf::from(value("--ca-bundle")?),
             "--egress-test-loopback" => egress_test.allow_loopback = true,
             "--egress-test-host" => {
                 let spec = value("--egress-test-host")?;
@@ -161,7 +157,6 @@ fn parse_args(mut args: impl Iterator<Item = String>) -> Result<Option<Settings>
         working: working::Working::new(&memory, &data_volume.join("working")),
         write_out_every,
         watchdog,
-        ca_bundle,
         egress_test,
         socket,
         allow_uid,
@@ -434,12 +429,7 @@ fn carry_out(request: &Request, settings: &Settings) -> Response {
             let done = with_jobs(job, settings, |data| match request {
                 Request::SetSchedule { when, .. } => jobs::set_schedule(data, job, when.as_ref()),
                 Request::SetTrusted { trusted, by, .. } => jobs::set_trusted(data, job, *trusted, by),
-                Request::SetEgress {
-                    hosts,
-                    secrets,
-                    max_bytes,
-                    ..
-                } => jobs::set_egress(data, job, hosts, secrets, *max_bytes),
+                Request::SetEgress { hosts, max_bytes, .. } => jobs::set_egress(data, job, hosts, *max_bytes),
                 Request::SetJobLan { allow_lan, by, .. } => jobs::set_allow_lan(data, job, *allow_lan, by),
                 Request::SetJobTls12 { allow_tls12, by, .. } => jobs::set_allow_tls12(data, job, *allow_tls12, by),
                 Request::Decide { run, approve, by, .. } => {
@@ -453,39 +443,8 @@ fn carry_out(request: &Request, settings: &Settings) -> Response {
                 Err(reason) => Response::Refused { reason },
             }
         }
-        Request::Secrets {} => {
-            match health::data_volume_is_mounted(&places(settings)).and_then(|()| vault::list(&settings.data_volume)) {
-                Ok(secrets) => Response::Secrets { secrets },
-                Err(reason) => Response::Refused { reason },
-            }
-        }
-        Request::SetSecret {
-            name,
-            host,
-            header,
-            bearer,
-            value,
-        } => match health::data_volume_is_mounted(&places(settings))
-            .and_then(|()| vault::set(&settings.data_volume, name, host, header, *bearer, value.text()))
-        {
-            Ok(()) => Response::SecretSaved { name: name.clone() },
-            Err(reason) => Response::Refused { reason },
-        },
-        Request::RemoveSecret { name } => match health::data_volume_is_mounted(&places(settings))
-            .and_then(|()| vault::remove(&settings.data_volume, name))
-        {
-            Ok(()) => Response::SecretSaved { name: name.clone() },
-            Err(reason) => Response::Refused { reason },
-        },
         Request::RunJob { job } => match with_jobs(job, settings, |data| {
-            jobs::run(
-                data,
-                job,
-                door::JOB_LIMIT,
-                &settings.working,
-                &settings.ca_bundle,
-                &settings.egress_test,
-            )
+            jobs::run(data, job, door::JOB_LIMIT, &settings.working, &settings.egress_test)
         }) {
             Ok(jobs::Ran { code, output }) => Response::JobRan { code, output },
             Err(reason) => Response::Refused { reason },

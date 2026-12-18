@@ -6,9 +6,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use door::{
-    Account, DEFAULT_EGRESS_MAX_BYTES, Decided, Decision, EgressSummary, Job, Request, Response, Role, SecretInfo, When,
-};
+use door::{Account, DEFAULT_EGRESS_MAX_BYTES, Decided, Decision, EgressSummary, Job, Request, Response, Role, When};
 
 use super::Web;
 use super::html::{esc, field, group, icon, page_link, problem, row};
@@ -55,11 +53,10 @@ struct JobDraft<'a> {
     name: &'a str,
     script: &'a str,
     when: Option<&'a When>,
-    secrets: &'a [SecretInfo],
 }
 
 impl Web {
-    pub(super) fn the_jobs(&self) -> Result<(Vec<Job>, PathBuf), String> {
+    fn the_jobs(&self) -> Result<(Vec<Job>, PathBuf), String> {
         match self.ask(&Request::Jobs {})? {
             Response::Jobs { jobs, results } => Ok((jobs, results.into())),
             _ => Err(NOT_AN_ANSWER.into()),
@@ -97,14 +94,12 @@ impl Web {
 
     /// One job to look at and change, or a new one.
     pub(super) fn one_job(&self, who: &Account, name: &str, why: &str) -> Result<Answer, String> {
-        let secrets = self.the_secrets()?;
         if name.is_empty() {
             let draft = JobDraft {
                 job: None,
                 name: "",
                 script: EXAMPLE,
                 when: None,
-                secrets: &secrets,
             };
             return Ok(self.job_form(who, &draft, why));
         }
@@ -121,13 +116,12 @@ impl Web {
             name,
             script: &script,
             when: job.when.as_ref(),
-            secrets: &secrets,
         };
         Ok(self.job_form(who, &draft, why))
     }
 
     fn job_form(&self, who: &Account, draft: &JobDraft<'_>, why: &str) -> Answer {
-        let (job, name, script, when, known_secrets) = (draft.job, draft.name, draft.script, draft.when, draft.secrets);
+        let (job, name, script, when) = (draft.job, draft.name, draft.script, draft.when);
         let fixed = if job.is_some() { "readonly" } else { "autofocus" };
         let more = format!(r#"autocapitalize="none" spellcheck="false" maxlength="63" {fixed}"#);
         let mut what = field("Name", "job", "text", name, &more);
@@ -161,7 +155,7 @@ impl Web {
         let egress = job.map(|j| &j.egress);
         let hosts_text = egress.map_or(String::new(), |e| e.hosts.join("\n"));
         let max_mb = egress.and_then(|e| e.max_bytes).unwrap_or(DEFAULT_EGRESS_MAX_BYTES) / (1024 * 1024);
-        let mut network = format!(
+        let network = format!(
             r#"<li><label class="entry"><span>Allowed sites (one per line)</span><textarea name="hosts" rows="4" spellcheck="false" autocapitalize="none" placeholder="api.anthropic.com">{}{}</textarea></label></li>"#,
             "\n",
             esc(&hosts_text)
@@ -172,15 +166,6 @@ impl Web {
             &max_mb.max(1).to_string(),
             r#"min="1" max="500""#,
         );
-        for secret in known_secrets {
-            let checked = egress.is_some_and(|e| e.secrets.iter().any(|s| s == &secret.name));
-            let on = if checked { " checked" } else { "" };
-            let sname = esc(&secret.name);
-            let shost = esc(&secret.host);
-            network += &format!(
-                r#"<li><label class="row"><span class="text"><b>Use secret {sname}</b><small>Sent only to {shost}</small></span><input type="checkbox" name="secret_{sname}"{on}></label></li>"#
-            );
-        }
         // the page puts this device's own zone in a new one
         let new = if when.is_none() { " data-zone" } else { "" };
         if job.is_none() {
@@ -199,7 +184,7 @@ impl Web {
                 group(
                     "Network",
                     &network,
-                    "Empty means this job cannot reach the network. Secrets are injected by the box and never given to the job."
+                    "With none, this job reaches nothing on the network."
                 ),
             );
         if let Some(job) = job {
@@ -209,7 +194,6 @@ impl Web {
     }
 
     pub(super) fn save_job(&self, who: &Account, asked: &Asked) -> Result<Answer, String> {
-        let known_secrets = self.the_secrets()?;
         let job = asked.typed("job").trim().to_lowercase();
         let script = asked.typed("script");
         let days: Vec<u8> = (0..7)
@@ -231,7 +215,6 @@ impl Web {
                     name: &job,
                     script,
                     when: None,
-                    secrets: &known_secrets,
                 };
                 return Ok(self.job_form(who, &draft, "that is not a time of day"));
             }
@@ -243,11 +226,6 @@ impl Web {
             .filter(|line| !line.is_empty())
             .map(str::to_ascii_lowercase)
             .collect();
-        let secrets: Vec<String> = known_secrets
-            .iter()
-            .filter(|s| !asked.typed(&format!("secret_{}", s.name)).is_empty())
-            .map(|s| s.name.clone())
-            .collect();
         let max_bytes = match asked.typed("max_mb").trim() {
             "" => None,
             raw => match raw.parse::<u64>() {
@@ -258,7 +236,6 @@ impl Web {
                         name: &job,
                         script,
                         when: when.as_ref(),
-                        secrets: &known_secrets,
                     };
                     return Ok(self.job_form(who, &draft, "the data limit must be between 1 and 500 MB"));
                 }
@@ -272,7 +249,6 @@ impl Web {
                 name: &job,
                 script,
                 when: when.as_ref(),
-                secrets: &known_secrets,
             };
             return Ok(self.job_form(who, &draft, &why));
         }
@@ -286,7 +262,6 @@ impl Web {
                 name: &job,
                 script,
                 when: when.as_ref(),
-                secrets: &known_secrets,
             };
             return Ok(self.job_form(who, &draft, &why));
         }
@@ -297,7 +272,6 @@ impl Web {
         let egress = Request::SetEgress {
             job: job.clone(),
             hosts,
-            secrets,
             max_bytes,
         };
         match self.ask(&egress) {
@@ -635,10 +609,7 @@ fn egress_rows(folder: &Path, one: &Left) -> String {
                 )
             })
             .collect();
-        let mut detail = sites.join(", ");
-        if !summary.secrets_used.is_empty() {
-            detail += &format!(" · Secrets used: {}", summary.secrets_used.join(", "));
-        }
+        let detail = sites.join(", ");
         out += &row(&icon("world", ""), "Network sent", &detail, "");
     }
     if !summary.blocked.is_empty() {

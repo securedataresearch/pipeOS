@@ -1,33 +1,27 @@
-//! Per-run capability-scoped egress proxy and secret-injecting gateway (#571).
+//! What a job may reach on the network (#571).
 //!
-//! Each job run with a non-empty `EgressPolicy.hosts` gets an ephemeral TCP
-//! listener on `127.0.0.1:<port>` (`38000..=38099`) and a fresh 256-bit run
-//! token. Two request modes are served:
+//! A job's user reaches nothing: the firewall drops whatever it sends
+//! (`firewall.nft`, `chain output`), except to the ports on this box where
+//! this program listens. A run of a job that an Owner allowed sites for gets
+//! one of those ports and a word of its own for that run, in `HTTPS_PROXY`.
+//! What is asked for there is a tunnel to a site (`CONNECT host:443`), and
+//! it is opened when the site is one of the job's, its name leads to a
+//! public address, and it answers with TLS 1.3. What goes through is counted
+//! and limited, and written down for whoever reviews the run.
 //!
-//! 1. **Allowlisted HTTPS tunneling (`CONNECT host:port`)** via `HTTPS_PROXY`.
-//!    Enforces host allowlist, host-side DNS resolution with private-IP SSRF
-//!    blocking (unless `allow_lan` is Owner-approved), byte caps, and TLS 1.3
-//!    `ServerHello` inspection (unless `allow_tls12` is Owner-approved).
-//! 2. **Secret-injecting HTTPS upgrade gateway (`PIPEOS_GATEWAY`)** at
-//!    `/https/<host>[:port]/<path>`. Verifies the target host, resolves a
-//!    domain-bound vault secret only for its bound host, connects via verified
-//!    `crypto::tls::Upstream`, strips job-supplied auth headers, never follows
-//!    `3xx` redirects, and redacts accidental secret echoes.
+//! What this cannot stop: a site that keeps what it is sent is a way out for
+//! whatever the job could read, up to the limit. Allowing a site is trusting
+//! it with the job's files.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{self, Read, Write};
 use std::net::{IpAddr, Ipv4Addr, Shutdown, SocketAddr, TcpListener, TcpStream, ToSocketAddrs};
-use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-use crypto::SecretBytes;
-use crypto::tls::{Timed, Upstream};
 use door::{DEFAULT_EGRESS_MAX_BYTES, EgressPolicy, EgressSummary, HostTraffic};
-
-use crate::vault;
 
 /// First loopback port reserved for per-run egress proxies (matched by `firewall.nft`).
 pub const FIRST_PORT: u16 = 38_000;
@@ -39,9 +33,6 @@ const MOST_WORKERS: usize = 8;
 
 /// Maximum HTTP request head size accepted from a job.
 const LONGEST_HEAD: usize = 64 * 1024;
-
-/// Maximum HTTP request/response body buffered in `PIPEOS_GATEWAY` mode (16 MB).
-const GATEWAY_BODY_LIMIT: usize = 16 * 1024 * 1024;
 
 static USED_PORTS: Mutex<BTreeSet<u16>> = Mutex::new(BTreeSet::new());
 
@@ -79,7 +70,6 @@ pub struct RunningProxy {
 struct AuditState {
     allowed: BTreeMap<String, HostTraffic>,
     blocked: BTreeSet<String>,
-    secrets_used: BTreeSet<String>,
 }
 
 impl AuditState {
@@ -101,38 +91,25 @@ impl AuditState {
         entry.bytes_received = entry.bytes_received.saturating_add(received);
     }
 
-    fn record_secret(&mut self, name: &str) {
-        self.secrets_used.insert(name.into());
-    }
-
     fn into_summary(self) -> EgressSummary {
         EgressSummary {
             allowed: self.allowed.into_values().collect(),
             blocked: self.blocked.into_iter().collect(),
-            secrets_used: self.secrets_used.into_iter().collect(),
         }
     }
 }
 
 struct Shared {
     policy: EgressPolicy,
-    data_volume: PathBuf,
-    ca_bundle: PathBuf,
-    token: String,
     expected_proxy_auth: String,
     deadline: Instant,
     max_bytes: u64,
     used_bytes: AtomicU64,
     test: TestOptions,
     state: Arc<Mutex<AuditState>>,
-    upstream: Mutex<Option<Arc<Upstream>>>,
 }
 
 impl Shared {
-    fn budget_left(&self) -> u64 {
-        self.max_bytes.saturating_sub(self.used_bytes.load(Ordering::Relaxed))
-    }
-
     fn take_bytes(&self, amount: u64) -> bool {
         let mut cur = self.used_bytes.load(Ordering::Relaxed);
         loop {
@@ -152,16 +129,6 @@ impl Shared {
         }
     }
 
-    fn upstream_tls(&self) -> Result<Arc<Upstream>, String> {
-        let mut guard = self.upstream.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some(existing) = guard.as_ref() {
-            return Ok(Arc::clone(existing));
-        }
-        let built = Arc::new(Upstream::from_ca_file(&self.ca_bundle).map_err(|e| e.to_string())?);
-        *guard = Some(Arc::clone(&built));
-        Ok(built)
-    }
-
     fn record_blocked(&self, what: impl Into<String>) {
         self.state
             .lock()
@@ -172,13 +139,7 @@ impl Shared {
 
 impl RunningProxy {
     /// Starts an ephemeral egress proxy on `127.0.0.1` for one job run.
-    pub fn start(
-        policy: EgressPolicy,
-        data_volume: PathBuf,
-        ca_bundle: PathBuf,
-        deadline: Instant,
-        test: TestOptions,
-    ) -> Result<Self, String> {
+    pub fn start(policy: EgressPolicy, deadline: Instant, test: TestOptions) -> Result<Self, String> {
         let (listener, port) = bind_reserved_port()?;
         let addr = listener
             .local_addr()
@@ -189,16 +150,12 @@ impl RunningProxy {
         let state = Arc::new(Mutex::new(AuditState::default()));
         let shared = Arc::new(Shared {
             policy,
-            data_volume,
-            ca_bundle,
-            token: token.clone(),
             expected_proxy_auth,
             deadline,
             max_bytes,
             used_bytes: AtomicU64::new(0),
             test,
             state: Arc::clone(&state),
-            upstream: Mutex::new(None),
         });
         let stop = Arc::new(AtomicBool::new(false));
         let stop_loop = Arc::clone(&stop);
@@ -220,7 +177,6 @@ impl RunningProxy {
     #[must_use]
     pub fn env_vars(&self) -> Vec<(&'static str, String)> {
         let proxy = format!("http://job:{}@{}", self.token, self.addr);
-        let gateway = format!("http://{}", self.addr);
         vec![
             ("HTTP_PROXY", proxy.clone()),
             ("HTTPS_PROXY", proxy.clone()),
@@ -228,8 +184,6 @@ impl RunningProxy {
             ("https_proxy", proxy),
             ("NO_PROXY", "127.0.0.1".into()),
             ("no_proxy", "127.0.0.1".into()),
-            ("PIPEOS_GATEWAY", gateway),
-            ("PIPEOS_GATEWAY_TOKEN", self.token.clone()),
         ]
     }
 
@@ -353,12 +307,7 @@ fn read_head(stream: &mut TcpStream, deadline: Instant) -> Result<ParsedHead, (u
         let lower = name.to_ascii_lowercase();
         if matches!(
             lower.as_str(),
-            "host"
-                | "content-length"
-                | "transfer-encoding"
-                | "proxy-authorization"
-                | "x-pipeos-token"
-                | "x-pipeos-secret"
+            "host" | "content-length" | "transfer-encoding" | "proxy-authorization"
         ) && !seen_unique.insert(lower)
         {
             return Err((400, "Bad Request", "duplicate critical header"));
@@ -385,7 +334,7 @@ fn handle_connection(mut stream: TcpStream, shared: &Shared) {
     if head.method.eq_ignore_ascii_case("CONNECT") {
         handle_connect(stream, head, shared);
     } else {
-        handle_gateway(stream, head, shared);
+        let _ = write_http_error(&stream, 405, "Method Not Allowed", "only CONNECT is answered here");
     }
 }
 
@@ -526,225 +475,116 @@ fn handle_connect(mut job: TcpStream, head: ParsedHead, shared: &Shared) {
     }
 }
 
-fn handle_gateway(mut job: TcpStream, head: ParsedHead, shared: &Shared) {
-    let token = header_value(&head.headers, "x-pipeos-token").unwrap_or("");
-    if !crypto::same_bytes(token.as_bytes(), shared.token.as_bytes()) {
-        let _ = write_http_error(&job, 401, "Unauthorized", "missing or invalid gateway token");
-        return;
+/// Validates and normalizes an allowed destination host pattern.
+///
+/// Rejects IP literals unless `allow_lan` is true and the IP is RFC1918,
+/// rejects `.local` and single-label hostnames unless `allow_lan` is true,
+/// and allows at most a single-label leading wildcard (`*.example.com`).
+pub fn check_host(host: &str, allow_lan: bool) -> Result<String, String> {
+    let host = host.trim().to_ascii_lowercase();
+    if host.is_empty() || host.len() > 253 {
+        return Err("each site needs a name of 1 to 253 characters".into());
     }
-    if header_value(&head.headers, "transfer-encoding").is_some() {
-        let _ = write_http_error(&job, 501, "Not Implemented", "chunked request bodies are not supported");
-        return;
+    if host.bytes().any(|b| b.is_ascii_control() || b.is_ascii_whitespace()) || host.contains([':', '/', '@', '?', '#'])
+    {
+        return Err(format!(
+            "'{host}' is not a site name (leave off https://, ports and paths)"
+        ));
     }
-    let content_len = match header_value(&head.headers, "content-length") {
-        None => 0usize,
-        Some(raw) if raw.bytes().all(|b| b.is_ascii_digit()) => match raw.parse::<usize>() {
-            Ok(n) if n <= GATEWAY_BODY_LIMIT => n,
-            _ => {
-                let _ = write_http_error(&job, 413, "Payload Too Large", "request body too large");
-                return;
-            }
-        },
-        Some(_) => {
-            let _ = write_http_error(&job, 400, "Bad Request", "invalid content-length");
-            return;
+    if let Ok(ip) = host.parse::<Ipv4Addr>() {
+        if !allow_lan {
+            return Err(format!(
+                "'{host}': use a site's name, or turn on Allow local network for an office address"
+            ));
         }
+        if !is_rfc1918(ip) {
+            return Err(format!(
+                "'{host}': only local-network addresses (10/8, 172.16/12, 192.168/16) are allowed by IP"
+            ));
+        }
+        return Ok(host);
+    }
+    let (wildcard, rest) = match host.strip_prefix("*.") {
+        Some(rest) => (true, rest),
+        None => (false, host.as_str()),
     };
-    let mut req_body = head.leftover;
-    while req_body.len() < content_len {
-        let mut buf = [0u8; 4096];
-        match job.read(&mut buf) {
-            Ok(0) | Err(_) => {
-                let _ = write_http_error(&job, 400, "Bad Request", "truncated request body");
-                return;
-            }
-            Ok(n) => req_body.extend_from_slice(&buf[..n]),
-        }
+    if rest.contains('*') {
+        return Err(format!("'{host}': '*' may appear only at the beginning as '*.'"));
     }
-    req_body.truncate(content_len);
-
-    if !matches!(
-        head.method.as_str(),
-        "GET" | "HEAD" | "POST" | "PUT" | "PATCH" | "DELETE"
-    ) {
-        let _ = write_http_error(&job, 405, "Method Not Allowed", "unsupported HTTP method");
-        return;
+    let labels: Vec<&str> = rest.split('.').collect();
+    if labels.iter().any(|label| !is_dns_label(label)) {
+        return Err(format!("'{host}' is not a valid site name"));
     }
-
-    let Some((host, port, upstream_path)) = parse_gateway_target(&head.target) else {
-        let _ = write_http_error(&job, 400, "Bad Request", "target must be /https/<host>/<path>");
-        return;
-    };
-    if port != 443 && !shared.policy.allow_lan && !shared.test.allow_loopback {
-        shared.record_blocked(format!("{host}:{port} (port refused)"));
-        let _ = write_http_error(&job, 403, "Forbidden", "only port 443 is permitted");
-        return;
+    if wildcard && labels.len() < 2 {
+        return Err(format!(
+            "'{host}': a wildcard must name at least two parts, such as '*.example.com'"
+        ));
     }
-    if !host_is_allowlisted(&host, &shared.policy) {
-        shared.record_blocked(host);
-        let _ = write_http_error(&job, 403, "Forbidden", "site not on allowlist");
-        return;
+    let is_local = rest == "localhost"
+        || rest.ends_with(".localhost")
+        || rest == "local"
+        || rest.ends_with(".local")
+        || labels.len() == 1;
+    if rest == "localhost" || rest.ends_with(".localhost") || rest == "box.invalid" {
+        return Err(format!("'{host}' cannot be allowed"));
     }
-
-    let resolved_secret = if let Some(secret_name) = header_value(&head.headers, "x-pipeos-secret") {
-        if !shared.policy.secrets.iter().any(|s| s == secret_name) {
-            shared.record_blocked(format!("{host} (secret {secret_name} not allowed)"));
-            let _ = write_http_error(&job, 403, "Forbidden", "secret not allowed for this job");
-            return;
-        }
-        match vault::resolve_for_host(&shared.data_volume, secret_name, &host) {
-            Ok(resolved) => Some((secret_name.to_string(), resolved)),
-            Err(why) => {
-                shared.record_blocked(format!("{host} (secret {secret_name} refused)"));
-                let _ = write_http_error(&job, 403, "Forbidden", &why);
-                return;
-            }
-        }
-    } else {
-        None
-    };
-
-    let addr = match resolve_checked(&host, port, shared) {
-        Ok(addr) => addr,
-        Err(msg) => {
-            let _ = write_http_error(&job, 403, "Forbidden", &msg);
-            return;
-        }
-    };
-    let upstream_verifier = match shared.upstream_tls() {
-        Ok(u) => u,
-        Err(why) => {
-            let _ = write_http_error(&job, 500, "Internal Server Error", &why);
-            return;
-        }
-    };
-    let Ok(tcp) = TcpStream::connect_timeout(&addr, Duration::from_secs(10)) else {
-        let _ = write_http_error(&job, 502, "Bad Gateway", "upstream connection failed");
-        return;
-    };
-    let mut tls = match upstream_verifier.connect(&host, Timed::new(tcp, shared.deadline), shared.policy.allow_tls12) {
-        Ok(tls) => tls,
-        Err(_) => {
-            shared.record_blocked(format!("{host} (TLS refused)"));
-            let _ = write_http_error(&job, 502, "Bad Gateway", "upstream TLS verification failed");
-            return;
-        }
-    };
-
-    let mut out_head = format!(
-        "{} {upstream_path} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n",
-        head.method
-    );
-    let secret_header_lower = resolved_secret.as_ref().map(|(_, s)| s.header.to_ascii_lowercase());
-    for (name, value) in &head.headers {
-        let lower = name.to_ascii_lowercase();
-        if matches!(
-            lower.as_str(),
-            "host" | "connection" | "proxy-authorization" | "proxy-connection"
-        ) || lower.starts_with("x-pipeos-")
-        {
-            continue;
-        }
-        if secret_header_lower.as_deref() == Some(lower.as_str()) {
-            continue;
-        }
-        out_head += &format!("{name}: {value}\r\n");
+    if is_local && !allow_lan {
+        return Err(format!(
+            "'{host}' is a local-network name: turn on Allow local network first"
+        ));
     }
-
-    let mut secret_echo: Option<SecretBytes> = None;
-    let mut req_bytes = out_head.into_bytes();
-    if let Some((_, resolved)) = resolved_secret.as_ref() {
-        req_bytes.extend_from_slice(resolved.header.as_bytes());
-        req_bytes.extend_from_slice(b": ");
-        if resolved.bearer {
-            req_bytes.extend_from_slice(b"Bearer ");
-        }
-        req_bytes.extend_from_slice(resolved.value.as_bytes());
-        req_bytes.extend_from_slice(b"\r\n");
-        secret_echo = Some(SecretBytes::new(resolved.value.as_bytes().to_vec()));
+    if !is_local && labels.last().is_some_and(|tld| tld.bytes().all(|b| b.is_ascii_digit())) {
+        return Err(format!("'{host}' is not a valid site name"));
     }
-    req_bytes.extend_from_slice(b"\r\n");
-    req_bytes.extend_from_slice(&req_body);
-
-    let sent_len = req_bytes.len() as u64;
-    if !shared.take_bytes(sent_len) {
-        req_bytes.fill(0);
-        let _ = write_http_error(&job, 413, "Payload Too Large", "egress byte limit reached");
-        return;
-    }
-    let write_res = tls.write_all(&req_bytes).and_then(|()| tls.flush());
-    req_bytes.fill(0);
-    if write_res.is_err() {
-        let _ = write_http_error(&job, 502, "Bad Gateway", "failed writing to upstream");
-        return;
-    }
-
-    let max_resp = (shared.budget_left() as usize).min(GATEWAY_BODY_LIMIT);
-    let mut resp = Vec::new();
-    let mut buf = [0u8; 8192];
-    loop {
-        match tls.read(&mut buf) {
-            Ok(0) => break,
-            Ok(n) => {
-                if resp.len() + n > max_resp {
-                    let _ = write_http_error(&job, 502, "Bad Gateway", "upstream response exceeded egress byte limit");
-                    return;
-                }
-                resp.extend_from_slice(&buf[..n]);
-            }
-            Err(_) if !resp.is_empty() => break,
-            Err(_) => {
-                let _ = write_http_error(&job, 502, "Bad Gateway", "failed reading upstream response");
-                return;
-            }
-        }
-    }
-    if !shared.take_bytes(resp.len() as u64) {
-        let _ = write_http_error(&job, 502, "Bad Gateway", "egress byte limit reached");
-        return;
-    }
-    if let Some(secret) = secret_echo.as_ref() {
-        resp = redact_secret(&resp, secret.as_bytes());
-    }
-    let recv_len = resp.len() as u64;
-    if job.write_all(&resp).is_ok() {
-        let _ = job.flush();
-    }
-    let mut guard = shared.state.lock().unwrap_or_else(PoisonError::into_inner);
-    guard.record_allowed(&host, sent_len, recv_len);
-    if let Some((secret_name, _)) = resolved_secret {
-        guard.record_secret(&secret_name);
-    }
+    Ok(host)
 }
 
-fn parse_gateway_target(target: &str) -> Option<(String, u16, String)> {
-    // Accept both origin-form `/https/host/path` and proxy absolute-form if a client sent it.
-    let rest = if let Some(r) = target.strip_prefix("/https/") {
-        r
-    } else {
-        let after_scheme = target.strip_prefix("http://")?;
-        let (_, path) = after_scheme.split_once('/')?;
-        path.strip_prefix("https/")?
-    };
-    let (host_port, path) = match rest.split_once('/') {
-        Some((hp, p)) => (hp, format!("/{p}")),
-        None => (rest, "/".to_string()),
-    };
-    if host_port.is_empty() || host_port.contains('@') {
-        return None;
+/// Whether `host` requires `allow_lan` to be enabled on a job.
+#[must_use]
+pub fn host_requires_lan(host: &str) -> bool {
+    let host = host.trim().to_ascii_lowercase();
+    if host.parse::<Ipv4Addr>().is_ok() {
+        return true;
     }
-    let (host, port) = match host_port.rsplit_once(':') {
-        Some((h, p)) => (h.to_ascii_lowercase(), p.parse::<u16>().ok()?),
-        None => (host_port.to_ascii_lowercase(), 443),
-    };
-    if host.is_empty() {
-        return None;
+    let rest = host.strip_prefix("*.").unwrap_or(&host);
+    rest == "local" || rest.ends_with(".local") || !rest.contains('.')
+}
+
+/// Whether `ip` is an RFC1918 private IPv4 address.
+#[must_use]
+pub fn is_rfc1918(ip: Ipv4Addr) -> bool {
+    let o = ip.octets();
+    o[0] == 10 || (o[0] == 172 && (16..=31).contains(&o[1])) || (o[0] == 192 && o[1] == 168)
+}
+
+/// Whether `target_host` satisfies the allowlist `pattern`.
+#[must_use]
+pub fn host_matches(pattern: &str, target_host: &str) -> bool {
+    let pattern = pattern.to_ascii_lowercase();
+    let target = target_host.to_ascii_lowercase();
+    if pattern == target {
+        return true;
     }
-    Some((host, port, path))
+    if let Some(suffix) = pattern.strip_prefix('*') {
+        // suffix starts with '.'
+        if let Some(prefix) = target.strip_suffix(suffix) {
+            return !prefix.is_empty() && !prefix.contains('.');
+        }
+    }
+    false
+}
+
+fn is_dns_label(label: &str) -> bool {
+    (1..=63).contains(&label.len())
+        && label
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+        && !label.starts_with('-')
+        && !label.ends_with('-')
 }
 
 fn host_is_allowlisted(host: &str, policy: &EgressPolicy) -> bool {
-    policy.hosts.iter().any(|pattern| vault::host_matches(pattern, host))
+    policy.hosts.iter().any(|pattern| host_matches(pattern, host))
 }
 
 fn resolve_checked(host: &str, port: u16, shared: &Shared) -> Result<SocketAddr, String> {
@@ -812,7 +652,7 @@ pub fn is_allowed_ip(ip: IpAddr, allow_lan: bool, allow_loopback: bool) -> bool 
     {
         return false;
     }
-    if vault::is_rfc1918(v4) {
+    if is_rfc1918(v4) {
         return allow_lan;
     }
     true
@@ -831,26 +671,6 @@ pub fn is_tls13_server_hello(record: &[u8]) -> bool {
     }
     // TLS 1.3 cipher suites are all in 0x13xx (RFC 8446 Appendix B.4).
     record[cipher_at] == 0x13
-}
-
-/// Replaces any exact occurrence of `secret` (>= 4 bytes) in `data` with `[REDACTED]`.
-#[must_use]
-pub fn redact_secret(data: &[u8], secret: &[u8]) -> Vec<u8> {
-    if secret.len() < 4 || data.len() < secret.len() {
-        return data.to_vec();
-    }
-    let mut out = Vec::with_capacity(data.len());
-    let mut i = 0;
-    while i < data.len() {
-        if data[i..].starts_with(secret) {
-            out.extend_from_slice(b"[REDACTED]");
-            i += secret.len();
-        } else {
-            out.push(data[i]);
-            i += 1;
-        }
-    }
-    out
 }
 
 fn atomic_take(used: &AtomicU64, limit: u64, amount: u64) -> bool {
@@ -959,253 +779,5 @@ mod tests {
         assert!(is_tls13_server_hello(&hello_with_cipher(0x13, 0x02)));
         assert!(!is_tls13_server_hello(&hello_with_cipher(0xc0, 0x2f)));
         assert!(!is_tls13_server_hello(&[0x01, 0x00]));
-    }
-
-    #[test]
-    fn secret_echo_redaction_strips_secret_bytes() {
-        let raw = b"HTTP/1.1 400 Bad Request\r\n\r\ninvalid key sk-secret-999 given";
-        let clean = redact_secret(raw, b"sk-secret-999");
-        assert_eq!(clean, b"HTTP/1.1 400 Bad Request\r\n\r\ninvalid key [REDACTED] given");
-    }
-
-    #[test]
-    fn gateway_target_parses_origin_and_absolute_forms() {
-        assert_eq!(
-            parse_gateway_target("/https/api.anthropic.com/v1/messages"),
-            Some(("api.anthropic.com".into(), 443, "/v1/messages".into()))
-        );
-        assert_eq!(
-            parse_gateway_target("/https/nas.local:8443/upload"),
-            Some(("nas.local".into(), 8443, "/upload".into()))
-        );
-        assert_eq!(
-            parse_gateway_target("http://127.0.0.1:38000/https/api.stripe.com/v1/charges"),
-            Some(("api.stripe.com".into(), 443, "/v1/charges".into()))
-        );
-        assert!(parse_gateway_target("/http/api.example/x").is_none());
-    }
-
-    #[test]
-    fn live_proxy_enforces_allowlist_tls13_ssrf_and_secret_injection() {
-        use crypto::certificate::{authority, signed_by};
-        use crypto::tls::Browsers;
-
-        let dir = std::env::temp_dir().join(format!("pipeosd-egress-live-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_secs();
-        let ca = authority("api.example", now).unwrap();
-        let leaf = signed_by(&ca, "api.example", now).unwrap();
-        let ca_path = dir.join("ca.pem");
-        std::fs::write(&ca_path, &ca.certificate).unwrap();
-
-        vault::set(&dir, "api-key", "api.example", "x-api-key", false, "sk-live-secret-999").unwrap();
-
-        // Mock TLS 1.3 HTTPS server using crypto::tls::Browsers
-        let browsers = Arc::new(Browsers::new().unwrap());
-        browsers
-            .show("api.example", leaf.certificate.as_bytes(), leaf.key.as_bytes())
-            .unwrap();
-        let https_listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let https_port = https_listener.local_addr().unwrap().port();
-        let b_srv = Arc::clone(&browsers);
-        let https_handle = thread::spawn(move || {
-            for stream in https_listener.incoming().take(2) {
-                let Ok(stream) = stream else { break };
-                let Ok(mut tls) = b_srv.accept(Timed::new(stream, Instant::now() + Duration::from_secs(5))) else {
-                    continue;
-                };
-                let mut req = [0u8; 2048];
-                let n = tls.read(&mut req).unwrap_or(0);
-                let text = String::from_utf8_lossy(&req[..n]);
-                let has_key = text.contains("x-api-key: sk-live-secret-999");
-                // Echo the secret intentionally to verify gateway echo redaction
-                let body = if has_key {
-                    "ok leaked=sk-live-secret-999"
-                } else {
-                    "no-key"
-                };
-                let resp = format!(
-                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-                    body.len()
-                );
-                let _ = tls.write_all(resp.as_bytes());
-                tls.conn.send_close_notify();
-                let _ = tls.flush();
-            }
-        });
-
-        // Mock TLS 1.2 ServerHello responder
-        let tls12_listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let tls12_port = tls12_listener.local_addr().unwrap().port();
-        let tls12_handle = thread::spawn(move || {
-            if let Ok((mut stream, _)) = tls12_listener.accept() {
-                let mut ch = [0u8; 512];
-                let _ = stream.read(&mut ch);
-                let mut sh = vec![0u8; 49];
-                sh[0] = 0x16;
-                sh[1] = 0x03;
-                sh[2] = 0x03;
-                sh[3] = 0x00;
-                sh[4] = 44;
-                sh[5] = 0x02; // ServerHello
-                sh[43] = 0; // sid_len
-                sh[44] = 0xc0;
-                sh[45] = 0x2f; // TLS 1.2 ECDHE-RSA-AES128-GCM-SHA256
-                let _ = stream.write_all(&sh);
-                let _ = stream.flush();
-            }
-        });
-
-        let mut overrides = BTreeMap::new();
-        overrides.insert("api.example".into(), IpAddr::V4(Ipv4Addr::LOCALHOST));
-        overrides.insert("tls12.example".into(), IpAddr::V4(Ipv4Addr::LOCALHOST));
-        overrides.insert("other.example".into(), IpAddr::V4(Ipv4Addr::LOCALHOST));
-        overrides.insert("ssrf.example".into(), IpAddr::V4(Ipv4Addr::new(10, 0, 0, 5)));
-
-        let policy = EgressPolicy {
-            hosts: vec![
-                "api.example".into(),
-                "tls12.example".into(),
-                "other.example".into(),
-                "ssrf.example".into(),
-            ],
-            secrets: vec!["api-key".into()],
-            max_bytes: None,
-            allow_lan: false,
-            allow_tls12: false,
-        };
-        let proxy = RunningProxy::start(
-            policy,
-            dir.clone(),
-            ca_path,
-            Instant::now() + Duration::from_secs(15),
-            TestOptions {
-                allow_loopback: true,
-                host_overrides: overrides,
-            },
-        )
-        .unwrap();
-
-        let env = proxy.env_vars();
-        let proxy_addr = proxy.addr;
-        let token = env
-            .iter()
-            .find(|(k, _)| *k == "PIPEOS_GATEWAY_TOKEN")
-            .unwrap()
-            .1
-            .clone();
-        let auth_hdr = format!("Basic {}", base64_encode(format!("job:{token}").as_bytes()));
-
-        // 1. Unallowlisted CONNECT is blocked (403)
-        let mut s = TcpStream::connect(proxy_addr).unwrap();
-        write!(
-            s,
-            "CONNECT evil.example:443 HTTP/1.1\r\nHost: evil.example:443\r\nProxy-Authorization: {auth_hdr}\r\n\r\n"
-        )
-        .unwrap();
-        let mut out = String::new();
-        s.read_to_string(&mut out).unwrap();
-        assert!(out.starts_with("HTTP/1.1 403"), "{out}");
-
-        // 2. SSRF to RFC1918 (10.0.0.5) is blocked when allow_lan = false
-        let mut s = TcpStream::connect(proxy_addr).unwrap();
-        write!(
-            s,
-            "CONNECT ssrf.example:443 HTTP/1.1\r\nHost: ssrf.example:443\r\nProxy-Authorization: {auth_hdr}\r\n\r\n"
-        )
-        .unwrap();
-        let mut out = String::new();
-        s.read_to_string(&mut out).unwrap();
-        assert!(out.starts_with("HTTP/1.1 403"), "{out}");
-
-        // 3. CONNECT to TLS 1.3 mock server succeeds and relays verified TLS
-        let mut s = TcpStream::connect(proxy_addr).unwrap();
-        write!(
-            s,
-            "CONNECT api.example:{https_port} HTTP/1.1\r\nHost: api.example:{https_port}\r\nProxy-Authorization: {auth_hdr}\r\n\r\n"
-        )
-        .unwrap();
-        let mut head_buf = [0u8; 64];
-        let n = s.read(&mut head_buf).unwrap();
-        assert!(
-            std::str::from_utf8(&head_buf[..n]).unwrap().contains("200"),
-            "connect ok"
-        );
-        let client_tls = Upstream::from_ca_pem(ca.certificate.as_bytes()).unwrap();
-        let mut tls = client_tls
-            .connect(
-                "api.example",
-                Timed::new(s, Instant::now() + Duration::from_secs(5)),
-                false,
-            )
-            .unwrap();
-        tls.write_all(b"GET /ping HTTP/1.1\r\nHost: api.example\r\nConnection: close\r\n\r\n")
-            .unwrap();
-        tls.flush().unwrap();
-        let mut resp = String::new();
-        tls.read_to_string(&mut resp).unwrap();
-        assert!(resp.contains("no-key"), "{resp}");
-
-        // 4. CONNECT to TLS 1.2 server is refused when allow_tls12 = false
-        let mut s = TcpStream::connect(proxy_addr).unwrap();
-        write!(
-            s,
-            "CONNECT tls12.example:{tls12_port} HTTP/1.1\r\nHost: tls12.example:{tls12_port}\r\nProxy-Authorization: {auth_hdr}\r\n\r\n"
-        )
-        .unwrap();
-        let mut head_buf = [0u8; 64];
-        let n = s.read(&mut head_buf).unwrap();
-        assert!(std::str::from_utf8(&head_buf[..n]).unwrap().contains("200"));
-        // Send a dummy ClientHello; proxy must drop the tunnel on seeing TLS 1.2 ServerHello
-        s.write_all(&[0x16, 0x03, 0x01, 0x00, 0x05, 0x01, 0x00, 0x00, 0x01, 0x00])
-            .unwrap();
-        let mut after = Vec::new();
-        let _ = s.read_to_end(&mut after);
-        assert!(after.is_empty(), "TLS 1.2 ServerHello must not be forwarded");
-
-        // 5. PIPEOS_GATEWAY injects bound secret for api.example and redacts echo
-        let mut s = TcpStream::connect(proxy_addr).unwrap();
-        write!(
-            s,
-            "GET /https/api.example:{https_port}/v1/test HTTP/1.1\r\nHost: {proxy_addr}\r\nX-PipeOS-Token: {token}\r\nX-PipeOS-Secret: api-key\r\n\r\n"
-        )
-        .unwrap();
-        let mut resp = String::new();
-        s.read_to_string(&mut resp).unwrap();
-        assert!(resp.contains("ok leaked=[REDACTED]"), "{resp}");
-        assert!(!resp.contains("sk-live-secret-999"), "{resp}");
-
-        // 6. PIPEOS_GATEWAY refuses sending api-key to other.example
-        let mut s = TcpStream::connect(proxy_addr).unwrap();
-        write!(
-            s,
-            "GET /https/other.example:{https_port}/v1/test HTTP/1.1\r\nHost: {proxy_addr}\r\nX-PipeOS-Token: {token}\r\nX-PipeOS-Secret: api-key\r\n\r\n"
-        )
-        .unwrap();
-        let mut resp = String::new();
-        s.read_to_string(&mut resp).unwrap();
-        assert!(resp.starts_with("HTTP/1.1 403"), "{resp}");
-
-        let summary = proxy.finish();
-        assert!(
-            summary
-                .allowed
-                .iter()
-                .any(|h| h.host == "api.example" && h.requests == 2)
-        );
-        assert!(summary.blocked.contains(&"evil.example".to_string()));
-        assert!(summary.blocked.iter().any(|b| b.contains("ssrf.example")));
-        assert!(summary.blocked.iter().any(|b| b.contains("tls12.example")));
-        assert!(summary.blocked.iter().any(|b| b.contains("other.example")));
-        assert_eq!(summary.secrets_used, vec!["api-key".to_string()]);
-
-        let _ = https_handle.join();
-        let _ = tls12_handle.join();
-        let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -10,10 +10,8 @@ mod guard;
 mod html;
 mod http;
 mod jobs;
-mod leaving;
 mod pages;
 mod routes;
-mod secrets;
 mod updates;
 
 use std::collections::BTreeMap;

@@ -133,9 +133,6 @@ pub struct EgressPolicy {
     /// Empty means the job has no network access.
     #[serde(default)]
     pub hosts: Vec<String>,
-    /// Names of vault secrets the gateway may inject for this job.
-    #[serde(default)]
-    pub secrets: Vec<String>,
     /// Maximum outbound and inbound bytes allowed per run, if set.
     #[serde(default)]
     pub max_bytes: Option<u64>,
@@ -145,20 +142,6 @@ pub struct EgressPolicy {
     /// Whether an Owner approved falling back to TLS 1.2 when a site lacks TLS 1.3.
     #[serde(default)]
     pub allow_tls12: bool,
-}
-
-/// Public metadata about a secret kept in the box's vault (never its value).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct SecretInfo {
-    /// The secret's name.
-    pub name: String,
-    /// The single site host this secret is bound to.
-    pub host: String,
-    /// The HTTP header the gateway injects this secret into.
-    pub header: String,
-    /// Whether the injected value is prefixed with `Bearer `.
-    pub bearer: bool,
 }
 
 /// Outbound traffic counted for one destination host during a job run.
@@ -185,9 +168,6 @@ pub struct EgressSummary {
     /// Distinct hostnames or targets blocked by policy, SSRF filter, or TLS guard.
     #[serde(default)]
     pub blocked: Vec<String>,
-    /// Secret names injected by the gateway during the run (never values).
-    #[serde(default)]
-    pub secrets_used: Vec<String>,
 }
 
 /// A job, and how it is getting on.
@@ -372,8 +352,6 @@ pub enum Request {
         job: String,
         /// Allowed destination hostnames.
         hosts: Vec<String>,
-        /// Vault secret names the gateway may inject for this job.
-        secrets: Vec<String>,
         /// Optional per-run byte cap.
         max_bytes: Option<u64>,
     },
@@ -394,26 +372,6 @@ pub enum Request {
         allow_tls12: bool,
         /// Who approved or revoked this.
         by: String,
-    },
-    /// List every secret kept in the vault (metadata only, never values).
-    Secrets {},
-    /// Save or replace a domain-bound secret in the encrypted vault.
-    SetSecret {
-        /// The secret's name.
-        name: String,
-        /// The single site host this secret is bound to.
-        host: String,
-        /// The HTTP header name to inject.
-        header: String,
-        /// Whether to prepend `Bearer `.
-        bearer: bool,
-        /// The secret value.
-        value: Secret,
-    },
-    /// Remove a secret from the vault.
-    RemoveSecret {
-        /// The secret's name.
-        name: String,
     },
     /// Take a job away, with its files. What it published stays.
     RemoveJob {
@@ -814,16 +772,6 @@ pub enum Response {
         /// The job.
         job: String,
     },
-    /// The answer to [`Request::Secrets`].
-    Secrets {
-        /// Every secret in the vault (metadata only).
-        secrets: Vec<SecretInfo>,
-    },
-    /// The answer to [`Request::SetSecret`] and [`Request::RemoveSecret`].
-    SecretSaved {
-        /// The secret's name.
-        name: String,
-    },
     /// The answer to [`Request::RunJob`]: it ran, well or not.
     JobRan {
         /// The number it ended with; `None` if something stopped it.
@@ -993,7 +941,6 @@ mod tests {
             Request::SetEgress {
                 job: "x".into(),
                 hosts: vec!["api.example".into()],
-                secrets: vec!["api-key".into()],
                 max_bytes: Some(1024),
             },
             Request::SetJobLan {
@@ -1006,15 +953,6 @@ mod tests {
                 allow_tls12: true,
                 by: "Sam".into(),
             },
-            Request::Secrets {},
-            Request::SetSecret {
-                name: "api-key".into(),
-                host: "api.example".into(),
-                header: "Authorization".into(),
-                bearer: true,
-                value: Secret::new("sk_test".into()),
-            },
-            Request::RemoveSecret { name: "api-key".into() },
             Request::RunJob { job: "x".into() },
             Request::WriteOut {},
             Request::Clock {},

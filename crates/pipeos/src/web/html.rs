@@ -140,8 +140,6 @@ const PAGES: &[(&str, &str, &str)] = &[
     (CLUSTER, "Cluster", "boxes"),
     ("/jobs", "Jobs", "clock"),
     ("/results", "Results", "file"),
-    ("/secrets", "Secrets", "key"),
-    ("/leaving", "What leaves", "world"),
     ("/updates", "Updates", "down"),
     ("/users", "Users", "person"),
 ];

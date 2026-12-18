@@ -3,7 +3,7 @@
 use std::path::Path;
 use std::process::ExitCode;
 
-use door::{Request, Response, Secret, When};
+use door::{Request, Response, When};
 
 use super::{Done, ask, ask_within, unexpected};
 
@@ -102,8 +102,8 @@ pub fn list(socket: &Path) -> Done {
     Ok(ExitCode::SUCCESS)
 }
 
-/// Sets allowed sites and bound secrets for a job.
-pub fn egress(socket: &Path, job: String, hosts_arg: &str, secrets_arg: Option<&str>) -> Done {
+/// Sets the sites a job may reach.
+pub fn egress(socket: &Path, job: String, hosts_arg: &str) -> Done {
     let hosts: Vec<String> = if hosts_arg == "none" {
         Vec::new()
     } else {
@@ -114,21 +114,11 @@ pub fn egress(socket: &Path, job: String, hosts_arg: &str, secrets_arg: Option<&
             .map(str::to_ascii_lowercase)
             .collect()
     };
-    let secrets: Vec<String> = match secrets_arg {
-        None | Some("none") => Vec::new(),
-        Some(raw) => raw
-            .split(',')
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(str::to_ascii_lowercase)
-            .collect(),
-    };
     ask(
         socket,
         &Request::SetEgress {
             job,
             hosts,
-            secrets,
             max_bytes: None,
         },
     )
@@ -169,60 +159,4 @@ pub fn egress_tls12(socket: &Path, job: String, mode: &str) -> Result<Done, Stri
         },
     )
     .and_then(saved))
-}
-
-/// Lists every secret in the vault (metadata only).
-pub fn list_secrets(socket: &Path) -> Done {
-    let Response::Secrets { secrets } = ask(socket, &Request::Secrets {})? else {
-        return Err(ExitCode::FAILURE);
-    };
-    for s in secrets {
-        let kind = if s.bearer { "bearer" } else { "raw" };
-        println!("{}  {}  {} ({kind})", s.name, s.host, s.header);
-    }
-    Ok(ExitCode::SUCCESS)
-}
-
-/// Saves a domain-bound secret from `file` into the vault.
-pub fn set_secret(socket: &Path, name: String, host: String, file: &str, header_arg: Option<&str>) -> Done {
-    let raw = std::fs::read_to_string(file).map_err(|e| {
-        eprintln!("pipeos: {file} cannot be read: {e}");
-        ExitCode::FAILURE
-    })?;
-    let value = raw.trim_end_matches(['\r', '\n']).to_string();
-    let (header, bearer) = match header_arg {
-        None => ("Authorization".into(), true),
-        Some(h) if h.eq_ignore_ascii_case("Authorization") => ("Authorization".into(), true),
-        Some(h) => match h.strip_prefix("bearer:") {
-            Some(name) => (name.into(), true),
-            None => (h.into(), false),
-        },
-    };
-    match ask(
-        socket,
-        &Request::SetSecret {
-            name,
-            host,
-            header,
-            bearer,
-            value: Secret::new(value),
-        },
-    )? {
-        Response::SecretSaved { name } => {
-            println!("{name}: saved");
-            Ok(ExitCode::SUCCESS)
-        }
-        other => Err(unexpected(other)),
-    }
-}
-
-/// Removes a secret from the vault.
-pub fn remove_secret(socket: &Path, name: String) -> Done {
-    match ask(socket, &Request::RemoveSecret { name })? {
-        Response::SecretSaved { name } => {
-            println!("{name}: removed");
-            Ok(ExitCode::SUCCESS)
-        }
-        other => Err(unexpected(other)),
-    }
 }

@@ -37,7 +37,7 @@ use door::{EgressPolicy, EgressSummary, Job, JobRun, When};
 use serde::{Deserialize, Serialize};
 
 use crate::working::Working;
-use crate::{egress, results, state, vault, when};
+use crate::{egress, results, when};
 
 /// The most jobs a box has, so that all of them fit in one answer.
 const MOST_JOBS: usize = 50;
@@ -58,9 +58,8 @@ const WHY_SHOWN: usize = 120;
 /// The longest script: as JSON it must fit in a request.
 const LONGEST_SCRIPT: usize = 32 * 1024;
 
-/// Maximum allowed hosts and bound secrets per job.
+/// The most sites one job may be allowed.
 const MOST_HOSTS: usize = 20;
-const MOST_JOB_SECRETS: usize = 20;
 const MIN_EGRESS_BYTES: u64 = 1024;
 const MAX_EGRESS_BYTES: u64 = 500 * 1024 * 1024;
 
@@ -234,21 +233,12 @@ pub fn set_trusted(data: &Path, name: &str, trusted: bool, by: &str) -> Result<(
     change_plan(data, name, |plan| plan.trusted = trusted)
 }
 
-/// Sets where a job may reach on the network and which bound secrets it may use.
-pub fn set_egress(
-    data: &Path,
-    name: &str,
-    hosts: &[String],
-    secrets: &[String],
-    max_bytes: Option<u64>,
-) -> Result<(), String> {
+/// Sets where a job may reach on the network.
+pub fn set_egress(data: &Path, name: &str, hosts: &[String], max_bytes: Option<u64>) -> Result<(), String> {
     let folder = folder_of(data, name)?;
     let allow_lan = plan_of(&folder).egress.allow_lan;
     if hosts.len() > MOST_HOSTS {
         return Err(format!("a job may allow at most {MOST_HOSTS} sites"));
-    }
-    if secrets.len() > MOST_JOB_SECRETS {
-        return Err(format!("a job may use at most {MOST_JOB_SECRETS} secrets"));
     }
     if let Some(limit) = max_bytes
         && !(MIN_EGRESS_BYTES..=MAX_EGRESS_BYTES).contains(&limit)
@@ -260,25 +250,13 @@ pub fn set_egress(
     }
     let mut clean_hosts = Vec::new();
     for raw in hosts {
-        let h = vault::check_host(raw, allow_lan)?;
+        let h = egress::check_host(raw, allow_lan)?;
         if !clean_hosts.contains(&h) {
             clean_hosts.push(h);
         }
     }
-    let known = vault::list(data)?;
-    let mut clean_secrets = Vec::new();
-    for raw in secrets {
-        let s = raw.trim().to_ascii_lowercase();
-        if !state::is_a_box_name(&s) || !known.iter().any(|k| k.name == s) {
-            return Err(format!("there is no secret {raw}"));
-        }
-        if !clean_secrets.contains(&s) {
-            clean_secrets.push(s);
-        }
-    }
     change_plan(data, name, |plan| {
         plan.egress.hosts = clean_hosts;
-        plan.egress.secrets = clean_secrets;
         plan.egress.max_bytes = max_bytes;
     })
 }
@@ -291,7 +269,7 @@ pub fn set_allow_lan(data: &Path, name: &str, allow_lan: bool, by: &str) -> Resu
             .egress
             .hosts
             .iter()
-            .any(|h| vault::host_requires_lan(h))
+            .any(|h| egress::host_requires_lan(h))
     {
         return Err("take local-network sites off this job's allowed sites first".into());
     }
@@ -540,7 +518,6 @@ pub fn run(
     name: &str,
     limit: Duration,
     working: &Working,
-    ca_bundle: &Path,
     egress_test: &egress::TestOptions,
 ) -> Result<Ran, String> {
     let folder = data.join("jobs").join(name);
@@ -572,8 +549,6 @@ pub fn run(
     } else {
         Some(egress::RunningProxy::start(
             plan.egress.clone(),
-            data.to_path_buf(),
-            ca_bundle.to_path_buf(),
             Instant::now() + limit,
             egress_test.clone(),
         )?)
@@ -632,9 +607,7 @@ pub fn run(
         (Ok(()), Some(0)) => results::gather(data, name, started_at, &leaves, user, plan.trusted),
         _ => Ok(0),
     };
-    let has_egress = !egress_summary.allowed.is_empty()
-        || !egress_summary.blocked.is_empty()
-        || !egress_summary.secrets_used.is_empty();
+    let has_egress = !egress_summary.allowed.is_empty() || !egress_summary.blocked.is_empty();
     let meta_saved = if has_egress || matches!(gathered, Ok(count) if count > 0) {
         results::save_egress_meta(data, name, started_at, &egress_summary)
     } else {
