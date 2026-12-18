@@ -20,7 +20,7 @@ pub const DEFAULT_SOCKET: &str = "/run/pipeos/door.sock";
 
 /// The largest request or answer, in bytes, newline included. A longer line
 /// is refused without being parsed.
-pub const MAX_FRAME: usize = 64 * 1024;
+pub const MAX_FRAME: usize = 256 * 1024;
 
 /// How long either side waits for the other before giving up.
 pub const TIMEOUT: Duration = Duration::from_secs(5);

@@ -58,8 +58,17 @@ const WHY_SHOWN: usize = 120;
 /// The longest script: as JSON it must fit in a request.
 const LONGEST_SCRIPT: usize = 32 * 1024;
 
-/// The most sites one job may be allowed.
+/// The most sites one job may be allowed, and how long their names may be
+/// together: every job's are in the answer that lists the jobs.
 const MOST_HOSTS: usize = 20;
+const LONGEST_SITES: usize = 1000;
+
+/// How much of what a run did on the network is in the list of jobs: the
+/// site it sent most to, by name, and the first of its refusals. All of it
+/// is in the job's history, and beside its results.
+const SITES_SHOWN: usize = 1;
+const REFUSALS_SHOWN: usize = 1;
+const NAME_SHOWN: usize = 40;
 const MIN_EGRESS_BYTES: u64 = 1024;
 const MAX_EGRESS_BYTES: u64 = 500 * 1024 * 1024;
 
@@ -255,6 +264,11 @@ pub fn set_egress(data: &Path, name: &str, hosts: &[String], max_bytes: Option<u
             clean_hosts.push(h);
         }
     }
+    if clean_hosts.iter().map(String::len).sum::<usize>() > LONGEST_SITES {
+        return Err(format!(
+            "the names of a job's sites may be {LONGEST_SITES} characters together"
+        ));
+    }
     // who let it reach what is written down first, or it is not done
     if clean_hosts != plan_of(&folder).egress.hosts {
         results::sites(data, name, &clean_hosts, by, now())?;
@@ -385,8 +399,66 @@ fn run_of(line: &str, zone: Option<&when::Zone>) -> Option<JobRun> {
         at,
         seconds: line.seconds,
         problem,
-        network: line.network,
+        network: shown(line.network),
     })
+}
+
+/// What a run did on the network, short enough for the list of jobs:
+/// nothing sent is left out of the sums, but most sites lose their names.
+fn shown(mut network: EgressSummary) -> EgressSummary {
+    let cut = |name: &str| name.chars().take(NAME_SHOWN).collect::<String>();
+    network.allowed.sort_by_key(|site| std::cmp::Reverse(site.bytes_sent));
+    let rest = network.allowed.split_off(SITES_SHOWN.min(network.allowed.len()));
+    for site in &mut network.allowed {
+        site.host = cut(&site.host);
+    }
+    if !rest.is_empty() {
+        let sum = |of: fn(&door::HostTraffic) -> u64| rest.iter().map(of).fold(0, u64::saturating_add);
+        network.allowed.push(door::HostTraffic {
+            host: format!("{} {}", rest.len(), door::OTHER_SITES),
+            requests: rest.iter().map(|site| site.requests).fold(0, u32::saturating_add),
+            bytes_sent: sum(|site| site.bytes_sent),
+            bytes_received: sum(|site| site.bytes_received),
+        });
+    }
+    let more = network.blocked.len().saturating_sub(REFUSALS_SHOWN);
+    network.blocked.truncate(REFUSALS_SHOWN);
+    for refused in &mut network.blocked {
+        *refused = cut(refused);
+    }
+    if more > 0 {
+        network.blocked.push(format!("and {more} more"));
+    }
+    network
+}
+
+/// Stops what jobs left running when this program last ended, if it ended
+/// with a job running: nothing of a job's outlives its run, and one that
+/// did could take a port jobs' sites are asked at before this program holds
+/// it again. Only root can; anybody else has no jobs to run either.
+pub fn stop_leftovers() {
+    let users = || -> io::Result<BTreeSet<u32>> {
+        let mut users = BTreeSet::new();
+        for entry in fs::read_dir("/proc")? {
+            let Ok(status) = fs::read_to_string(entry?.path().join("status")) else {
+                continue;
+            };
+            let user = status
+                .lines()
+                .find_map(|line| line.strip_prefix("Uid:"))
+                .and_then(|rest| rest.split_whitespace().next()?.parse::<u32>().ok());
+            users.extend(user.filter(|user| (FIRST_USER..=LAST_USER).contains(user)));
+        }
+        Ok(users)
+    };
+    if fs::metadata("/proc/self").map_or(true, |me| me.uid() != 0) {
+        return;
+    }
+    for user in users().unwrap_or_default() {
+        if let Err(why) = stop_all_of(user) {
+            eprintln!("pipeosd: {why}");
+        }
+    }
 }
 
 /// The jobs whose time has come, and those that say they last started
@@ -742,6 +814,28 @@ mod tests {
         assert!(is_live_and_of(&status("S", 10_001), 10_001));
         assert!(!is_live_and_of(&status("S", 1_000), 10_001));
         assert!(!is_live_and_of(&status("Z", 10_001), 10_001));
+    }
+
+    #[test]
+    fn the_sites_and_the_network_use_of_every_job_fit_in_one_answer() {
+        let site = |n: usize| door::HostTraffic {
+            host: format!("{n}{}", "x".repeat(250)),
+            requests: u32::MAX,
+            bytes_sent: u64::MAX - n as u64,
+            bytes_received: u64::MAX,
+        };
+        let most = EgressSummary {
+            allowed: (0..20).map(site).collect(),
+            blocked: (0..20).map(|n| format!("{n}{}", "\"".repeat(100))).collect(),
+        };
+        let network = shown(most);
+        assert_eq!(network.allowed.len(), SITES_SHOWN + 1);
+        assert_eq!(network.allowed[SITES_SHOWN].host, "19 other sites");
+        assert_eq!(network.blocked.last().unwrap(), "and 19 more");
+        let run = serde_json::to_string(&network).unwrap().len();
+        let all = MOST_JOBS * (RUNS_SHOWN * run + LONGEST_SITES + MOST_HOSTS * 3);
+        // with room for what an answer could hold before, which was all of it
+        assert!(all + 64 * 1024 < door::MAX_FRAME, "{all}");
     }
 
     #[test]

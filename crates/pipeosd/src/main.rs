@@ -220,6 +220,7 @@ fn serve(settings: Settings) -> io::Result<()> {
         settings.socket.display(),
         settings.allow_uid
     );
+    jobs::stop_leftovers();
     match egress::hold_ports() {
         0 => {}
         missing => eprintln!("pipeosd: {missing} of the ports for jobs' sites are taken by another program"),
