@@ -600,7 +600,11 @@ pub fn run(
     let code = ended.as_ref().ok().and_then(ExitStatus::code);
     // only once nothing of the job's is left running to change it
     let gathered = match (&swept, code) {
-        (Ok(()), Some(0)) => results::gather(data, name, started_at, &leaves, user, plan.trusted),
+        (Ok(()), Some(0)) => {
+            // as it is now: an Owner may have stopped trusting it meanwhile
+            let trusted = plan_of(&folder).trusted;
+            results::gather(data, name, started_at, &leaves, user, trusted)
+        }
         _ => Ok(0),
     };
     let has_egress = !egress_summary.allowed.is_empty() || !egress_summary.blocked.is_empty();
