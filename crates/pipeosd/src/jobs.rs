@@ -584,12 +584,7 @@ pub fn run(
     let started = command.spawn();
     let mut child = match started {
         Ok(child) => child,
-        Err(e) => {
-            if let Some(proxy) = proxy {
-                let _ = proxy.finish();
-            }
-            return Err(format!("the job {name} did not start: {e}"));
-        }
+        Err(e) => return Err(format!("the job {name} did not start: {e}")),
     };
     let began = Instant::now();
     let ended = loop {

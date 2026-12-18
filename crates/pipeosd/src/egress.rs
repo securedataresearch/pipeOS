@@ -229,9 +229,17 @@ impl RunningProxy {
         ]
     }
 
-    /// Stops the proxy listener, waits for active connections, and returns the
-    /// tamper-proof egress summary.
+    /// Ends it, and says what went through it and what was refused.
     pub fn finish(mut self) -> EgressSummary {
+        self.stop();
+        let mut guard = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        std::mem::take(&mut *guard).into_summary()
+    }
+
+    fn stop(&mut self) {
+        let Some(accepting) = self.accept_thread.take() else {
+            return;
+        };
         self.stop.store(true, Ordering::SeqCst);
         // the run is over: nothing that is still open is waited for
         self.shared.over.store(true, Ordering::SeqCst);
@@ -241,11 +249,16 @@ impl RunningProxy {
             }
         }
         let _ = TcpStream::connect_timeout(&self.addr, Duration::from_millis(200));
-        if let Some(Ok(listener)) = self.accept_thread.take().map(JoinHandle::join) {
+        if let Ok(listener) = accepting.join() {
             give_back(listener);
         }
-        let mut guard = self.state.lock().unwrap_or_else(PoisonError::into_inner);
-        std::mem::take(&mut *guard).into_summary()
+    }
+}
+
+/// However a run ends, also one that never began: its port goes back.
+impl Drop for RunningProxy {
+    fn drop(&mut self) {
+        self.stop();
     }
 }
 
