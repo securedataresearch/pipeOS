@@ -29,13 +29,25 @@ mkdir -p "$t/data" "$t/run"
 chmod 0755 "$t" "$t/data" "$t/run"
 echo "/dev/sda4 $t/data ext4 rw,nosuid,nodev,noatime 0 0" > "$t/mounts"
 
-# Add public (198.51.100.2) and RFC1918 LAN (192.168.77.2) test addresses on lo
-# inside our isolated netns. firewall.nft chain output still drops job UIDs
-# whenever ip daddr != 127.0.0.1, while pipeosd reaches them through iif lo.
-ip addr add 198.51.100.2/32 dev lo
-ip addr add 192.168.77.2/32 dev lo
+# The sites are on another machine, as they are for a box: a network of
+# their own, joined to this one by a cable (a veth pair). Out there one
+# address stands for the Internet (198.51.100.2) and one for the office
+# (192.168.77.2); this box is 198.51.100.1 and 192.168.77.1.
+unshare --net sh -c 'echo $$ > "$1"; exec sleep 600' sh "$t/run/sites" &
+srv=$!
+until [ -s "$t/run/sites" ]; do sleep 0.05; done
+sites=$(cat "$t/run/sites")
+there() { nsenter -t "$sites" -n "$@"; }
+ip link add box type veth peer name sites netns "$sites"
+ip addr add 198.51.100.1/24 dev box
+ip addr add 192.168.77.1/24 dev box
+ip link set box up
+there ip link set lo up
+there ip addr add 198.51.100.2/24 dev sites
+there ip addr add 192.168.77.2/24 dev sites
+there ip link set sites up
 
-# Load the box's real firewall rules (including chain output for UID 10000-59999).
+# the box's own firewall rules
 nft -f image/system/etc/pipeos/firewall.nft
 
 # 2-step Root CA + signed Server Leaf certificate for WebPKI verification.
@@ -71,40 +83,36 @@ openssl req -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes \
 openssl x509 -req -in "$t/srv.csr" -CA "$t/ca.pem" -CAkey "$t/ca.key" -CAcreateserial \
     -out "$t/srv.pem" -days 7 -extfile "$t/leaf.cnf" -extensions v3_leaf 2>/dev/null
 
-# Mock HTTPS server listening on :443 (TLS 1.3) and :8443 (TLS 1.2 only)
+# The sites: they answer with the path asked for, and /slow after 12 seconds
 cat > "$t/srv.py" <<'PY'
-import http.server, ssl, sys, threading
-
-cert, key = sys.argv[1], sys.argv[2]
+import http.server, ssl, sys, time
 
 class Handler(http.server.BaseHTTPRequestHandler):
     def log_message(self, *args):
         pass
     def do_GET(self):
-        auth = self.headers.get("Authorization", "")
-        body = f"path={self.path} auth={auth}".encode()
+        if self.path == "/slow":
+            time.sleep(12)
+        body = f"path={self.path}".encode()
         self.send_response(200)
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         self.wfile.write(body)
 
-def serve(port, tls12_only):
-    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
-    ctx.load_cert_chain(cert, key)
-    if tls12_only:
-        ctx.maximum_version = ssl.TLSVersion.TLSv1_2
-    else:
-        ctx.minimum_version = ssl.TLSVersion.TLSv1_3
-    httpd = http.server.ThreadingHTTPServer(("0.0.0.0", port), Handler)
-    httpd.socket = ctx.wrap_socket(httpd.socket, server_side=True)
-    httpd.serve_forever()
-
-threading.Thread(target=serve, args=(443, False), daemon=True).start()
-serve(8443, True)
+ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+ctx.load_cert_chain(sys.argv[1], sys.argv[2])
+ctx.minimum_version = ssl.TLSVersion.TLSv1_3
+httpd = http.server.ThreadingHTTPServer(("0.0.0.0", 443), Handler)
+httpd.socket = ctx.wrap_socket(httpd.socket, server_side=True)
+httpd.serve_forever()
 PY
-python3 "$t/srv.py" "$t/srv.pem" "$t/srv.key" &
-srv=$!
-sleep 0.3
+there python3 "$t/srv.py" "$t/srv.pem" "$t/srv.key" &
+srv="$srv $!"
+i=0
+until curl -sk -o /dev/null --max-time 1 https://198.51.100.2/; do
+    i=$((i + 1)); [ "$i" -lt 100 ] || { echo "the sites did not start"; exit 1; }
+    sleep 0.1
+done
 
 n=0; fail=0
 row() { n=$((n + 1)); if [ "$2" = ok ]; then echo "PASS $n $1"; else echo "FAIL $n $1"; fail=1; fi; }
@@ -115,7 +123,7 @@ ask() { out=$(as 800 "$t/pipeos" --socket "$t/run/door.sock" "$@" 2>&1) && rc=0 
     --data-volume "$t/data" --mounts "$t/mounts" \
     --egress-test-host api.example=198.51.100.2 \
     --egress-test-host other.example=198.51.100.2 \
-    --egress-test-host tls12.example=198.51.100.2 \
+    --egress-test-host inside.example=192.168.77.2 \
     --egress-test-host nas.local=192.168.77.2 2>"$t/run/log" &
 pid=$!
 i=0
@@ -137,30 +145,39 @@ ask run-job offline
 echo "$out" | grep -q 'env_proxy=none' && echo "$out" | grep -q 'direct_pub=blocked' && echo "$out" | grep -q 'direct_lan=blocked' && r=ok || { r=no; echo "$out"; }
 row "a job has no network unless a site is allowed for it: what it sends is dropped" "$r"
 
-# 2. An allowed site is reached through the tunnel, and no other
+# 2. An allowed site is reached through the tunnel, also when its answer
+# takes 12 seconds; a site not allowed is not, nor another site by way of
+# the allowed one's address
 cat > "$t/agent" <<'JOB'
 #!/bin/sh
 echo "site=$(curl -sk --max-time 5 https://api.example/hello)"
-curl -sk -o /dev/null --max-time 2 https://evil.example/exfil 2>/dev/null || echo "unlisted=blocked"
-echo "done" > "$RESULTS/out.txt"
+echo "slow=$(curl -sk --max-time 30 https://api.example/slow)"
+echo "unlisted=$(curl -sk -o /dev/null -w '%{http_connect}' --max-time 5 https://evil.example/)"
+curl -sk --max-time 5 --connect-to other.example:443:api.example:443 https://other.example/ 2>/dev/null \
+    | grep -q path= || echo "other=refused"
 JOB
 ask set-job agent "$t/agent"
 ask egress agent api.example
 ask run-job agent
-echo "$out" | grep -q 'site=path=/hello' && echo "$out" | grep -q 'unlisted=blocked' && r=ok || { r=no; echo "$out"; }
-row "a job reaches a site an Owner allowed for it, and no other" "$r"
+echo "$out" | grep -q 'site=path=/hello' && echo "$out" | grep -q 'slow=path=/slow' \
+    && echo "$out" | grep -q 'unlisted=403' && echo "$out" | grep -q 'other=refused' && r=ok || { r=no; echo "$out"; }
+row "a job reaches a site an Owner allowed for it, however slow its answer, and no other" "$r"
 
-# 3. A site on the local network, only after an Owner allowed that
+# 3. A site on the local network, only after an Owner allowed that; a name
+# from outside that leads into the office, and this box itself, not even then
 cat > "$t/lan" <<'JOB'
 #!/bin/sh
 curl -sk --max-time 5 https://nas.local/internal
+echo "inside=$(curl -sk -o /dev/null -w '%{http_connect}' --max-time 5 https://inside.example/)"
+echo "box=$(curl -sk -o /dev/null -w '%{http_connect}' --max-time 5 https://192.168.77.1/)"
 JOB
 ask set-job lanjob "$t/lan"
 ask egress lanjob nas.local
 [ "$rc" != 0 ] && r=ok || { r=no; echo "a local site was taken without the Owner's yes"; }
-ask egress-lan lanjob allow; ask egress lanjob nas.local; ask run-job lanjob
-echo "$out" | grep -q 'path=/internal' || { r=no; echo "$out"; }
-row "a site on the local network is refused until an Owner allows the local network for that job" "$r"
+ask egress-lan lanjob allow; ask egress lanjob nas.local,inside.example,192.168.77.1; ask run-job lanjob
+echo "$out" | grep -q 'path=/internal' && echo "$out" | grep -q 'inside=403' \
+    && echo "$out" | grep -q 'box=403' || { r=no; echo "$out"; }
+row "a site in the office is reached only after an Owner allowed the local network for that job, and this box never" "$r"
 
 echo "$((n))/$n rows run"
 exit "$fail"

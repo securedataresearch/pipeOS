@@ -425,7 +425,7 @@ fn handle_connect(mut job: TcpStream, head: ParsedHead, shared: &Shared, open: &
         return;
     };
     let host = raw_host.trim().to_ascii_lowercase();
-    if port != 443 && !shared.policy.allow_lan && !shared.test.allow_loopback {
+    if port != 443 && !shared.test.allow_loopback {
         shared.record_blocked(format!("{host}:{port} (port refused)"));
         let _ = write_http_error(&job, 403, "Forbidden", "only port 443 is permitted");
         return;
@@ -674,52 +674,52 @@ fn host_is_allowlisted(host: &str, policy: &EgressPolicy) -> bool {
     policy.hosts.iter().any(|pattern| host_matches(pattern, host))
 }
 
+/// The address to connect to for `host`, when every address its name leads
+/// to may be reached. The one checked is the one connected to: the name is
+/// not asked for a second time.
 fn resolve_checked(host: &str, port: u16, shared: &Shared) -> Result<SocketAddr, String> {
-    if let Some(ip) = shared.test.host_overrides.get(host) {
-        if !is_allowed_ip(*ip, shared.policy.allow_lan, shared.test.allow_loopback) {
-            shared.record_blocked(format!("{host} (private address refused)"));
-            return Err("private or local network address refused".into());
-        }
-        return Ok(SocketAddr::new(*ip, port));
-    }
-    if let Ok(ip) = host.parse::<Ipv4Addr>() {
-        let ip = IpAddr::V4(ip);
-        if !is_allowed_ip(ip, shared.policy.allow_lan, shared.test.allow_loopback) {
-            shared.record_blocked(format!("{host} (private address refused)"));
-            return Err("private or local network address refused".into());
-        }
-        return Ok(SocketAddr::new(ip, port));
-    }
-    let addrs: Vec<SocketAddr> = (host, port)
-        .to_socket_addrs()
-        .map_err(|_| {
-            shared.record_blocked(format!("{host} (lookup failed)"));
-            "site name could not be resolved".to_string()
-        })?
-        .collect();
-    if addrs.is_empty() {
+    let found: Vec<IpAddr> = if let Some(ip) = shared.test.host_overrides.get(host) {
+        vec![*ip]
+    } else if let Ok(ip) = host.parse::<Ipv4Addr>() {
+        vec![IpAddr::V4(ip)]
+    } else {
+        let Ok(found) = (host, port).to_socket_addrs() else {
+            shared.record_blocked(format!("{host} (no such name)"));
+            return Err("the site's name is not known".into());
+        };
+        // IPv4 alone, as the rest of the box
+        found.map(|addr| addr.ip()).filter(IpAddr::is_ipv4).collect()
+    };
+    let Some(first) = found.first() else {
         shared.record_blocked(format!("{host} (no address)"));
-        return Err("site name returned no addresses".into());
+        return Err("the site has no address".into());
+    };
+    // An address in the office is for a site that is itself in the office,
+    // and only when an Owner allowed that for this job: the name of a site
+    // outside can be made to lead anywhere by whoever keeps the name.
+    let private = shared.policy.allow_lan && (host_requires_lan(host) || host.parse::<Ipv4Addr>().is_ok());
+    let mine = |ip: &IpAddr| !shared.test.allow_loopback && is_this_box(*ip);
+    if found
+        .iter()
+        .any(|ip| !is_allowed_ip(*ip, private, shared.test.allow_loopback) || mine(ip))
+    {
+        shared.record_blocked(format!("{host} (an address that is not reached)"));
+        return Err("the site's address is local, or this box's own".into());
     }
-    // Check EVERY returned IPv4 address (ignoring IPv6 only when an IPv4 exists? No:
-    // PipeOS is IPv4-only, and rejecting any private IPv4 blocks DNS-rebinding tricks).
-    let ipv4: Vec<SocketAddr> = addrs.into_iter().filter(|a| a.is_ipv4()).collect();
-    if ipv4.is_empty() {
-        shared.record_blocked(format!("{host} (no IPv4 address)"));
-        return Err("site has no IPv4 address".into());
-    }
-    for addr in &ipv4 {
-        if !is_allowed_ip(addr.ip(), shared.policy.allow_lan, shared.test.allow_loopback) {
-            shared.record_blocked(format!("{host} (private address refused)"));
-            return Err("private or local network address refused".into());
-        }
-    }
-    Ok(ipv4[0])
+    Ok(SocketAddr::new(*first, port))
 }
 
-/// Whether `ip` may be dialed by the proxy under `allow_lan` and `allow_loopback`.
+/// Whether `ip` is an address of this box, which no job is let through to:
+/// the dashboard and the other boxes' links listen there. An address is
+/// this box's when a socket can be given it.
+fn is_this_box(ip: IpAddr) -> bool {
+    std::net::UdpSocket::bind((ip, 0)).is_ok()
+}
+
+/// Whether the proxy connects to `ip`: `private` for the office's own
+/// ranges (10/8, 172.16/12, 192.168/16), `allow_loopback` for the tests.
 #[must_use]
-pub fn is_allowed_ip(ip: IpAddr, allow_lan: bool, allow_loopback: bool) -> bool {
+pub fn is_allowed_ip(ip: IpAddr, private: bool, allow_loopback: bool) -> bool {
     let IpAddr::V4(v4) = ip else {
         return false;
     };
@@ -728,19 +728,23 @@ pub fn is_allowed_ip(ip: IpAddr, allow_lan: bool, allow_loopback: bool) -> bool 
     }
     let o = v4.octets();
     if v4.is_loopback()
-        || v4.is_unspecified()
         || v4.is_link_local()
         || v4.is_multicast()
-        || v4.is_broadcast()
-        // CGNAT 100.64.0.0/10
+        // "this network", 0.0.0.0/8
+        || o[0] == 0
+        // shared between a provider and its customers, 100.64.0.0/10
         || (o[0] == 100 && (64..=127).contains(&o[1]))
-        // Reserved 240.0.0.0/4
+        // kept for protocols, 192.0.0.0/24
+        || (o[0] == 192 && o[1] == 0 && o[2] == 0)
+        // kept for measuring, 198.18.0.0/15
+        || (o[0] == 198 && (18..=19).contains(&o[1]))
+        // kept, and broadcast, 240.0.0.0/4
         || o[0] >= 240
     {
         return false;
     }
     if is_rfc1918(v4) {
-        return allow_lan;
+        return private;
     }
     true
 }
@@ -1014,7 +1018,7 @@ mod tests {
     }
 
     #[test]
-    fn ip_filter_blocks_ssrf_and_unlocks_only_rfc1918_when_allow_lan() {
+    fn only_public_addresses_are_reached_and_the_offices_own_when_that_is_allowed() {
         let pub_ip: IpAddr = "198.51.100.2".parse().unwrap();
         let lan_10: IpAddr = "10.0.1.5".parse().unwrap();
         let lan_172: IpAddr = "172.16.4.8".parse().unwrap();
@@ -1032,6 +1036,9 @@ mod tests {
         assert!(!is_allowed_ip(meta, true, false));
         assert!(!is_allowed_ip(cgnat, true, false));
         assert!(!is_allowed_ip(v6, true, true));
+        for kept in ["0.1.2.3", "192.0.0.8", "198.18.0.1", "198.19.255.1", "255.255.255.255"] {
+            assert!(!is_allowed_ip(kept.parse().unwrap(), true, false), "{kept}");
+        }
 
         assert!(is_allowed_ip(lan_10, true, false));
         assert!(is_allowed_ip(lan_172, true, false));
