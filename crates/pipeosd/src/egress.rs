@@ -447,16 +447,36 @@ fn handle_connect(mut job: TcpStream, head: ParsedHead, shared: &Shared, open: &
         return;
     };
     open.add(&upstream);
-    let _ = upstream.set_read_timeout(Some(Duration::from_secs(30)));
-    let _ = upstream.set_write_timeout(Some(Duration::from_secs(30)));
     if job.write_all(b"HTTP/1.1 200 Connection Established\r\n\r\n").is_err() || job.flush().is_err() {
         return;
     }
-    if !head.leftover.is_empty()
-        && (!shared.take_bytes(head.leftover.len() as u64) || upstream.write_all(&head.leftover).is_err())
-    {
+    // The job's first message names the site it means to speak to, in the
+    // clear. It must be the site the tunnel was asked for: at one address
+    // there can be many sites, and only one of them was allowed.
+    let _ = job.set_read_timeout(Some(TO_ASK));
+    let first = match first_record(&mut job, head.leftover) {
+        Some(first) => first,
+        None => {
+            shared.record_blocked(format!("{host} (not TLS)"));
+            return;
+        }
+    };
+    let named = server_name(&first[5..]);
+    let is_address = host.parse::<Ipv4Addr>().is_ok();
+    if named.as_deref() != Some(host.as_str()) && !(is_address && named.is_none()) {
+        shared.record_blocked(format!("{host} (another site was named inside)"));
         return;
     }
+    // From here either side may be silent for as long as the run lasts: an
+    // answer that takes a minute is an answer. The end of the run shuts both.
+    for side in [&job, &upstream] {
+        let _ = side.set_read_timeout(None);
+        let _ = side.set_write_timeout(None);
+    }
+    if !shared.take_bytes(first.len() as u64) || upstream.write_all(&first).is_err() {
+        return;
+    }
+    let first_len = first.len() as u64;
 
     // Pump job -> upstream on a helper thread so the client's ClientHello arrives
     // cleanly even if fragmented, while we inspect the upstream ServerHello before
@@ -467,7 +487,7 @@ fn handle_connect(mut job: TcpStream, head: ParsedHead, shared: &Shared, open: &
     let Ok(mut upstream_write) = upstream.try_clone() else {
         return;
     };
-    let sent_counter = Arc::new(AtomicU64::new(head.leftover.len() as u64));
+    let sent_counter = Arc::new(AtomicU64::new(first_len));
     let sent_clone = Arc::clone(&sent_counter);
     let max_bytes = shared.max_bytes;
     let used_ref = &shared.used_bytes;
@@ -725,6 +745,73 @@ pub fn is_allowed_ip(ip: IpAddr, allow_lan: bool, allow_loopback: bool) -> bool 
     true
 }
 
+/// Reads the first TLS record a job sends, which holds its hello: `had` and
+/// what more is needed. Nothing if it is not one, or does not come whole.
+fn first_record(job: &mut TcpStream, had: Vec<u8>) -> Option<Vec<u8>> {
+    let mut got = had;
+    let mut chunk = [0u8; 4096];
+    loop {
+        if got.len() >= 5 {
+            let len = usize::from(u16::from_be_bytes([got[3], got[4]]));
+            if got[0] != 0x16 || got[1] != 0x03 || len == 0 || len > 16_384 {
+                return None;
+            }
+            if got.len() >= 5 + len {
+                return Some(got);
+            }
+        }
+        match job.read(&mut chunk) {
+            Ok(0) | Err(_) => return None,
+            Ok(n) => got.extend_from_slice(&chunk[..n]),
+        }
+    }
+}
+
+/// The first `count` bytes of `from`, which is then what follows them.
+fn take<'a>(from: &mut &'a [u8], count: usize) -> Option<&'a [u8]> {
+    let (taken, rest) = from.split_at_checked(count)?;
+    *from = rest;
+    Some(taken)
+}
+
+fn take_sized<'a>(from: &mut &'a [u8], size_bytes: usize) -> Option<&'a [u8]> {
+    let size = take(from, size_bytes)?
+        .iter()
+        .fold(0usize, |size, byte| size << 8 | usize::from(*byte));
+    take(from, size)
+}
+
+/// The site a TLS client hello names (RFC 6066, section 3), in small
+/// letters. `hello` is what follows the record's five bytes. Nothing when
+/// it is not a client hello, or names no site.
+#[must_use]
+pub fn server_name(hello: &[u8]) -> Option<String> {
+    let mut rest = hello;
+    if take(&mut rest, 1)? != [0x01] {
+        return None;
+    }
+    // its length, the version, the random number
+    take(&mut rest, 3 + 2 + 32)?;
+    take_sized(&mut rest, 1)?; // the session
+    take_sized(&mut rest, 2)?; // the cipher suites
+    take_sized(&mut rest, 1)?; // compression
+    let mut extensions = take_sized(&mut rest, 2)?;
+    while !extensions.is_empty() {
+        let kind = take(&mut extensions, 2)?;
+        let mut inside = take_sized(&mut extensions, 2)?;
+        if kind != [0, 0] {
+            continue;
+        }
+        let mut names = take_sized(&mut inside, 2)?;
+        if take(&mut names, 1)? != [0] {
+            return None;
+        }
+        let name = take_sized(&mut names, 2)?;
+        return std::str::from_utf8(name).ok().map(str::to_ascii_lowercase);
+    }
+    None
+}
+
 /// Checks whether a TLS Handshake record payload begins with a TLS 1.3 `ServerHello`.
 #[must_use]
 pub fn is_tls13_server_hello(record: &[u8]) -> bool {
@@ -805,6 +892,105 @@ fn base64_encode(input: &[u8]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A client hello as a record, naming `site` or no site.
+    fn hello_for(site: Option<&str>) -> Vec<u8> {
+        let mut extensions = vec![0, 43, 0, 3, 2, 3, 4];
+        if let Some(site) = site {
+            let name = site.as_bytes();
+            let sized = |bytes: usize| u16::try_from(bytes).unwrap().to_be_bytes();
+            extensions.extend([0, 0]);
+            extensions.extend(sized(name.len() + 5));
+            extensions.extend(sized(name.len() + 3));
+            extensions.push(0);
+            extensions.extend(sized(name.len()));
+            extensions.extend(name);
+        }
+        let mut body = vec![3, 3];
+        body.extend([7; 32]);
+        body.extend([0, 0, 2, 0x13, 0x01, 1, 0]);
+        body.extend(u16::try_from(extensions.len()).unwrap().to_be_bytes());
+        body.extend(extensions);
+        let mut record = vec![0x16, 3, 1];
+        record.extend(u16::try_from(body.len() + 4).unwrap().to_be_bytes());
+        record.extend([1, 0]);
+        record.extend(u16::try_from(body.len()).unwrap().to_be_bytes());
+        record.extend(body);
+        record
+    }
+
+    #[test]
+    fn the_site_a_client_hello_names_is_read_and_a_cut_one_names_none() {
+        let hello = hello_for(Some("API.example"));
+        assert_eq!(server_name(&hello[5..]).as_deref(), Some("api.example"));
+        assert_eq!(server_name(&hello_for(None)[5..]), None);
+        for cut in 5..hello.len() - 1 {
+            assert_eq!(server_name(&hello[5..cut]), None, "cut at {cut}");
+        }
+    }
+
+    #[test]
+    fn a_tunnel_is_for_the_site_it_was_asked_for_and_waits_for_a_slow_answer() {
+        // a site that takes its time, then answers as TLS 1.3 does
+        let site = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = site.local_addr().unwrap().port();
+        let answers = thread::spawn(move || {
+            // the first is connected to and then told nothing
+            for (mut stream, _) in site.incoming().take(2).flatten().map(|stream| (stream, ())) {
+                let mut hello = [0u8; 512];
+                if stream.read(&mut hello).unwrap_or(0) == 0 {
+                    continue;
+                }
+                thread::sleep(Duration::from_millis(300));
+                let mut answer = vec![0x16, 3, 3, 0, 44, 0x02];
+                answer.resize(49, 0);
+                answer[44] = 0x13;
+                answer[45] = 0x01;
+                answer.extend(b"pong");
+                let _ = stream.write_all(&answer);
+            }
+        });
+        let mut overrides = BTreeMap::new();
+        overrides.insert("api.example".to_string(), IpAddr::V4(Ipv4Addr::LOCALHOST));
+        let policy = EgressPolicy {
+            hosts: vec!["api.example".into()],
+            ..EgressPolicy::default()
+        };
+        let test = TestOptions {
+            allow_loopback: true,
+            host_overrides: overrides,
+        };
+        let proxy = RunningProxy::start(policy, Instant::now() + Duration::from_secs(15), test).unwrap();
+        let word = proxy.env_vars()[0].1.clone();
+        let word = word
+            .trim_start_matches("http://")
+            .split('@')
+            .next()
+            .unwrap()
+            .to_string();
+        let ask = |hello: Vec<u8>| {
+            let mut stream = TcpStream::connect(proxy.addr).unwrap();
+            let auth = base64_encode(word.as_bytes());
+            write!(
+                stream,
+                "CONNECT api.example:{port} HTTP/1.1\r\nProxy-Authorization: Basic {auth}\r\n\r\n"
+            )
+            .unwrap();
+            stream.write_all(&hello).unwrap();
+            let mut back = Vec::new();
+            let _ = stream.read_to_end(&mut back);
+            String::from_utf8_lossy(&back).into_owned()
+        };
+        // another site named inside the tunnel: nothing goes on
+        let refused = ask(hello_for(Some("other.example")));
+        assert!(!refused.contains("pong"), "{refused}");
+        let through = ask(hello_for(Some("api.example")));
+        assert!(through.ends_with("pong"), "{through}");
+        answers.join().unwrap();
+        let summary = proxy.finish();
+        assert!(summary.blocked.iter().any(|what| what.contains("another site")));
+        assert_eq!(summary.allowed.len(), 1);
+    }
 
     #[test]
     fn a_request_with_a_line_break_or_control_character_inside_a_line_is_not_read() {
