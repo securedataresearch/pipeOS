@@ -31,6 +31,10 @@ pub const LAST_PORT: u16 = 38_099;
 /// Maximum concurrent proxy connections per job run.
 const MOST_WORKERS: usize = 8;
 
+/// How many refusals of one run are kept, and how long each may be.
+const MOST_REFUSALS: usize = 20;
+const LONGEST_REFUSAL: usize = 100;
+
 /// How long whoever connects has to say all of what it asks.
 const TO_ASK: Duration = Duration::from_secs(10);
 
@@ -102,9 +106,11 @@ struct AuditState {
 }
 
 impl AuditState {
+    /// The words are partly the job's own, so they are cut to the length
+    /// of a name, and few are kept: this is read by people.
     fn record_blocked(&mut self, item: String) {
-        if self.blocked.len() < 50 {
-            self.blocked.insert(item);
+        if self.blocked.len() < MOST_REFUSALS {
+            self.blocked.insert(item.chars().take(LONGEST_REFUSAL).collect());
         }
     }
 

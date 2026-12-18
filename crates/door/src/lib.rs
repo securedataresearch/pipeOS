@@ -158,16 +158,25 @@ pub struct HostTraffic {
     pub bytes_received: u64,
 }
 
-/// Tamper-proof summary of outbound network activity for one job run.
+/// What one run of a job did on the network, as the box counted it: the
+/// job has no hand in it.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct EgressSummary {
     /// Per-host traffic counts for allowed requests.
     #[serde(default)]
     pub allowed: Vec<HostTraffic>,
-    /// Distinct hostnames or targets blocked by policy, SSRF filter, or TLS guard.
+    /// What it asked for and was refused, each with why.
     #[serde(default)]
     pub blocked: Vec<String>,
+}
+
+impl EgressSummary {
+    /// Whether the run asked for nothing on the network.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.allowed.is_empty() && self.blocked.is_empty()
+    }
 }
 
 /// A job, and how it is getting on.
@@ -205,6 +214,10 @@ pub struct Decision {
     pub job: String,
     /// The run it was about; none for trusting a job.
     pub run: Option<u64>,
+    /// The sites the job may reach from now on, when that is what was
+    /// decided.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sites: Option<Vec<String>>,
     /// In seconds since 1970.
     pub when: u64,
 }
@@ -236,6 +249,9 @@ pub enum Decided {
     /// The job requires TLS 1.3 or newer.
     #[serde(rename = "tls12 blocked")]
     Tls12Blocked,
+    /// The sites the job may reach were set: [`Decision::sites`].
+    #[serde(rename = "sites")]
+    Sites,
 }
 
 /// One run of a job.
@@ -248,6 +264,9 @@ pub struct JobRun {
     pub seconds: u64,
     /// Why it did not work, if it did not.
     pub problem: Option<String>,
+    /// What it did on the network.
+    #[serde(default)]
+    pub network: EgressSummary,
 }
 
 /// A certificate for one name, and its key.
@@ -346,7 +365,7 @@ pub enum Request {
         /// Who said so.
         by: String,
     },
-    /// Set where a job may send network traffic and which bound secrets it may use.
+    /// Set the sites a job may reach, and how much it may send and receive in a run.
     SetEgress {
         /// The job.
         job: String,
@@ -354,6 +373,8 @@ pub enum Request {
         hosts: Vec<String>,
         /// Optional per-run byte cap.
         max_bytes: Option<u64>,
+        /// Who said so.
+        by: String,
     },
     /// Allow or block a job from reaching RFC1918 local-network addresses.
     SetJobLan {
@@ -942,6 +963,7 @@ mod tests {
                 job: "x".into(),
                 hosts: vec!["api.example".into()],
                 max_bytes: Some(1024),
+                by: "Sam".into(),
             },
             Request::SetJobLan {
                 job: "x".into(),

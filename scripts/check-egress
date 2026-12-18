@@ -161,6 +161,9 @@ ask egress agent api.example
 ask run-job agent
 echo "$out" | grep -q 'site=path=/hello' && echo "$out" | grep -q 'slow=path=/slow' \
     && echo "$out" | grep -q 'unlisted=403' && echo "$out" | grep -q 'other=refused' && r=ok || { r=no; echo "$out"; }
+# who allowed the site is written down, and what the run was refused
+grep -q '"did":"sites".*"sites":\["api.example"\]' "$t/data/results/decisions" || { r=no; echo "no line for the site"; }
+grep -q '"blocked":.*"evil.example"' "$t/run/working/history/agent" || { r=no; cat "$t/run/working/history/agent"; }
 row "a job reaches a site an Owner allowed for it, however slow its answer, and no other" "$r"
 
 # 3. A site on the local network, only after an Owner allowed that; a name

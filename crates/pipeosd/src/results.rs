@@ -190,9 +190,23 @@ pub fn tls12(data: &Path, job: &str, allow_tls12: bool, by: &str, now: u64) -> R
     write_down(&folder(data), job, None, did, by, now)
 }
 
-/// Saves the tamper-proof network activity summary for a job run under
-/// `results/meta/JOB/RUN.json` (`0o640`, readable by the dashboard, unreachable
-/// by jobs).
+/// Writes down that somebody set the sites a job may reach.
+pub fn sites(data: &Path, job: &str, sites: &[String], by: &str, now: u64) -> Result<(), String> {
+    let _one = ONE.lock().unwrap_or_else(PoisonError::into_inner);
+    let decision = Decision {
+        by: by.into(),
+        did: Decided::Sites,
+        job: job.into(),
+        run: None,
+        sites: Some(sites.to_vec()),
+        when: now,
+    };
+    write_line(&folder(data), &decision)
+}
+
+/// Keeps what a run did on the network beside what it left, for whoever
+/// reviews that: `results/meta/JOB/RUN.json`, which the dashboard can read
+/// and no job can reach.
 pub fn save_egress_meta(data: &Path, job: &str, run: u64, summary: &EgressSummary) -> Result<(), String> {
     let _one = ONE.lock().unwrap_or_else(PoisonError::into_inner);
     let results = folder(data);
@@ -229,9 +243,14 @@ fn write_down(results: &Path, job: &str, run: Option<u64>, did: Decided, by: &st
         did,
         job,
         run,
+        sites: None,
         when: now,
     };
-    let line = serde_json::to_string(&decision).map_err(|e| e.to_string())?;
+    write_line(results, &decision)
+}
+
+fn write_line(results: &Path, decision: &Decision) -> Result<(), String> {
+    let line = serde_json::to_string(decision).map_err(|e| e.to_string())?;
     let path = results.join("decisions");
     let write = || {
         let mut file = OpenOptions::new().append(true).create(true).mode(0o640).open(&path)?;

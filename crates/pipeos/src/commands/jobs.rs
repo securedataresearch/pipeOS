@@ -120,6 +120,7 @@ pub fn egress(socket: &Path, job: String, hosts_arg: &str) -> Done {
             job,
             hosts,
             max_bytes: None,
+            by: "owner".into(),
         },
     )
     .and_then(saved)

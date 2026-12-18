@@ -273,6 +273,7 @@ impl Web {
             job: job.clone(),
             hosts,
             max_bytes,
+            by: who.name.clone(),
         };
         match self.ask(&egress) {
             Ok(_) => Ok(Answer::go_to(&format!("/jobs/one?job={job}"))),
@@ -472,7 +473,13 @@ fn about(job: &Job) -> String {
                 None => (icon("yes", "ok"), "Worked".to_string()),
                 Some(why) => (icon("no", "bad"), format!("Did not work: {why}")),
             };
-            row(&mark, &run.at, &format!("{how}. {} seconds", run.seconds), "")
+            let network = on_the_network(&run.network).join(". ");
+            let network = if network.is_empty() {
+                network
+            } else {
+                format!(". {network}")
+            };
+            row(&mark, &run.at, &format!("{how}. {} seconds{network}", run.seconds), "")
         })
         .collect();
     if runs.is_empty() {
@@ -585,42 +592,54 @@ fn waits(folder: &Path, one: &Left) -> String {
         )
 }
 
-fn egress_rows(folder: &Path, one: &Left) -> String {
-    let path = folder.join("meta").join(&one.job).join(format!("{}.json", one.run));
-    let Ok(bytes) = fs::read(path) else {
-        return String::new();
-    };
-    let Ok(summary) = serde_json::from_slice::<EgressSummary>(&bytes) else {
-        return String::new();
-    };
-    let mut out = String::new();
-    if summary.allowed.is_empty() && summary.blocked.is_empty() {
-        out += &row(&icon("world", ""), "Network", "None", "");
-        return out;
-    }
-    if !summary.allowed.is_empty() {
-        let sites: Vec<String> = summary
-            .allowed
-            .iter()
-            .map(|h| {
-                format!(
-                    "{} ({} req, {} B out, {} B in)",
-                    h.host, h.requests, h.bytes_sent, h.bytes_received
-                )
-            })
-            .collect();
-        let detail = sites.join(", ");
-        out += &row(&icon("world", ""), "Network sent", &detail, "");
+/// What a run did on the network, in sentences: what went to each site
+/// and came back, and what was refused. None when it did nothing there.
+fn on_the_network(summary: &EgressSummary) -> Vec<String> {
+    let mut said = Vec::new();
+    let sites: Vec<String> = summary
+        .allowed
+        .iter()
+        .map(|site| {
+            format!(
+                "{} to {} and {} back",
+                size(site.bytes_sent),
+                site.host,
+                size(site.bytes_received)
+            )
+        })
+        .collect();
+    if !sites.is_empty() {
+        said.push(format!("Sent {}", sites.join(", ")));
     }
     if !summary.blocked.is_empty() {
-        out += &row(
-            &icon("no", "bad"),
-            "Blocked network attempts",
-            &summary.blocked.join(", "),
-            "",
-        );
+        said.push(format!("Refused: {}", summary.blocked.join(", ")));
     }
-    out
+    said
+}
+
+/// A number of bytes, as people say it.
+fn size(bytes: u64) -> String {
+    match bytes {
+        0..1_000 => format!("{bytes} bytes"),
+        1_000..1_000_000 => format!("{} kB", bytes / 1_000),
+        _ => format!("{} MB", bytes / 1_000_000),
+    }
+}
+
+/// What the run that left these results did on the network, for whoever
+/// decides about them.
+fn egress_rows(folder: &Path, one: &Left) -> String {
+    let path = folder.join("meta").join(&one.job).join(format!("{}.json", one.run));
+    let Some(summary) = fs::read(path)
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<EgressSummary>(&bytes).ok())
+    else {
+        return String::new();
+    };
+    match on_the_network(&summary).as_slice() {
+        [] => row(&icon("world", ""), "Network", "It reached nothing", ""),
+        said => row(&icon("world", ""), "Network", &said.join(". "), ""),
+    }
 }
 
 /// The runs in a folder, the latest first. What has a name that `pipeosd`

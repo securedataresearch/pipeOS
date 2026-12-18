@@ -234,7 +234,7 @@ pub fn set_trusted(data: &Path, name: &str, trusted: bool, by: &str) -> Result<(
 }
 
 /// Sets where a job may reach on the network.
-pub fn set_egress(data: &Path, name: &str, hosts: &[String], max_bytes: Option<u64>) -> Result<(), String> {
+pub fn set_egress(data: &Path, name: &str, hosts: &[String], max_bytes: Option<u64>, by: &str) -> Result<(), String> {
     let folder = folder_of(data, name)?;
     let allow_lan = plan_of(&folder).egress.allow_lan;
     if hosts.len() > MOST_HOSTS {
@@ -254,6 +254,10 @@ pub fn set_egress(data: &Path, name: &str, hosts: &[String], max_bytes: Option<u
         if !clean_hosts.contains(&h) {
             clean_hosts.push(h);
         }
+    }
+    // who let it reach what is written down first, or it is not done
+    if clean_hosts != plan_of(&folder).egress.hosts {
+        results::sites(data, name, &clean_hosts, by, now())?;
     }
     change_plan(data, name, |plan| {
         plan.egress.hosts = clean_hosts;
@@ -347,6 +351,9 @@ pub fn list(data: &Path, working: &Working) -> Result<Vec<Job>, String> {
 struct Kept {
     /// What the script ended with; none when it was stopped.
     code: Option<i32>,
+    /// What it did on the network; left out of the line when nothing.
+    #[serde(default, skip_serializing_if = "EgressSummary::is_empty")]
+    network: EgressSummary,
     problem: Option<String>,
     seconds: u64,
     /// In seconds since 1970.
@@ -378,6 +385,7 @@ fn run_of(line: &str, zone: Option<&when::Zone>) -> Option<JobRun> {
         at,
         seconds: line.seconds,
         problem,
+        network: line.network,
     })
 }
 
@@ -607,8 +615,9 @@ pub fn run(
         }
         _ => Ok(0),
     };
-    let has_egress = !egress_summary.allowed.is_empty() || !egress_summary.blocked.is_empty();
-    let meta_saved = if has_egress || matches!(gathered, Ok(count) if count > 0) {
+    // beside what it left, for whoever reviews that; and in the job's
+    // history below, where a run that left nothing is seen too
+    let meta_saved = if matches!(gathered, Ok(count) if count > 0) {
         results::save_egress_meta(data, name, started_at, &egress_summary)
     } else {
         Ok(())
@@ -621,6 +630,7 @@ pub fn run(
         .or(gathered.as_ref().err());
     let line = Kept {
         code,
+        network: egress_summary,
         problem: problem.cloned(),
         seconds: began.elapsed().as_secs(),
         started: started_at,

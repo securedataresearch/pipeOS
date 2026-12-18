@@ -433,7 +433,9 @@ fn carry_out(request: &Request, settings: &Settings) -> Response {
             let done = with_jobs(job, settings, |data| match request {
                 Request::SetSchedule { when, .. } => jobs::set_schedule(data, job, when.as_ref()),
                 Request::SetTrusted { trusted, by, .. } => jobs::set_trusted(data, job, *trusted, by),
-                Request::SetEgress { hosts, max_bytes, .. } => jobs::set_egress(data, job, hosts, *max_bytes),
+                Request::SetEgress {
+                    hosts, max_bytes, by, ..
+                } => jobs::set_egress(data, job, hosts, *max_bytes, by),
                 Request::SetJobLan { allow_lan, by, .. } => jobs::set_allow_lan(data, job, *allow_lan, by),
                 Request::SetJobTls12 { allow_tls12, by, .. } => jobs::set_allow_tls12(data, job, *allow_tls12, by),
                 Request::Decide { run, approve, by, .. } => {
