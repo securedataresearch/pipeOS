@@ -34,4 +34,14 @@ table inet pipeos {
 	chain forward {
 		type filter hook forward priority filter; policy drop;
 	}
+	chain output {
+		type filter hook output priority filter; policy accept;
+		# A job reaches nothing: not the Internet, not the office, not a
+		# name server, not another program on this box. What it sends is
+		# dropped, but for the ports where pipeosd listens, which lets a
+		# run through to the sites an Owner allowed for its job (#571,
+		# crates/pipeosd/src/egress.rs). The assistant's user the same.
+		meta skuid { 801, 10000-59999 } oif lo ip daddr 127.0.0.1 tcp dport 38000-38099 accept
+		meta skuid { 801, 10000-59999 } drop
+	}
 }

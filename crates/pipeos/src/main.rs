@@ -41,6 +41,14 @@ const USAGE: &str = "usage: pipeos [--socket PATH] COMMAND
               no longer
   remove-job NAME
               erase the job NAME, its files and what waits for approval
+  egress NAME SITES
+              the sites the job NAME may reach, with commas between, such
+              as: egress report api.example.com,files.example.com. With
+              `none` it reaches nothing, which is how a job begins
+  egress-lan NAME allow|block
+              let the job NAME reach sites on the local network, or not
+  egress-tls12 NAME allow|block
+              let the job NAME reach sites that speak only TLS 1.2, or not
   sticks      the USB sticks a new pipeOS stick could be made on
   make-stick STICK
               say what would be erased to make STICK, one of those, a

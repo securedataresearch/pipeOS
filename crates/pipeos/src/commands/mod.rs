@@ -16,7 +16,7 @@ use door::{Request, Response};
 pub fn takes(command: &str) -> usize {
     match command {
         "schedule" => 4,
-        "set-job" | "dashboard" => 2,
+        "set-job" | "dashboard" | "egress" | "egress-lan" | "egress-tls12" => 2,
         "remove-job" | "name" | "update" | "run-job" | "set-clock" | "updates" | "look" | "make-stick" | "measure" => 1,
         _ => 0,
     }
@@ -84,6 +84,24 @@ pub fn run(command: &str, socket: &Path, given: Vec<String>, yes: bool) -> Resul
         }
         "remove-job" => jobs::remove(socket, needs("the job's name")?),
         "run-job" => jobs::run(socket, needs("the job's name")?),
+        "egress" => {
+            let (Some(job), Some(hosts)) = (first, given.next()) else {
+                return Err("egress needs the job's name and allowed sites (or `none`)".into());
+            };
+            jobs::egress(socket, job, &hosts)
+        }
+        "egress-lan" => {
+            let (Some(job), Some(mode)) = (first, given.next()) else {
+                return Err("egress-lan needs the job's name and `allow` or `block`".into());
+            };
+            jobs::egress_lan(socket, job, &mode)?
+        }
+        "egress-tls12" => {
+            let (Some(job), Some(mode)) = (first, given.next()) else {
+                return Err("egress-tls12 needs the job's name and `allow` or `block`".into());
+            };
+            jobs::egress_tls12(socket, job, &mode)?
+        }
         "installer" => Ok(crate::install::ask(socket)),
         "sticks" => sticks::list(socket),
         "make-stick" => {

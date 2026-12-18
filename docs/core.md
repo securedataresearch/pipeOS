@@ -53,7 +53,7 @@ Built in, and off until the owner turns it on:
 |---|---|---|
 | `pipeos-web` | core, rebuild | The dashboard (`pipeos-dashboard`). The same program answers for `NAME.local`, and for `pipeos.local` while this box holds it, and speaks to the other boxes (`docs/cluster.md`): where the pages are not served, the name must not lead. It says the name, the address and "who is there?" to the network, and nothing else (#528). |
 | `pipeos-identity` | core, carry | The box's permanent id from its hardware. |
-| `pipeos-firewall`, `pipeos-net` | core, carry | Every wired port asks for an address by itself. Only the local network gets in, only to services that are on, and IPv4 only. If the rules cannot be loaded the box stays off the network (#528). |
+| `pipeos-firewall`, `pipeos-net` | core, carry | Every wired port asks for an address by itself. Only the local network gets in, only to services that are on, and IPv4 only. If the rules cannot be loaded the box stays off the network (#528). Nothing a job or the assistant sends leaves the box, but through `pipeosd` to the sites an Owner allowed that job (#571). |
 | `pipeos-look` | core, new | Once a day, fetches the signed version list from GitHub. Installs nothing (#456). |
 | `pipeos-clock` | core, new | Sets the clock from a public time server and keeps it right. `pipeosd` sets it when the Owner asks, and says when it cannot be right (#525). |
 | `pipeos-vault` | core, carry and change | Sealed to the TPM, not to values read from the hardware (#439). |
@@ -377,10 +377,29 @@ Sam, by answering questions.
    results only. What is deleted stays in a bin for 30 days, and is emptied
    early, oldest first, if space runs short (#521).
 5. **Two spending limits**, one for each month and one for each day (#519).
-6. **What the assistant may reach on the internet is not limited** (#387).
-   So it is given only the files of the job it is building, never a secret's
-   value, and the page of what leaves the box says what a tricked assistant
-   could do (#397).
+6. **A job reaches nothing on the network unless an Owner allowed a site
+   for it** (#571, changed 2026-12-18; it was "what the assistant may reach
+   on the internet is not limited", #387).
+   - Why: a job reads the office's files, and a script that was tricked, or
+     written by a tricked assistant, could send them anywhere before anybody
+     reviewed a result.
+   - How: the firewall drops everything a job's user sends, and the
+     assistant's (`firewall.nft`, `chain output`). A run of a job with
+     allowed sites is let through to those by `pipeosd`
+     (`crates/pipeosd/src/egress.rs`): HTTPS on port 443, to the site that
+     was named, at a public address, speaking TLS 1.3. A site in the
+     office, or one that speaks only TLS 1.2, needs an Owner's yes for that
+     job, and so does every change of a job's sites; each is written down
+     with who and when (`results/decisions`). What a run sent, where to, and
+     what it was refused is in the job's history and beside its results.
+   - What it does not stop: an allowed site that keeps what it is sent is a
+     way out, for as much as a run may send (50 MB unless the Owner sets
+     another limit). Allowing a site is trusting it with what the job can
+     read.
+   - Still as it was: the assistant is given only the files of the job it is
+     building and never a secret's value, and the page of what leaves the
+     box says the rest (#397). Giving a job a secret for one site, without
+     the job seeing it, is its own piece (#521, #439).
 7. **A new box sends two things**: is there a newer version, and what time
    is it (#397, #525).
 8. **A failed backup changes the first screen at once** (#243, #394). Jobs

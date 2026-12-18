@@ -108,6 +108,8 @@ impl Web {
             ("POST", "/jobs/save", Some(who)) => self.save_job(who, asked),
             ("POST", "/jobs/run", Some(who)) => self.run_job(who, asked.typed("job")),
             ("POST", "/jobs/trust", Some(who)) => self.trust_job(who, asked),
+            ("POST", "/jobs/lan", Some(who)) => self.lan_job(who, asked),
+            ("POST", "/jobs/tls12", Some(who)) => self.tls12_job(who, asked),
             ("POST", "/jobs/remove", Some(who)) => self.remove_job(who, asked.typed("job")),
             ("GET", "/results", Some(who)) => self.results(who, ""),
             ("GET", "/results/file", Some(who)) => self.result_file(who, "published", asked),

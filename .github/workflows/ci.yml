@@ -106,6 +106,10 @@ jobs:
       # programs it does not know
       - if: matrix.share == 'rest' && steps.merged.outputs.checked != 'yes'
         run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      # scripts/check-egress loads the box's firewall rules, in a network of
+      # its own, with nft
+      - if: matrix.share == 'rest' && steps.merged.outputs.checked != 'yes'
+        run: command -v nft || { sudo apt-get update && sudo apt-get install -y --no-install-recommends nftables; }
       # The virtual machines are emulated here, without KVM. This builder is
       # itself a virtual machine, and with KVM inside it the machine's
       # firmware twice stopped before it reached GRUB (#465, #468). Emulated

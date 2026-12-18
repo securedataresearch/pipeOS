@@ -20,7 +20,7 @@ pub const DEFAULT_SOCKET: &str = "/run/pipeos/door.sock";
 
 /// The largest request or answer, in bytes, newline included. A longer line
 /// is refused without being parsed.
-pub const MAX_FRAME: usize = 64 * 1024;
+pub const MAX_FRAME: usize = 256 * 1024;
 
 /// How long either side waits for the other before giving up.
 pub const TIMEOUT: Duration = Duration::from_secs(5);
@@ -36,6 +36,9 @@ pub const UPDATE_LIMIT: Duration = Duration::from_secs(30 * 60);
 
 /// How long a job may run. Then it is stopped.
 pub const JOB_LIMIT: Duration = Duration::from_secs(10 * 60);
+
+/// Default outbound data limit for one job run, in bytes (50 MB).
+pub const DEFAULT_EGRESS_MAX_BYTES: u64 = 50 * 1024 * 1024;
 
 /// A password or a recovery code on its way through the door. It is not shown
 /// where a request or an answer is printed for a log.
@@ -122,6 +125,64 @@ pub struct When {
     pub zone: String,
 }
 
+/// What a job may reach on the network.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct EgressPolicy {
+    /// Allowed destination hostnames (or RFC1918 addresses when `allow_lan` is true).
+    /// Empty means the job has no network access.
+    #[serde(default)]
+    pub hosts: Vec<String>,
+    /// Maximum outbound and inbound bytes allowed per run, if set.
+    #[serde(default)]
+    pub max_bytes: Option<u64>,
+    /// Whether an Owner approved reaching RFC1918 addresses on the local network.
+    #[serde(default)]
+    pub allow_lan: bool,
+    /// Whether an Owner approved falling back to TLS 1.2 when a site lacks TLS 1.3.
+    #[serde(default)]
+    pub allow_tls12: bool,
+}
+
+/// Outbound traffic counted for one destination host during a job run.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct HostTraffic {
+    /// The destination hostname.
+    pub host: String,
+    /// Number of allowed requests or tunnels opened.
+    pub requests: u32,
+    /// Bytes sent to the upstream host.
+    pub bytes_sent: u64,
+    /// Bytes received from the upstream host.
+    pub bytes_received: u64,
+}
+
+/// The name under which the sites of a run are counted together, when it
+/// reached more than are kept each by name.
+pub const OTHER_SITES: &str = "other sites";
+
+/// What one run of a job did on the network, as the box counted it: the
+/// job has no hand in it.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct EgressSummary {
+    /// Per-host traffic counts for allowed requests.
+    #[serde(default)]
+    pub allowed: Vec<HostTraffic>,
+    /// What it asked for and was refused, each with why.
+    #[serde(default)]
+    pub blocked: Vec<String>,
+}
+
+impl EgressSummary {
+    /// Whether the run asked for nothing on the network.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.allowed.is_empty() && self.blocked.is_empty()
+    }
+}
+
 /// A job, and how it is getting on.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -138,6 +199,9 @@ pub struct Job {
     pub running: bool,
     /// Its last runs, the latest first.
     pub runs: Vec<JobRun>,
+    /// Where this job may reach on the network, if anywhere.
+    #[serde(default)]
+    pub egress: EgressPolicy,
 }
 
 /// One line of the file `decisions` beside the results, which `pipeosd`
@@ -154,6 +218,10 @@ pub struct Decision {
     pub job: String,
     /// The run it was about; none for trusting a job.
     pub run: Option<u64>,
+    /// The sites the job may reach from now on, when that is what was
+    /// decided.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sites: Option<Vec<String>>,
     /// In seconds since 1970.
     pub when: u64,
 }
@@ -173,6 +241,21 @@ pub enum Decided {
     /// They wait for approval again.
     #[serde(rename = "not trusted")]
     NotTrusted,
+    /// The job may reach local-network (RFC1918) addresses.
+    #[serde(rename = "lan allowed")]
+    LanAllowed,
+    /// The job may no longer reach local-network addresses.
+    #[serde(rename = "lan blocked")]
+    LanBlocked,
+    /// The job may fall back to TLS 1.2 for older sites.
+    #[serde(rename = "tls12 allowed")]
+    Tls12Allowed,
+    /// The job requires TLS 1.3 or newer.
+    #[serde(rename = "tls12 blocked")]
+    Tls12Blocked,
+    /// The sites the job may reach were set: [`Decision::sites`].
+    #[serde(rename = "sites")]
+    Sites,
 }
 
 /// One run of a job.
@@ -185,6 +268,9 @@ pub struct JobRun {
     pub seconds: u64,
     /// Why it did not work, if it did not.
     pub problem: Option<String>,
+    /// What it did on the network.
+    #[serde(default)]
+    pub network: EgressSummary,
 }
 
 /// A certificate for one name, and its key.
@@ -281,6 +367,35 @@ pub enum Request {
         /// Whether.
         trusted: bool,
         /// Who said so.
+        by: String,
+    },
+    /// Set the sites a job may reach, and how much it may send and receive in a run.
+    SetEgress {
+        /// The job.
+        job: String,
+        /// Allowed destination hostnames.
+        hosts: Vec<String>,
+        /// Optional per-run byte cap.
+        max_bytes: Option<u64>,
+        /// Who said so.
+        by: String,
+    },
+    /// Allow or block a job from reaching RFC1918 local-network addresses.
+    SetJobLan {
+        /// The job.
+        job: String,
+        /// Whether local-network addresses are permitted.
+        allow_lan: bool,
+        /// Who approved or revoked this.
+        by: String,
+    },
+    /// Allow or block a job from falling back to TLS 1.2.
+    SetJobTls12 {
+        /// The job.
+        job: String,
+        /// Whether TLS 1.2 fallback is permitted.
+        allow_tls12: bool,
+        /// Who approved or revoked this.
         by: String,
     },
     /// Take a job away, with its files. What it published stays.
@@ -847,6 +962,22 @@ mod tests {
             Request::SetJob {
                 job: "x".into(),
                 script: "#!/bin/sh\n".into(),
+            },
+            Request::SetEgress {
+                job: "x".into(),
+                hosts: vec!["api.example".into()],
+                max_bytes: Some(1024),
+                by: "Sam".into(),
+            },
+            Request::SetJobLan {
+                job: "x".into(),
+                allow_lan: true,
+                by: "Sam".into(),
+            },
+            Request::SetJobTls12 {
+                job: "x".into(),
+                allow_tls12: true,
+                by: "Sam".into(),
             },
             Request::RunJob { job: "x".into() },
             Request::WriteOut {},

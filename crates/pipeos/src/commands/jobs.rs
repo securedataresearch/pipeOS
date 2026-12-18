@@ -101,3 +101,63 @@ pub fn list(socket: &Path) -> Done {
     }
     Ok(ExitCode::SUCCESS)
 }
+
+/// Sets the sites a job may reach.
+pub fn egress(socket: &Path, job: String, hosts_arg: &str) -> Done {
+    let hosts: Vec<String> = if hosts_arg == "none" {
+        Vec::new()
+    } else {
+        hosts_arg
+            .split(',')
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_ascii_lowercase)
+            .collect()
+    };
+    ask(
+        socket,
+        &Request::SetEgress {
+            job,
+            hosts,
+            max_bytes: None,
+            by: "owner".into(),
+        },
+    )
+    .and_then(saved)
+}
+
+/// Allows or blocks RFC1918 local-network addresses for a job.
+pub fn egress_lan(socket: &Path, job: String, mode: &str) -> Result<Done, String> {
+    let allow_lan = match mode {
+        "allow" => true,
+        "block" => false,
+        _ => return Err("egress-lan takes `allow` or `block`".into()),
+    };
+    Ok(ask(
+        socket,
+        &Request::SetJobLan {
+            job,
+            allow_lan,
+            by: "owner".into(),
+        },
+    )
+    .and_then(saved))
+}
+
+/// Allows or blocks TLS 1.2 fallback for a job.
+pub fn egress_tls12(socket: &Path, job: String, mode: &str) -> Result<Done, String> {
+    let allow_tls12 = match mode {
+        "allow" => true,
+        "block" => false,
+        _ => return Err("egress-tls12 takes `allow` or `block`".into()),
+    };
+    Ok(ask(
+        socket,
+        &Request::SetJobTls12 {
+            job,
+            allow_tls12,
+            by: "owner".into(),
+        },
+    )
+    .and_then(saved))
+}

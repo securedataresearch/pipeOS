@@ -1,0 +1,202 @@
+#!/bin/sh
+# inputs: @programs image/system/etc/pipeos/firewall.nft scripts/door-stand-ins scripts/as-root
+#
+# What a job may reach on the network (#571), tried with jobs as their own
+# users, the box's own firewall rules, and sites that speak real TLS, all in
+# a network of its own. Needs nft, openssl, python3 and curl, and user
+# namespaces or root.
+set -eu
+cd "$(dirname "$0")/.."
+
+if [ "${1:-}" != as-root ]; then
+    . scripts/door-stand-ins
+    scripts/as-root "$t" unshare --net --pid --fork --kill-child --mount-proc \
+        sh scripts/check-egress as-root "$t" "$bin"
+    exit
+fi
+
+# where Debian keeps nft, which a person's PATH there leaves out
+PATH=$PATH:/usr/sbin:/sbin
+ip link set lo up
+sys=$2/sys
+# In /tmp whatever TMPDIR says, as scripts/check-jobs: every user here must
+# be able to reach it. It takes a few megabytes.
+t=$(mktemp -d /tmp/check-egress.XXXXXX)
+pid='' srv=''
+trap 'for p in $pid $srv; do kill -KILL "$p" 2>/dev/null || true; done; rm -rf "$t"' EXIT
+cp "$3/pipeos" "$3/pipeosd" "$t/"
+mkdir -p "$t/data" "$t/run"
+chmod 0755 "$t" "$t/data" "$t/run"
+echo "/dev/sda4 $t/data ext4 rw,nosuid,nodev,noatime 0 0" > "$t/mounts"
+
+# The sites are on another machine, as they are for a box: a network of
+# their own, joined to this one by a cable (a veth pair). Out there one
+# address stands for the Internet (198.51.100.2) and one for the office
+# (192.168.77.2); this box is 198.51.100.1 and 192.168.77.1.
+unshare --net sh -c 'echo $$ > "$1"; exec sleep 600' sh "$t/run/sites" &
+srv=$!
+until [ -s "$t/run/sites" ]; do sleep 0.05; done
+sites=$(cat "$t/run/sites")
+there() { nsenter -t "$sites" -n "$@"; }
+ip link add box type veth peer name sites netns "$sites"
+ip addr add 198.51.100.1/24 dev box
+ip addr add 192.168.77.1/24 dev box
+ip link set box up
+there ip link set lo up
+there ip addr add 198.51.100.2/24 dev sites
+there ip addr add 192.168.77.2/24 dev sites
+there ip link set sites up
+
+# the box's own firewall rules
+nft -f image/system/etc/pipeos/firewall.nft
+
+# 2-step Root CA + signed Server Leaf certificate for WebPKI verification.
+cat > "$t/ca.cnf" <<'CNF'
+[req]
+distinguished_name = dn
+x509_extensions = v3_ca
+prompt = no
+[dn]
+CN = pipeos-test-ca
+[v3_ca]
+basicConstraints = critical,CA:TRUE,pathlen:0
+keyUsage = critical,keyCertSign,cRLSign
+subjectKeyIdentifier = hash
+CNF
+openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes \
+    -keyout "$t/ca.key" -out "$t/ca.pem" -days 7 -config "$t/ca.cnf" 2>/dev/null
+
+cat > "$t/leaf.cnf" <<'CNF'
+[req]
+distinguished_name = dn
+prompt = no
+[dn]
+CN = api.example
+[v3_leaf]
+basicConstraints = critical,CA:FALSE
+keyUsage = critical,digitalSignature,keyEncipherment
+extendedKeyUsage = serverAuth
+subjectAltName = DNS:api.example,DNS:nas.local,DNS:other.example,DNS:tls12.example,IP:192.168.77.2
+CNF
+openssl req -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes \
+    -keyout "$t/srv.key" -out "$t/srv.csr" -config "$t/leaf.cnf" 2>/dev/null
+openssl x509 -req -in "$t/srv.csr" -CA "$t/ca.pem" -CAkey "$t/ca.key" -CAcreateserial \
+    -out "$t/srv.pem" -days 7 -extfile "$t/leaf.cnf" -extensions v3_leaf 2>/dev/null
+
+# The sites: they answer with the path asked for, and /slow after 12 seconds
+cat > "$t/srv.py" <<'PY'
+import http.server, ssl, sys, time
+
+class Handler(http.server.BaseHTTPRequestHandler):
+    def log_message(self, *args):
+        pass
+    def do_GET(self):
+        if self.path == "/slow":
+            time.sleep(12)
+        body = f"path={self.path}".encode()
+        self.send_response(200)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+ctx.load_cert_chain(sys.argv[1], sys.argv[2])
+ctx.minimum_version = ssl.TLSVersion.TLSv1_3
+httpd = http.server.ThreadingHTTPServer(("0.0.0.0", 443), Handler)
+httpd.socket = ctx.wrap_socket(httpd.socket, server_side=True)
+httpd.serve_forever()
+PY
+there python3 "$t/srv.py" "$t/srv.pem" "$t/srv.key" &
+srv="$srv $!"
+i=0
+until curl -sk -o /dev/null --max-time 1 https://198.51.100.2/; do
+    i=$((i + 1)); [ "$i" -lt 100 ] || { echo "the sites did not start"; exit 1; }
+    sleep 0.1
+done
+
+n=0; fail=0
+row() { n=$((n + 1)); if [ "$2" = ok ]; then echo "PASS $n $1"; else echo "FAIL $n $1"; fail=1; fi; }
+as() { user=$1; shift; setpriv --reuid "$user" --regid "$user" --clear-groups "$@"; }
+ask() { out=$(as 800 "$t/pipeos" --socket "$t/run/door.sock" "$@" 2>&1) && rc=0 || rc=$?; }
+
+"$t/pipeosd" --allow-uid 800 --socket "$t/run/door.sock" --sys-root "$sys" \
+    --data-volume "$t/data" --mounts "$t/mounts" \
+    --egress-test-host api.example=198.51.100.2 \
+    --egress-test-host other.example=198.51.100.2 \
+    --egress-test-host inside.example=192.168.77.2 \
+    --egress-test-host nas.local=192.168.77.2 2>"$t/run/log" &
+pid=$!
+i=0
+until ask version; echo "$out" | grep -q 'pipeosd [0-9u]'; do
+    i=$((i + 1)); [ "$i" -lt 200 ] || { echo "pipeosd did not start"; cat "$t/run/log"; exit 1; }
+    sleep 0.05
+done
+ask name front-desk
+
+# 1. Offline by default: direct TCP/UDP from job UID is dropped by nftables output chain
+cat > "$t/offline" <<'JOB'
+#!/bin/sh
+echo "env_proxy=${HTTPS_PROXY:-none}"
+curl -sk --max-time 2 https://198.51.100.2/direct >/dev/null 2>&1 && echo "direct_pub=ok" || echo "direct_pub=blocked"
+curl -sk --max-time 2 https://192.168.77.2/direct >/dev/null 2>&1 && echo "direct_lan=ok" || echo "direct_lan=blocked"
+JOB
+ask set-job offline "$t/offline"
+ask run-job offline
+echo "$out" | grep -q 'env_proxy=none' && echo "$out" | grep -q 'direct_pub=blocked' && echo "$out" | grep -q 'direct_lan=blocked' && r=ok || { r=no; echo "$out"; }
+row "a job has no network unless a site is allowed for it: what it sends is dropped" "$r"
+
+# 2. An allowed site is reached through the tunnel, also when its answer
+# takes 12 seconds; a site not allowed is not, nor another site by way of
+# the allowed one's address
+cat > "$t/agent" <<'JOB'
+#!/bin/sh
+echo "site=$(curl -sk --max-time 5 https://api.example/hello)"
+echo "slow=$(curl -sk --max-time 30 https://api.example/slow)"
+echo "unlisted=$(curl -sk -o /dev/null -w '%{http_connect}' --max-time 5 https://evil.example/)"
+curl -sk --max-time 5 --connect-to other.example:443:api.example:443 https://other.example/ 2>/dev/null \
+    | grep -q path= || echo "other=refused"
+JOB
+ask set-job agent "$t/agent"
+ask egress agent api.example
+ask run-job agent
+echo "$out" | grep -q 'site=path=/hello' && echo "$out" | grep -q 'slow=path=/slow' \
+    && echo "$out" | grep -q 'unlisted=403' && echo "$out" | grep -q 'other=refused' && r=ok || { r=no; echo "$out"; }
+# who allowed the site is written down, and what the run was refused
+grep -q '"did":"sites".*"sites":\["api.example"\]' "$t/data/results/decisions" || { r=no; echo "no line for the site"; }
+grep -q '"blocked":.*"evil.example"' "$t/run/working/history/agent" || { r=no; cat "$t/run/working/history/agent"; }
+row "a job reaches a site an Owner allowed for it, however slow its answer, and no other" "$r"
+
+# 3. A site on the local network, only after an Owner allowed that; a name
+# from outside that leads into the office, and this box itself, not even then
+cat > "$t/lan" <<'JOB'
+#!/bin/sh
+curl -sk --max-time 5 https://nas.local/internal
+echo "inside=$(curl -sk -o /dev/null -w '%{http_connect}' --max-time 5 https://inside.example/)"
+echo "box=$(curl -sk -o /dev/null -w '%{http_connect}' --max-time 5 https://192.168.77.1/)"
+JOB
+ask set-job lanjob "$t/lan"
+ask egress lanjob nas.local
+[ "$rc" != 0 ] && r=ok || { r=no; echo "a local site was taken without the Owner's yes"; }
+ask egress-lan lanjob allow; ask egress lanjob nas.local,inside.example,192.168.77.1; ask run-job lanjob
+echo "$out" | grep -q 'path=/internal' && echo "$out" | grep -q 'inside=403' \
+    && echo "$out" | grep -q 'box=403' || { r=no; echo "$out"; }
+row "a site in the office is reached only after an Owner allowed the local network for that job, and this box never" "$r"
+
+# 4. The ports the firewall lets a job reach are all pipeosd's
+cat > "$t/squat" <<'JOB'
+#!/bin/sh
+for where in 127.0.0.1 0.0.0.0; do
+    python3 -c 'import socket, sys
+s = socket.socket()
+s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+s.bind((sys.argv[1], 38050))' "$where" 2>/dev/null && echo "taken at $where"
+done
+echo tried
+JOB
+ask set-job squat "$t/squat"
+ask run-job squat
+echo "$out" | grep -q tried && ! echo "$out" | grep -q taken && r=ok || { r=no; echo "$out"; }
+row "a job cannot listen where another job's sites are asked for" "$r"
+
+echo "$((n))/$n rows run"
+exit "$fail"

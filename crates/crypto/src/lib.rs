@@ -16,7 +16,14 @@ pub mod tls;
 use std::fmt;
 
 use aws_lc_rs::signature::{self, KeyPair as _};
-use aws_lc_rs::{digest, rand};
+use aws_lc_rs::{constant_time, digest, rand};
+
+/// Whether `a` and `b` are the same bytes, compared in constant time for
+/// equal lengths.
+#[must_use]
+pub fn same_bytes(a: &[u8], b: &[u8]) -> bool {
+    constant_time::verify_slices_are_equal(a, b).is_ok()
+}
 
 /// A signature algorithm. Everything pipeOS signs is signed with both.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
