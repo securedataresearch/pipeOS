@@ -220,6 +220,10 @@ fn serve(settings: Settings) -> io::Result<()> {
         settings.socket.display(),
         settings.allow_uid
     );
+    match egress::hold_ports() {
+        0 => {}
+        missing => eprintln!("pipeosd: {missing} of the ports for jobs' sites are taken by another program"),
+    }
     if let Some(watchdog) = &settings.watchdog {
         watchdog::hold_off(watchdog.clone(), settings.socket.clone());
     }

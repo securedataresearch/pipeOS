@@ -37,16 +37,42 @@ const TO_ASK: Duration = Duration::from_secs(10);
 /// Maximum HTTP request head size accepted from a job.
 const LONGEST_HEAD: usize = 64 * 1024;
 
-static USED_PORTS: Mutex<BTreeSet<u16>> = Mutex::new(BTreeSet::new());
+/// The ports, which this program holds from its start to its end. A job
+/// may listen on this box too, and a port left free between runs would be
+/// one a job could take: to stand in for the proxy of another, or to be
+/// spoken to by another, which the firewall lets through to these ports.
+static HELD: Mutex<Vec<TcpListener>> = Mutex::new(Vec::new());
 
-struct PortGuard(u16);
+/// Takes every port there is for jobs, and says how many could not be had.
+pub fn hold_ports() -> usize {
+    let mut held = HELD.lock().unwrap_or_else(PoisonError::into_inner);
+    held.extend((FIRST_PORT..=LAST_PORT).filter_map(|port| TcpListener::bind((Ipv4Addr::LOCALHOST, port)).ok()));
+    usize::from(LAST_PORT - FIRST_PORT) + 1 - held.len()
+}
 
-impl Drop for PortGuard {
-    fn drop(&mut self) {
-        USED_PORTS
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .remove(&self.0);
+/// A port for one run, given back by [`RunningProxy::finish`].
+pub fn a_port() -> Result<TcpListener, String> {
+    let listener = HELD
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .pop()
+        .ok_or("no port is free for the job to reach its sites through")?;
+    // whoever connected while no run had it was not meant for this one
+    if listener.set_nonblocking(true).is_ok() {
+        while listener.accept().is_ok() {}
+    }
+    listener
+        .set_nonblocking(false)
+        .map_err(|e| format!("the port for the job's sites cannot be used: {e}"))?;
+    Ok(listener)
+}
+
+fn give_back(listener: TcpListener) {
+    let ours = listener
+        .local_addr()
+        .is_ok_and(|addr| (FIRST_PORT..=LAST_PORT).contains(&addr.port()));
+    if ours {
+        HELD.lock().unwrap_or_else(PoisonError::into_inner).push(listener);
     }
 }
 
@@ -66,8 +92,7 @@ pub struct RunningProxy {
     stop: Arc<AtomicBool>,
     state: Arc<Mutex<AuditState>>,
     shared: Arc<Shared>,
-    accept_thread: Option<JoinHandle<()>>,
-    _port: PortGuard,
+    accept_thread: Option<JoinHandle<TcpListener>>,
 }
 
 #[derive(Default)]
@@ -147,9 +172,13 @@ impl Shared {
 }
 
 impl RunningProxy {
-    /// Starts an ephemeral egress proxy on `127.0.0.1` for one job run.
-    pub fn start(policy: EgressPolicy, deadline: Instant, test: TestOptions) -> Result<Self, String> {
-        let (listener, port) = bind_reserved_port()?;
+    /// Answers on `listener` (see [`a_port`]) for one run of a job.
+    pub fn start(
+        listener: TcpListener,
+        policy: EgressPolicy,
+        deadline: Instant,
+        test: TestOptions,
+    ) -> Result<Self, String> {
         let addr = listener
             .local_addr()
             .map_err(|e| format!("the egress proxy address could not be read: {e}"))?;
@@ -173,7 +202,7 @@ impl RunningProxy {
         let stop_loop = Arc::clone(&stop);
         let in_loop = Arc::clone(&shared);
         let accept_thread = thread::Builder::new()
-            .name(format!("egress-{}", port.0))
+            .name(format!("egress-{}", addr.port()))
             .spawn(move || accept_loop(listener, stop_loop, in_loop))
             .map_err(|e| format!("the egress proxy could not start: {e}"))?;
         Ok(Self {
@@ -183,7 +212,6 @@ impl RunningProxy {
             state,
             shared,
             accept_thread: Some(accept_thread),
-            _port: port,
         })
     }
 
@@ -213,29 +241,15 @@ impl RunningProxy {
             }
         }
         let _ = TcpStream::connect_timeout(&self.addr, Duration::from_millis(200));
-        if let Some(handle) = self.accept_thread.take() {
-            let _ = handle.join();
+        if let Some(Ok(listener)) = self.accept_thread.take().map(JoinHandle::join) {
+            give_back(listener);
         }
         let mut guard = self.state.lock().unwrap_or_else(PoisonError::into_inner);
         std::mem::take(&mut *guard).into_summary()
     }
 }
 
-fn bind_reserved_port() -> Result<(TcpListener, PortGuard), String> {
-    let mut used = USED_PORTS.lock().unwrap_or_else(PoisonError::into_inner);
-    for port in FIRST_PORT..=LAST_PORT {
-        if used.contains(&port) {
-            continue;
-        }
-        if let Ok(listener) = TcpListener::bind((Ipv4Addr::LOCALHOST, port)) {
-            used.insert(port);
-            return Ok((listener, PortGuard(port)));
-        }
-    }
-    Err("every port for the egress proxy is in use".into())
-}
-
-fn accept_loop(listener: TcpListener, stop: Arc<AtomicBool>, shared: Arc<Shared>) {
+fn accept_loop(listener: TcpListener, stop: Arc<AtomicBool>, shared: Arc<Shared>) -> TcpListener {
     let workers = Arc::new(Mutex::new(Vec::<JoinHandle<()>>::new()));
     for incoming in listener.incoming() {
         if stop.load(Ordering::SeqCst) {
@@ -266,6 +280,7 @@ fn accept_loop(listener: TcpListener, stop: Arc<AtomicBool>, shared: Arc<Shared>
     for handle in list {
         let _ = handle.join();
     }
+    listener
 }
 
 struct ParsedHead {
@@ -964,7 +979,9 @@ mod tests {
             allow_loopback: true,
             host_overrides: overrides,
         };
-        let proxy = RunningProxy::start(policy, Instant::now() + Duration::from_secs(15), test).unwrap();
+        let port_of_its_own = TcpListener::bind("127.0.0.1:0").unwrap();
+        let until = Instant::now() + Duration::from_secs(15);
+        let proxy = RunningProxy::start(port_of_its_own, policy, until, test).unwrap();
         let word = proxy.env_vars()[0].1.clone();
         let word = word
             .trim_start_matches("http://")

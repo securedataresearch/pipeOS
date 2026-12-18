@@ -548,6 +548,7 @@ pub fn run(
         None
     } else {
         Some(egress::RunningProxy::start(
+            egress::a_port()?,
             plan.egress.clone(),
             Instant::now() + limit,
             egress_test.clone(),

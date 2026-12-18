@@ -179,5 +179,21 @@ echo "$out" | grep -q 'path=/internal' && echo "$out" | grep -q 'inside=403' \
     && echo "$out" | grep -q 'box=403' || { r=no; echo "$out"; }
 row "a site in the office is reached only after an Owner allowed the local network for that job, and this box never" "$r"
 
+# 4. The ports the firewall lets a job reach are all pipeosd's
+cat > "$t/squat" <<'JOB'
+#!/bin/sh
+for where in 127.0.0.1 0.0.0.0; do
+    python3 -c 'import socket, sys
+s = socket.socket()
+s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+s.bind((sys.argv[1], 38050))' "$where" 2>/dev/null && echo "taken at $where"
+done
+echo tried
+JOB
+ask set-job squat "$t/squat"
+ask run-job squat
+echo "$out" | grep -q tried && ! echo "$out" | grep -q taken && r=ok || { r=no; echo "$out"; }
+row "a job cannot listen where another job's sites are asked for" "$r"
+
 echo "$((n))/$n rows run"
 exit "$fail"
