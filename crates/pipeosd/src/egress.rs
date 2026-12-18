@@ -31,6 +31,9 @@ pub const LAST_PORT: u16 = 38_099;
 /// Maximum concurrent proxy connections per job run.
 const MOST_WORKERS: usize = 8;
 
+/// How long whoever connects has to say all of what it asks.
+const TO_ASK: Duration = Duration::from_secs(10);
+
 /// Maximum HTTP request head size accepted from a job.
 const LONGEST_HEAD: usize = 64 * 1024;
 
@@ -62,6 +65,7 @@ pub struct RunningProxy {
     token: String,
     stop: Arc<AtomicBool>,
     state: Arc<Mutex<AuditState>>,
+    shared: Arc<Shared>,
     accept_thread: Option<JoinHandle<()>>,
     _port: PortGuard,
 }
@@ -107,6 +111,11 @@ struct Shared {
     used_bytes: AtomicU64,
     test: TestOptions,
     state: Arc<Mutex<AuditState>>,
+    /// Every connection that is open, by who asked.
+    open: Mutex<BTreeMap<u64, Vec<TcpStream>>>,
+    opened: AtomicU64,
+    /// The run is over.
+    over: AtomicBool,
 }
 
 impl Shared {
@@ -156,18 +165,23 @@ impl RunningProxy {
             used_bytes: AtomicU64::new(0),
             test,
             state: Arc::clone(&state),
+            open: Mutex::default(),
+            opened: AtomicU64::new(0),
+            over: AtomicBool::new(false),
         });
         let stop = Arc::new(AtomicBool::new(false));
         let stop_loop = Arc::clone(&stop);
+        let in_loop = Arc::clone(&shared);
         let accept_thread = thread::Builder::new()
             .name(format!("egress-{}", port.0))
-            .spawn(move || accept_loop(listener, stop_loop, shared))
+            .spawn(move || accept_loop(listener, stop_loop, in_loop))
             .map_err(|e| format!("the egress proxy could not start: {e}"))?;
         Ok(Self {
             addr,
             token,
             stop,
             state,
+            shared,
             accept_thread: Some(accept_thread),
             _port: port,
         })
@@ -191,6 +205,13 @@ impl RunningProxy {
     /// tamper-proof egress summary.
     pub fn finish(mut self) -> EgressSummary {
         self.stop.store(true, Ordering::SeqCst);
+        // the run is over: nothing that is still open is waited for
+        self.shared.over.store(true, Ordering::SeqCst);
+        for streams in self.shared.open.lock().unwrap_or_else(PoisonError::into_inner).values() {
+            for stream in streams {
+                let _ = stream.shutdown(Shutdown::Both);
+            }
+        }
         let _ = TcpStream::connect_timeout(&self.addr, Duration::from_millis(200));
         if let Some(handle) = self.accept_thread.take() {
             let _ = handle.join();
@@ -261,14 +282,9 @@ fn header_value<'a>(headers: &'a [(String, String)], name: &str) -> Option<&'a s
         .map(|(_, v)| v.as_str())
 }
 
-fn read_head(stream: &mut TcpStream, deadline: Instant) -> Result<ParsedHead, (u16, &'static str, &'static str)> {
-    let wait = deadline
-        .saturating_duration_since(Instant::now())
-        .min(Duration::from_secs(10));
-    if wait.is_zero() {
-        return Err((504, "Gateway Timeout", "timed out"));
-    }
-    let _ = stream.set_read_timeout(Some(wait));
+/// Reads what is asked. `until` is for all of it, not for each part: or a
+/// byte now and then would keep a place here for as long as the job runs.
+fn read_head(stream: &mut TcpStream, until: Instant) -> Result<ParsedHead, (u16, &'static str, &'static str)> {
     let _ = stream.set_write_timeout(Some(Duration::from_secs(10)));
     let mut buf = Vec::new();
     let mut chunk = [0u8; 4096];
@@ -279,6 +295,11 @@ fn read_head(stream: &mut TcpStream, deadline: Instant) -> Result<ParsedHead, (u
         if buf.len() >= LONGEST_HEAD {
             return Err((431, "Request Header Fields Too Large", "request headers too large"));
         }
+        let wait = until.saturating_duration_since(Instant::now());
+        if wait.is_zero() {
+            return Err((408, "Request Timeout", "timed out"));
+        }
+        let _ = stream.set_read_timeout(Some(wait));
         match stream.read(&mut chunk) {
             Ok(0) | Err(_) => return Err((400, "Bad Request", "incomplete request")),
             Ok(n) => buf.extend_from_slice(&chunk[..n]),
@@ -338,8 +359,38 @@ fn parse_head(buf: &[u8], end: usize) -> Result<ParsedHead, (u16, &'static str, 
     })
 }
 
+/// The connections of one that asks here, shut when the run is over, so
+/// that nothing waits on them after it.
+struct Open<'a>(&'a Shared, u64);
+
+impl Open<'_> {
+    fn add(&self, stream: &TcpStream) {
+        if let Ok(stream) = stream.try_clone() {
+            let mut open = self.0.open.lock().unwrap_or_else(PoisonError::into_inner);
+            // one that came as the run ended is shut here, not kept
+            if self.0.over.load(Ordering::SeqCst) {
+                let _ = stream.shutdown(Shutdown::Both);
+            }
+            open.entry(self.1).or_default().push(stream);
+        }
+    }
+}
+
+impl Drop for Open<'_> {
+    fn drop(&mut self) {
+        self.0
+            .open
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(&self.1);
+    }
+}
+
 fn handle_connection(mut stream: TcpStream, shared: &Shared) {
-    let head = match read_head(&mut stream, shared.deadline) {
+    let open = Open(shared, shared.opened.fetch_add(1, Ordering::Relaxed));
+    open.add(&stream);
+    let until = shared.deadline.min(Instant::now() + TO_ASK);
+    let head = match read_head(&mut stream, until) {
         Ok(head) => head,
         Err((status, reason, msg)) => {
             let _ = write_http_error(&stream, status, reason, msg);
@@ -347,13 +398,13 @@ fn handle_connection(mut stream: TcpStream, shared: &Shared) {
         }
     };
     if head.method.eq_ignore_ascii_case("CONNECT") {
-        handle_connect(stream, head, shared);
+        handle_connect(stream, head, shared, &open);
     } else {
         let _ = write_http_error(&stream, 405, "Method Not Allowed", "only CONNECT is answered here");
     }
 }
 
-fn handle_connect(mut job: TcpStream, head: ParsedHead, shared: &Shared) {
+fn handle_connect(mut job: TcpStream, head: ParsedHead, shared: &Shared, open: &Open<'_>) {
     let auth = header_value(&head.headers, "proxy-authorization").unwrap_or("");
     if !crypto::same_bytes(auth.as_bytes(), shared.expected_proxy_auth.as_bytes()) {
         let _ = write_http_response(
@@ -395,6 +446,7 @@ fn handle_connect(mut job: TcpStream, head: ParsedHead, shared: &Shared) {
         let _ = write_http_error(&job, 502, "Bad Gateway", "upstream connection failed");
         return;
     };
+    open.add(&upstream);
     let _ = upstream.set_read_timeout(Some(Duration::from_secs(30)));
     let _ = upstream.set_write_timeout(Some(Duration::from_secs(30)));
     if job.write_all(b"HTTP/1.1 200 Connection Established\r\n\r\n").is_err() || job.flush().is_err() {
