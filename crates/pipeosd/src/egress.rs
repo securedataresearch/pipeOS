@@ -284,14 +284,29 @@ fn read_head(stream: &mut TcpStream, deadline: Instant) -> Result<ParsedHead, (u
             Ok(n) => buf.extend_from_slice(&chunk[..n]),
         }
     };
+    parse_head(&buf, end)
+}
+
+fn parse_head(buf: &[u8], end: usize) -> Result<ParsedHead, (u16, &'static str, &'static str)> {
     let head = std::str::from_utf8(&buf[..end]).map_err(|_| (400, "Bad Request", "non-utf8 headers"))?;
     let mut lines = head.split("\r\n");
+    // A line break by itself, or any other control character, would be read
+    // as the end of a line by whoever this is sent on to.
+    if head
+        .split("\r\n")
+        .any(|line| line.bytes().any(|b| (b < 0x20 && b != b'\t') || b == 0x7f))
+    {
+        return Err((400, "Bad Request", "control characters in the request"));
+    }
     let first = lines.next().ok_or((400, "Bad Request", "missing request line"))?;
     let mut parts = first.split(' ');
     let (Some(method), Some(target), Some(version), None) = (parts.next(), parts.next(), parts.next(), parts.next())
     else {
         return Err((400, "Bad Request", "malformed request line"));
     };
+    if first.contains('\t') {
+        return Err((400, "Bad Request", "malformed request line"));
+    }
     if !matches!(version, "HTTP/1.0" | "HTTP/1.1") {
         return Err((505, "HTTP Version Not Supported", "unsupported HTTP version"));
     }
@@ -738,6 +753,27 @@ fn base64_encode(input: &[u8]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_request_with_a_line_break_or_control_character_inside_a_line_is_not_read() {
+        let parse = |text: &str| {
+            let end = text.find("\r\n\r\n").unwrap();
+            parse_head(text.as_bytes(), end).map(|head| head.target)
+        };
+        assert_eq!(
+            parse("CONNECT api.example:443 HTTP/1.1\r\nHost: api.example:443\r\n\r\n").unwrap(),
+            "api.example:443"
+        );
+        for bad in [
+            "CONNECT api.example:443 HTTP/1.1\r\nX: a\nHost: other.example\r\n\r\n",
+            "CONNECT api.example:443 HTTP/1.1\r\nX: a\rb\r\n\r\n",
+            "CONNECT api.example:443\nX:y HTTP/1.1\r\nHost: h\r\n\r\n",
+            "CONNECT api.example:443\t HTTP/1.1\r\nHost: h\r\n\r\n",
+            "CONNECT api.example:443 HTTP/1.1\r\nX: a\u{0}b\r\n\r\n",
+        ] {
+            assert!(parse(bad).is_err(), "{bad:?}");
+        }
+    }
 
     #[test]
     fn ip_filter_blocks_ssrf_and_unlocks_only_rfc1918_when_allow_lan() {
