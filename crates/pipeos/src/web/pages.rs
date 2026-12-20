@@ -52,7 +52,7 @@ pub(super) fn hero(picture: &str, title: &str, text: &str) -> String {
 }
 
 /// What is typed, and the page's main button.
-fn form(to: &str, inside: &str, button: &str) -> String {
+pub(super) fn form(to: &str, inside: &str, button: &str) -> String {
     form_with("btn main pill", to, inside, button)
 }
 
@@ -78,6 +78,8 @@ impl Web {
             ("POST", "/setup/name", _) => self.give_name(asked),
             ("GET", "/setup/you", _) => Ok(setup_you("", "")),
             ("POST", "/setup/you", _) => self.claim(asked),
+            ("GET", "/setup/back", _) => Ok(self.setup_back("")),
+            ("POST", "/setup/back", _) => Ok(self.bring_back(asked)),
             ("GET", "/sign-in", Some(_)) => Ok(Answer::go_to("/")),
             ("GET", "/sign-in", None) => Ok(self.sign_in_page("Sign in to this box.", "", "")),
             ("POST", "/sign-in", _) => self.sign_in(asked),
@@ -121,6 +123,8 @@ impl Web {
             ("POST", "/files/put", Some(who)) => self.put_file(who, asked),
             ("POST", "/files/delete", Some(who)) => self.delete_file(who, asked.typed("name")),
             ("POST", "/files/back", Some(who)) => self.file_back(who, asked.typed("was")),
+            ("GET", "/backup", Some(who)) => self.backup(who, ""),
+            ("POST", "/backup/now", Some(who)) => self.back_up(who, asked.typed("drive")),
             ("GET", "/leaving", Some(who)) => self.leaving(who),
             ("GET", "/updates", Some(who)) => self.updates(who, ""),
             ("GET", "/updates/back", Some(who)) => self.before_going_back(who),
@@ -221,7 +225,8 @@ impl Web {
             "Name this box",
             "People reach it by this name on your network.",
         ) + &self.digits_here()
-            + &form("/setup/name", &inside, "Continue");
+            + &form("/setup/name", &inside, "Continue")
+            + r#"<p class="hint"><a href="/setup/back">Bring this box back from a backup instead</a></p>"#;
         Answer::page(200, alone("Set up this box", Some((1, STEPS)), &body))
     }
 
@@ -378,6 +383,16 @@ impl Web {
                 "Nobody has the recovery code on paper",
                 "Make a new one, and write it down",
                 r#"<a class="btn" href="/users">See users</a>"#,
+            );
+        }
+        if is_owner(who)
+            && let Ok((_, Some(door::BackupRun { at, problem: Some(why) }), _)) = self.backups()
+        {
+            needs += &row(
+                &icon("down", ""),
+                "The last backup did not work",
+                &format!("{}: {why}", moment(at)),
+                r#"<a class="btn" href="/backup">See backup</a>"#,
             );
         }
         if is_owner(who)

@@ -1,0 +1,94 @@
+#!/bin/sh
+# inputs: @programs scripts/door-stand-ins
+#
+# A backup to a USB drive, and a new box brought back from it (#243), on a
+# stand-in box and through the pages, as a browser asks. The drive is a
+# file, and what the kernel would say about it. Needs curl, ip and unshare,
+# and user namespaces or root.
+set -eu
+cd "$(dirname "$0")/.."
+if [ "${1:-}" != inside ]; then
+    [ "$(id -u)" = 0 ] && root='' || root=-r
+    # shellcheck disable=SC2086  # nothing, or one option
+    unshare $root --net sh "$0" inside; exit
+fi
+ip link set lo up
+. scripts/door-stand-ins
+
+secure=127.0.0.1:18443 plain=127.0.0.1:18080
+site=https://pipeos.local:18443
+web=''
+trap 'for p in $pid $other $web; do kill -KILL "$p" 2>/dev/null; done; rm -rf "$t"' EXIT
+get() {
+    jar=$t/$1 path=$2; shift 2
+    curl -sk --resolve "pipeos.local:18443:127.0.0.1" -b "$jar" -c "$jar" -D "$t/head" -o "$t/page" -w '%{http_code}' "$@" "$site$path"
+}
+post() { jar_=$1 path_=$2; shift 2; get "$jar_" "$path_" -H "Origin: $site" -X POST "$@"; }
+
+# the stick the box started from, and a USB drive of 9 GB with nothing on it
+mkdir -p "$t/sys/devices/sda/sda1" "$t/sys/class/block" "$t/sys/block" "$t/dev" "$t/sys/devices/usb1/1-1/sdc/device"
+printf 'PARTN=1\nPARTUUID=1111aaaa-01\n' > "$t/sys/devices/sda/sda1/uevent"
+ln -s "$t/sys/devices/sda/sda1" "$t/sys/class/block/sda1"
+drive=$t/sys/devices/usb1/1-1/sdc
+echo $((9 * 1024 * 1024 * 2)) > "$drive/size"; echo 0 > "$drive/ro"; echo 7 > "$drive/diskseq"
+echo Kingston > "$drive/device/vendor"; echo DataTraveler > "$drive/device/model"
+ln -s "$drive" "$t/sys/block/sdc"
+truncate -s 9G "$t/dev/sdc"
+echo "console=ttyS0 pipeos.disk=1111AAAA-01 pipeos.slot=a" > "$t/cmdline"
+a_box() { # a pipeosd and its pages, on what is in $t/data now
+    start "$(id -u)" --dev-root "$t/dev" --command-line "$t/cmdline"
+    "$bin/pipeos" --socket "$t/door.sock" dashboard "$secure" "$plain" 2>"$t/web.log" &
+    web=$!
+    i=0
+    until curl -sk -o /dev/null --resolve "pipeos.local:18443:127.0.0.1" "$site/box.css"; do
+        i=$((i + 1)); [ "$i" -lt 100 ] || { echo "the dashboard did not start"; cat "$t/web.log"; exit 1; }
+        sleep 0.05
+    done
+}
+gone() { kill "$web"; wait "$web" 2>/dev/null || true; web=''; stop; }
+
+# ---- a box with a name, two people and a file
+a_box
+post none /setup/name --data-urlencode name=desk >/dev/null
+post sam /setup/you --data-urlencode name=Sam --data-urlencode "password=four ordinary words" >/dev/null
+code=$(sed -n 's/.*<p class="list code">\([^/]*\)<br>\([^/]*\)<\/p>.*/\1 \2/p' "$t/page")
+post sam /users/add -d 'name=Ben&role=reviewer&password=four+ordinary+words' >/dev/null
+head -c 3000000 /dev/urandom > "$t/May hours.csv"
+post sam /files/put -F "file=@$t/May hours.csv" >/dev/null
+
+a=$(get sam /backup); grep -q 'never been backed up' "$t/page" && grep -q 'Kingston DataTraveler' "$t/page" || a=page
+b=$(post sam /backup/now -d drive=sdc-7)
+c=$(get sam /backup); grep -q 'The last backup worked' "$t/page" || c=said
+# the drive is gone: said on the first page too
+mv "$t/dev/sdc" "$t/dev/away"
+d=$(post sam /backup/now -d drive=sdc-7)
+e=$(get sam /); grep -q 'The last backup did not work' "$t/page" || e=quiet
+mv "$t/dev/away" "$t/dev/sdc"
+[ "$a$b$c$d$e" = 200303200200200 ] && r=ok || { r=no; echo "$a $b $c $d $e"; cat "$t/daemon.log"; }
+row "an Owner backs the box up to a USB drive with one press, and the first page says when a backup did not work" "$r"
+
+# ---- another machine, with nothing on it but the drive
+gone
+mv "$t/data" "$t/was"; mkdir "$t/data"
+a_box
+a=$(get none /setup); grep -q 'href="/setup/back"' "$t/page" || a=hidden
+b=$(get none /setup/back); grep -q 'Kingston DataTraveler' "$t/page" || b=nodrive
+c=$(post none /setup/back -d drive=sdc-7 --data-urlencode "code=otter-11 plum-22 fig-33 pear-44")
+grep -q 'not the recovery code' "$t/page" && [ ! -e "$t/data/files/May hours.csv" ] || c=taken
+# as somebody reads it off paper
+typed=$(echo "$code" | tr 'a-z-' 'A-Z ')
+d=$(post none /setup/back -d drive=sdc-7 --data-urlencode "code=$typed"); grep -q 'desk is back' "$t/page" || d=notback
+i=0; until [ -e "$t/restarts" ]; do i=$((i + 1)); [ "$i" -lt 100 ] || break; sleep 0.1; done
+[ -e "$t/restarts" ] || d=awake
+gone
+a_box
+e=$(post sam2 /sign-in -d 'name=Sam&password=four+ordinary+words')
+f=$(post ben /sign-in -d 'name=Ben&password=four+ordinary+words')
+g=$(get ben '/files/one?name=May%20hours.csv'); cmp -s "$t/page" "$t/May hours.csv" || g=changed
+h=$(get sam2 /); grep -q '<p class="name">desk<' "$t/page" || h=unnamed
+i=$(post sam2 /backup/now -d drive=sdc-7)
+[ "$a$b$c$d$e$f$g$h$i" = 200200200200303303200200303 ] && r=ok || { r=no; echo "$a $b $c $d $e $f $g $h $i"; cat "$t/daemon.log"; }
+row "a new box is brought back from the drive with the recovery code, with the same name, people and files; another code changes nothing" "$r"
+
+echo "$n/2 rows run"
+exit "$fail"

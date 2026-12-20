@@ -11,6 +11,7 @@
 
 pub mod certificate;
 pub mod password;
+pub mod sealed;
 pub mod tls;
 
 use std::fmt;

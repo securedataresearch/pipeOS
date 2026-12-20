@@ -444,6 +444,23 @@ pub enum Request {
         /// has another name.
         stick: String,
     },
+    /// Whether this box can be backed up, how the last backup went, and the
+    /// USB drives one could be made on.
+    Backup {},
+    /// Back the box up to a USB drive, which is given over to backups
+    /// whole: what else is on it is erased the first time.
+    BackUp {
+        /// Which, as [`Request::Backup`] named it.
+        drive: String,
+    },
+    /// Bring a box nobody has claimed back from the newest backup on a
+    /// drive. The box restarts when it is done.
+    BringBack {
+        /// Which, as [`Request::Backup`] named it.
+        drive: String,
+        /// The recovery code of the box the backup is of.
+        code: Secret,
+    },
     /// Take a version list: which versions this box may be offered. It is
     /// refused unless both release keys signed it and it is no older than
     /// the one the box has.
@@ -636,6 +653,16 @@ pub struct BlankStick {
     pub empty: bool,
 }
 
+/// How a backup went.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BackupRun {
+    /// When, in seconds since 1970.
+    pub at: u64,
+    /// Why it failed, if it did.
+    pub problem: Option<String>,
+}
+
 /// What `pipeosd` says back.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "answer", rename_all = "kebab-case", deny_unknown_fields)]
@@ -674,6 +701,25 @@ pub enum Response {
     /// The answer to [`Request::MakeStick`]: it is finished, and was read
     /// back and checked.
     StickMade {},
+    /// The answer to [`Request::Backup`].
+    Backup {
+        /// Whether the box has the key a backup is sealed with. One that
+        /// got its recovery code before backups were built has not, until
+        /// a new code is made.
+        ready: bool,
+        /// How the last one went, if there was one.
+        last: Option<BackupRun>,
+        /// The drives one could be made on, perhaps none.
+        drives: Vec<BlankStick>,
+    },
+    /// The answer to [`Request::BackUp`]: it is on the drive, whole.
+    BackedUp {},
+    /// The answer to [`Request::BringBack`]: the box is as it was, and
+    /// restarts.
+    BroughtBack {
+        /// The name of the box that came back.
+        name: String,
+    },
     /// The answer to [`Request::AcceptList`] and [`Request::Offer`].
     Offer {
         /// The version that is running.
@@ -1002,6 +1048,12 @@ mod tests {
             Request::Offer {},
             Request::Sticks {},
             Request::MakeStick { stick: "sdb-9".into() },
+            Request::Backup {},
+            Request::BackUp { drive: "sdb-9".into() },
+            Request::BringBack {
+                drive: "sdb-9".into(),
+                code: Secret::new("x".into()),
+            },
             Request::AcceptList {
                 list: "{}".into(),
                 signature: "{}".into(),
