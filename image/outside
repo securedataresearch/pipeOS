@@ -1,0 +1,20 @@
+# What each service the system starts (image/services) sends beyond the
+# office's network (#397). One line for each: its name, then the site it
+# reaches and what for, or "nothing". The page "What leaves this box" is made
+# from this list (crates/pipeos/src/web/leaving.rs), and scripts/check-web
+# fails when a service is started that has no line here.
+#
+# "Nothing" is nothing of its own. What a job sends goes through pipeosd to
+# the sites an Owner allowed for that job (#571); the page lists those from
+# the jobs themselves.
+
+devfs nothing
+mdev nothing
+pipeos-data nothing
+pipeosd nothing
+pipeos-firewall nothing
+pipeos-net nothing
+pipeos-dashboard nothing
+pipeos-installer nothing
+pipeos-clock pool.ntp.org Asked for the time, to keep the clock right. Nothing about this box is sent.
+pipeos-look raw.githubusercontent.com Asked once a day for the list of versions. Nothing about this box is sent, and nothing is installed.

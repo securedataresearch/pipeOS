@@ -126,5 +126,12 @@ web Ben /results/approve -d "job=hours&run=$run" >/dev/null
     && r=ok || { r=no; echo "$before / $still"; as 800 "$t/pipeos" --socket "$t/run/door.sock" jobs; cat "$t/run/log" "$t/run/web.log"; }
 row "a script runs when its time comes, and what it leaves is seen by a Viewer only after a Reviewer approved it" "$r"
 
+# what leaves this box (#397)
+web sam /jobs/save -d new=yes -d job=rates --data-urlencode 'script=#!/bin/sh' -d time=06:00 -d zone=UTC \
+    --data-urlencode 'hosts=rates.example.org' >/dev/null
+web Ada /leaving > "$t/leaving"
+grep -q '<b>rates</b><small>rates.example.org</small>' "$t/leaving" && ! grep -q '<b>hours</b>' "$t/leaving" && r=ok || r=no
+row "a Viewer sees each job that may reach sites, and which" "$r"
+
 echo "$((n))/$n rows run"
 exit "$fail"

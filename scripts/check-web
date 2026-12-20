@@ -1,5 +1,5 @@
 #!/bin/sh
-# inputs: @programs scripts/door-stand-ins scripts/in-firefox
+# inputs: @programs scripts/door-stand-ins scripts/in-firefox image/services image/outside image/system/etc/pipeos/clock.conf
 #
 # The dashboard, as built for the box and asked over the network as a browser
 # asks it (#361, #391). Needs curl, openssl, firefox, ip and unshare, and
@@ -75,6 +75,20 @@ while read -r method path who; do
 done < "$t/table"
 [ -z "$wrong" ] && [ "$(wc -l < "$t/table")" -gt 15 ] && [ "$(get sam /not/in/the/table)" = 404 ] && r=ok || { r=no; echo "$wrong"; }
 row "every path is asked for as every role, and the table holds; one that is not listed is the Owner's alone" "$r"
+
+# ---- what leaves this box (#397)
+[ "$(get ada /leaving)" = 200 ] && cp "$t/page" "$t/leaving" || true
+r=ok
+for service in $(sed -n 's/^[a-z]* \([a-z-]*\)$/\1/p' image/services | sort -u); do
+    grep -q "^$service " image/outside || { r=no; echo "$service is started, and image/outside does not say what it sends"; }
+done
+clock=$(sed -n 's/^pool \([^ ]*\).*/\1/p' image/system/etc/pipeos/clock.conf)
+look=$(sed -n 's|^const HERE: &str = "https://\([^/]*\)/.*|\1|p' crates/pipeos/src/look.rs)
+for asked in $clock $look; do grep -q "<b>$asked</b>" "$t/leaving" || { r=no; echo "$asked is not on the page"; }; done
+[ -n "$clock" ] && [ -n "$look" ] || r=no
+row "every service the system starts says what it sends, and a Viewer sees the sites the clock and the daily look ask" "$r"
+grep -q 'The certificate of these pages' "$t/leaving" && grep -q '<b>GitHub</b>' "$t/leaving" && r=ok || r=no
+row "the page says what is protected only as things are today" "$r"
 
 # ---- accounts
 post sam /users/role -d 'name=Ben&role=viewer' >/dev/null
