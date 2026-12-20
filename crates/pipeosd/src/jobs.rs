@@ -624,16 +624,14 @@ pub fn run(
     results::remove(&leaves)
         .and_then(|()| directory(&leaves, user, user, 0o700))
         .map_err(|e| format!("the job {name} has nowhere to leave results: {e}"))?;
-    let proxy = if plan.egress.hosts.is_empty() {
-        None
-    } else {
-        Some(egress::RunningProxy::start(
-            egress::a_port()?,
-            plan.egress.clone(),
-            Instant::now() + limit,
-            egress_test.clone(),
-        )?)
-    };
+    // also for a job with no site allowed: what it asks for is refused, and
+    // written down, which is how an Owner is asked about it (#386)
+    let proxy = egress::RunningProxy::start(
+        egress::a_port()?,
+        plan.egress.clone(),
+        Instant::now() + limit,
+        egress_test.clone(),
+    )?;
     let started_at = write_started(&folder).map_err(|e| format!("the job {name} was not started: {e}"))?;
     // Another user with no groups of root's, which the standard library
     // sees to, and no way back: setpriv makes a set-uid program powerless.
@@ -656,10 +654,8 @@ pub fn run(
         .stderr(printed(&output)?)
         .uid(user)
         .gid(user);
-    if let Some(proxy) = &proxy {
-        for (k, v) in proxy.env_vars() {
-            command.env(k, v);
-        }
+    for (k, v) in proxy.env_vars() {
+        command.env(k, v);
     }
     let started = command.spawn();
     let mut child = match started {
@@ -676,7 +672,7 @@ pub fn run(
         }
     };
     let swept = stop_all_of(user);
-    let egress_summary = proxy.map_or_else(EgressSummary::default, egress::RunningProxy::finish);
+    let egress_summary = proxy.finish();
     let code = ended.as_ref().ok().and_then(ExitStatus::code);
     // only once nothing of the job's is left running to change it
     let gathered = match (&swept, code) {

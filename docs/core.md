@@ -392,6 +392,12 @@ Sam, by answering questions.
      job, and so does every change of a job's sites; each is written down
      with who and when (`results/decisions`). What a run sent, where to, and
      what it was refused is in the job's history and beside its results.
+   - Who says yes, and how (#386, 2026-12-20): nobody types a site's
+     name. A job asks, is refused, and the box's first page asks an Owner
+     in a sentence, with Allow and Not now; the command `pipeos allow` gives
+     the same yes, for the pipeos skill. So every run has the way through
+     `pipeosd`, also a job with no site allowed: that is where its asking is
+     heard and refused.
    - What it does not stop: an allowed site that keeps what it is sent is a
      way out, for as much as a run may send (50 MB unless the Owner sets
      another limit). Allowing a site is trusting it with what the job can

@@ -108,8 +108,9 @@ impl Web {
             ("POST", "/jobs/save", Some(who)) => self.save_job(who, asked),
             ("POST", "/jobs/run", Some(who)) => self.run_job(who, asked.typed("job")),
             ("POST", "/jobs/trust", Some(who)) => self.trust_job(who, asked),
-            ("POST", "/jobs/lan", Some(who)) => self.lan_job(who, asked),
-            ("POST", "/jobs/tls12", Some(who)) => self.tls12_job(who, asked),
+            ("POST", "/jobs/allow", Some(who)) => self.allow_site(who, asked),
+            ("POST", "/jobs/not-now", Some(_)) => Ok(self.not_now(asked)),
+            ("POST", "/jobs/forget", Some(who)) => self.forget_site(who, asked),
             ("POST", "/jobs/remove", Some(who)) => self.remove_job(who, asked.typed("job")),
             ("GET", "/results", Some(who)) => self.results(who, ""),
             ("GET", "/results/file", Some(who)) => self.result_file(who, "published", asked),
@@ -373,6 +374,11 @@ impl Web {
                 "Make a new one, and write it down",
                 r#"<a class="btn" href="/users">See users</a>"#,
             );
+        }
+        if is_owner(who)
+            && let Ok((jobs, _)) = self.the_jobs()
+        {
+            needs += &self.asks_of(&jobs, "/");
         }
         if self.boxes.has_listened() {
             for gone in self.boxes.members().iter().filter(|one| !one.up) {

@@ -136,13 +136,12 @@ ask name front-desk
 # 1. Offline by default: direct TCP/UDP from job UID is dropped by nftables output chain
 cat > "$t/offline" <<'JOB'
 #!/bin/sh
-echo "env_proxy=${HTTPS_PROXY:-none}"
-curl -sk --max-time 2 https://198.51.100.2/direct >/dev/null 2>&1 && echo "direct_pub=ok" || echo "direct_pub=blocked"
-curl -sk --max-time 2 https://192.168.77.2/direct >/dev/null 2>&1 && echo "direct_lan=ok" || echo "direct_lan=blocked"
+curl -sk --noproxy '*' --max-time 2 https://198.51.100.2/direct >/dev/null 2>&1 && echo "direct_pub=ok" || echo "direct_pub=blocked"
+curl -sk --noproxy '*' --max-time 2 https://192.168.77.2/direct >/dev/null 2>&1 && echo "direct_lan=ok" || echo "direct_lan=blocked"
 JOB
 ask set-job offline "$t/offline"
 ask run-job offline
-echo "$out" | grep -q 'env_proxy=none' && echo "$out" | grep -q 'direct_pub=blocked' && echo "$out" | grep -q 'direct_lan=blocked' && r=ok || { r=no; echo "$out"; }
+echo "$out" | grep -q 'direct_pub=blocked' && echo "$out" | grep -q 'direct_lan=blocked' && r=ok || { r=no; echo "$out"; }
 row "a job has no network unless a site is allowed for it: what it sends is dropped" "$r"
 
 # 2. An allowed site is reached through the tunnel, also when its answer
@@ -197,6 +196,44 @@ ask set-job squat "$t/squat"
 ask run-job squat
 echo "$out" | grep -q tried && ! echo "$out" | grep -q taken && r=ok || { r=no; echo "$out"; }
 row "a job cannot listen where another job's sites are asked for" "$r"
+
+# 5. Nobody types a site's name (#386): the job asks, is refused, and the box
+# asks a person, who says yes on the first page or through a command
+cat > "$t/rates" <<'JOB'
+#!/bin/sh
+echo "site=$(curl -sk --max-time 5 https://api.example/hello)"
+JOB
+ask set-job rates "$t/rates"; ask set-job fees "$t/rates"
+ask run-job rates; first=$out; ask run-job fees
+ask asked; asked=$out
+ask allow rates api.example; ask run-job rates
+echo "$first" | grep -q 'site=$' && echo "$asked" | grep -qx 'rates wants to reach api.example' \
+    && echo "$out" | grep -q 'site=path=/hello' && r=ok || { r=no; echo "$first / $asked / $out"; }
+row "a job that asks for a site is refused, the box says what it asked for, and after one yes it reaches it" "$r"
+
+site=https://127.0.0.1:18443
+as 800 "$t/pipeos" --socket "$t/run/door.sock" dashboard 127.0.0.1:18443 127.0.0.1:18080 2>"$t/run/web.log" &
+srv="$srv $!"
+web() { curl -sk -b "$t/jar" -c "$t/jar" -H "Origin: $site" "$@"; }
+i=0; until web "$site/setup/you" -d 'name=Sam&password=four ordinary words' -o /dev/null; do i=$((i + 1)); [ "$i" -lt 200 ] || break; sleep 0.05; done
+plan() { python3 -I -c 'import json,sys; print(json.dumps(json.load(open(sys.argv[1]))["egress"], sort_keys=True))' "$t/data/jobs/$1/plan"; }
+web "$site/" | grep -q 'fees wants to reach api.example' && a=ok || a=no
+web "$site/jobs/allow" -d 'job=fees&site=api.example&back=/' -o /dev/null
+[ "$a" = ok ] && ! web "$site/" | grep -q 'wants to reach' && [ "$(plan fees)" = "$(plan rates)" ] \
+    && grep -q '"by":"Sam","did":"sites","job":"fees"' "$t/data/results/decisions" && r=ok || { r=no; plan fees; plan rates; cat "$t/run/web.log"; }
+row "the same yes on the box's first page leaves what the command leaves, and says who gave it" "$r"
+
+cat > "$t/shelf" <<'JOB'
+#!/bin/sh
+curl -sk --max-time 5 https://nas.local/internal
+JOB
+ask set-job shelf "$t/shelf"; ask run-job shelf
+page=$(web "$site/jobs/one?job=shelf")
+echo "$page" | grep -q 'shelf wants to reach nas.local, in this office' && ! echo "$page" | grep -qi 'TLS\|local network\|limit' && a=ok || a=no
+web "$site/jobs/allow" -d 'job=shelf&site=nas.local&back=/' -o /dev/null
+ask run-job shelf
+[ "$a" = ok ] && echo "$out" | grep -q 'path=/internal' && r=ok || { r=no; echo "$a $out"; }
+row "a job's page has no network settings: a site in the office is one more plain question" "$r"
 
 echo "$((n))/$n rows run"
 exit "$fail"

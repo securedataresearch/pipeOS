@@ -94,6 +94,8 @@ struct Web {
     /// Held by each result file that is on its way to a browser.
     sending: Arc<()>,
     sending_each: Mutex<BTreeMap<String, Arc<()>>>,
+    /// The questions about jobs' sites that were answered "Not now".
+    not_now: Mutex<std::collections::BTreeSet<crate::wanted::Wanted>>,
 }
 
 fn held<T>(lock: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -117,6 +119,7 @@ pub fn serve(door: &Path, secure: SocketAddr, plain: SocketAddr) -> io::Result<(
         health: Mutex::default(),
         sending: Arc::default(),
         sending_each: Mutex::default(),
+        not_now: Mutex::default(),
     });
     crate::measure::serve(web.boxes.clone(), door_at);
     let mut said = String::new();

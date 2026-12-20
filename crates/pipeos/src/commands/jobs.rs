@@ -161,3 +161,36 @@ pub fn egress_tls12(socket: &Path, job: String, mode: &str) -> Result<Done, Stri
     )
     .and_then(saved))
 }
+
+/// What jobs wait to be allowed, a line each.
+pub fn asked(socket: &Path) -> Done {
+    let Response::Jobs { jobs, .. } = ask(socket, &Request::Jobs {})? else {
+        return Err(ExitCode::FAILURE);
+    };
+    for wanted in jobs.iter().flat_map(crate::wanted::of) {
+        println!("{}", wanted.sentence());
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
+/// Lets a job reach a site, as the dashboard's button does.
+pub fn allow(socket: &Path, job: &str, site: &str) -> Done {
+    let Response::Jobs { jobs, .. } = ask(socket, &Request::Jobs {})? else {
+        return Err(ExitCode::FAILURE);
+    };
+    let Some(job) = jobs.iter().find(|one| one.name == job) else {
+        eprintln!("pipeos: there is no job {job}");
+        return Err(ExitCode::FAILURE);
+    };
+    let door = crate::asks::Asks::at(socket);
+    match crate::wanted::allow(&|request| door.ask(request), job, site, "owner") {
+        Ok(()) => {
+            println!("{}: done", job.name);
+            Ok(ExitCode::SUCCESS)
+        }
+        Err(why) => {
+            eprintln!("pipeos: {why}");
+            Err(ExitCode::FAILURE)
+        }
+    }
+}

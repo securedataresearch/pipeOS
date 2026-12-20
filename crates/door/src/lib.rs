@@ -40,6 +40,23 @@ pub const JOB_LIMIT: Duration = Duration::from_secs(10 * 60);
 /// Default outbound data limit for one job run, in bytes (50 MB).
 pub const DEFAULT_EGRESS_MAX_BYTES: u64 = 50 * 1024 * 1024;
 
+/// What follows a site's name among a run's refusals when the site would
+/// protect what is sent only in the older way (TLS 1.2), which the job is not
+/// allowed.
+pub const OLDER_REFUSED: &str = " (TLS 1.2 refused)";
+
+/// Whether a site's name or address is one in the office, not on the
+/// Internet: an address, a name ending in `.local`, or a name of one word.
+#[must_use]
+pub fn in_the_office(site: &str) -> bool {
+    let site = site.trim().to_ascii_lowercase();
+    if site.parse::<std::net::Ipv4Addr>().is_ok() {
+        return true;
+    }
+    let rest = site.strip_prefix("*.").unwrap_or(&site);
+    rest == "local" || rest.ends_with(".local") || !rest.contains('.')
+}
+
 /// A password or a recovery code on its way through the door. It is not shown
 /// where a request or an answer is printed for a log.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]

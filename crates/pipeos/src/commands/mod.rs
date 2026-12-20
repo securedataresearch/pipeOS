@@ -16,7 +16,7 @@ use door::{Request, Response};
 pub fn takes(command: &str) -> usize {
     match command {
         "schedule" => 4,
-        "set-job" | "dashboard" | "egress" | "egress-lan" | "egress-tls12" => 2,
+        "set-job" | "dashboard" | "egress" | "egress-lan" | "egress-tls12" | "allow" => 2,
         "remove-job" | "name" | "update" | "run-job" | "set-clock" | "updates" | "look" | "make-stick" | "measure" => 1,
         _ => 0,
     }
@@ -84,6 +84,13 @@ pub fn run(command: &str, socket: &Path, given: Vec<String>, yes: bool) -> Resul
         }
         "remove-job" => jobs::remove(socket, needs("the job's name")?),
         "run-job" => jobs::run(socket, needs("the job's name")?),
+        "asked" => jobs::asked(socket),
+        "allow" => {
+            let (Some(job), Some(site)) = (first, given.next()) else {
+                return Err("allow needs the job's name and the site".into());
+            };
+            jobs::allow(socket, &job, &site)
+        }
         "egress" => {
             let (Some(job), Some(hosts)) = (first, given.next()) else {
                 return Err("egress needs the job's name and allowed sites (or `none`)".into());
