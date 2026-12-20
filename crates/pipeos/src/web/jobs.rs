@@ -403,21 +403,12 @@ impl Web {
 
     /// One file. `side` is `held` or `published`.
     pub(super) fn result_file(&self, who: &Account, side: &str, asked: &Asked) -> Result<Answer, String> {
-        // counted by how many hold it: all in all, and this person's
-        let sending = self.sending.clone();
-        let mine = {
-            let mut each = super::held(&self.sending_each);
-            each.retain(|_, held| std::sync::Arc::strong_count(held) > 1);
-            each.entry(who.name.clone()).or_default().clone()
-        };
-        let many = std::sync::Arc::strong_count(&sending) > FILES_AT_ONCE + 1
-            || std::sync::Arc::strong_count(&mine) > FILES_EACH + 1;
-        if many {
+        let Some([sending, mine]) = self.may_send(who) else {
             return Ok(super::pages::sorry(
                 429,
                 "Many files are being fetched. Try again in a moment.",
             ));
-        }
+        };
         let (_, folder) = self.the_jobs()?;
         let (job, run, name) = (asked.typed("job"), asked.typed("run"), asked.typed("name"));
         // only what is in the list: nothing that was typed becomes a path
@@ -429,18 +420,36 @@ impl Web {
         };
         let path = folder.join(side).join(&one.job).join(one.run.to_string()).join(name);
         let body = fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
-        let ending = name
-            .rsplit_once('.')
-            .map_or("", |(_, ending)| ending)
-            .to_ascii_lowercase();
-        let is_text = matches!(ending.as_str(), "txt" | "csv" | "md" | "log" | "json");
-        let answer = if is_text && std::str::from_utf8(&body).is_ok() {
-            Answer::file("text/plain; charset=utf-8", body)
-        } else {
-            let name = format!("attachment; filename*=UTF-8''{}", encoded(name));
-            Answer::file("application/octet-stream", body).with("Content-Disposition", name)
+        Ok(a_file(name, body).holding(sending).holding(mine))
+    }
+
+    /// What a file on its way to a browser holds, or nothing when many are:
+    /// counted by how many hold it, all in all and this person's.
+    pub(super) fn may_send(&self, who: &Account) -> Option<[std::sync::Arc<()>; 2]> {
+        let sending = self.sending.clone();
+        let mine = {
+            let mut each = super::held(&self.sending_each);
+            each.retain(|_, held| std::sync::Arc::strong_count(held) > 1);
+            each.entry(who.name.clone()).or_default().clone()
         };
-        Ok(answer.holding(sending).holding(mine))
+        let many = std::sync::Arc::strong_count(&sending) > FILES_AT_ONCE + 1
+            || std::sync::Arc::strong_count(&mine) > FILES_EACH + 1;
+        (!many).then_some([sending, mine])
+    }
+}
+
+/// A file as a browser is given it: text to read, anything else to keep.
+pub(super) fn a_file(name: &str, body: Vec<u8>) -> Answer {
+    let ending = name
+        .rsplit_once('.')
+        .map_or("", |(_, ending)| ending)
+        .to_ascii_lowercase();
+    let is_text = matches!(ending.as_str(), "txt" | "csv" | "md" | "log" | "json");
+    if is_text && std::str::from_utf8(&body).is_ok() {
+        Answer::file("text/plain; charset=utf-8", body)
+    } else {
+        let name = format!("attachment; filename*=UTF-8''{}", encoded(name));
+        Answer::file("application/octet-stream", body).with("Content-Disposition", name)
     }
 }
 
@@ -608,7 +617,7 @@ fn on_the_network(summary: &EgressSummary) -> Vec<String> {
 }
 
 /// A number of bytes, as people say it.
-fn size(bytes: u64) -> String {
+pub(super) fn size(bytes: u64) -> String {
     match bytes {
         0..1_000 => format!("{bytes} bytes"),
         1_000..1_000_000 => format!("{} kB", bytes / 1_000),
@@ -666,7 +675,7 @@ fn approved_by(decisions: &str, one: &Left) -> Option<(String, u64)> {
 }
 
 /// Text as it is written in an address.
-fn encoded(text: &str) -> String {
+pub(super) fn encoded(text: &str) -> String {
     let mut out = String::new();
     for byte in text.bytes() {
         match byte {
