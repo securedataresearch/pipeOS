@@ -115,6 +115,7 @@ impl Web {
             ("GET", "/results/file", Some(who)) => self.result_file(who, "published", asked),
             ("GET", "/results/waiting", Some(who)) => self.result_file(who, "held", asked),
             ("POST", "/results/approve" | "/results/reject", Some(who)) => self.decide(who, asked),
+            ("GET", "/leaving", Some(who)) => self.leaving(who),
             ("GET", "/updates", Some(who)) => self.updates(who, ""),
             ("GET", "/updates/back", Some(who)) => self.before_going_back(who),
             ("POST", "/updates/back", Some(who)) => self.go_back(who, asked.typed("version")),

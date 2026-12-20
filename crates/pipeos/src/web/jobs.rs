@@ -56,7 +56,7 @@ struct JobDraft<'a> {
 }
 
 impl Web {
-    fn the_jobs(&self) -> Result<(Vec<Job>, PathBuf), String> {
+    pub(super) fn the_jobs(&self) -> Result<(Vec<Job>, PathBuf), String> {
         match self.ask(&Request::Jobs {})? {
             Response::Jobs { jobs, results } => Ok((jobs, results.into())),
             _ => Err(NOT_AN_ANSWER.into()),

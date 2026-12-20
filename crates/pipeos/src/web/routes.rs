@@ -56,6 +56,7 @@ pub const TABLE: &[(&str, &str, Who)] = &[
     ("GET", "/results/waiting", Reviewer),
     ("POST", "/results/approve", Reviewer),
     ("POST", "/results/reject", Reviewer),
+    ("GET", "/leaving", Viewer),
     ("GET", "/updates", Viewer),
     ("GET", "/updates/back", Owner),
     ("POST", "/updates/back", Owner),
