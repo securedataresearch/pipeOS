@@ -7,6 +7,9 @@
 set -eu
 cd "$(dirname "$0")/.."
 if [ "${1:-}" != inside ]; then
+    # the C compiler's packages are fetched while there is still a network:
+    # inside there is none, and a builder that ran nothing before has none kept
+    kept=$(mktemp -d); scripts/fetch-packages image/tools.lock "$kept" >/dev/null; rm -rf "$kept"
     # a network of its own: its two ports are then free whatever else runs
     # on this machine, another run of this check too
     [ "$(id -u)" = 0 ] && root='' || root=-r
