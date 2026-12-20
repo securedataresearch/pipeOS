@@ -90,6 +90,26 @@ row "every service the system starts says what it sends, and a Viewer sees the s
 grep -q 'The certificate of these pages' "$t/leaving" && grep -q '<b>GitHub</b>' "$t/leaving" && r=ok || r=no
 row "the page says what is protected only as things are today" "$r"
 
+# ---- the office's files, and the bin (#521)
+# larger than a form may be, so that it comes in as a file does
+printf 'name,hours\r\nZo\303\253,38\r\n' > "$t/May hours.csv"; head -c 300000 /dev/urandom >> "$t/May hours.csv"
+echo hello > "$t/note.txt"
+a=$(post sam /files/put -F "file=@$t/May hours.csv")
+b=$(get sam /files); grep -q '<b>May hours.csv</b>' "$t/page" || b=missing
+c=$(get ben '/files/one?name=May%20hours.csv'); grep -qi '^content-disposition: attachment' "$t/head" && cmp -s "$t/page" "$t/May hours.csv" || c=changed
+d=$(get ada /files); grep -q 'May hours' "$t/page" && d=shown
+e=$(post ada /files/put -F "file=@$t/note.txt")
+[ "$a$b$c$d$e" = 303200200200403 ] && [ "$(ls "$t/data/files")" = "May hours.csv" ] && r=ok || { r=no; echo "$a $b $c $d $e"; }
+row "an Owner puts a file on the box and a Reviewer gets the same file back; a Viewer does not see it and cannot put one" "$r"
+echo gone > "$t/data/bin/86400-old.txt"
+a=$(post ben /files/delete --data-urlencode "name=May hours.csv")
+b=$(get sam /files); grep -q 'Put back' "$t/page" && [ -z "$(ls "$t/data/files")" ] || b=kept
+grep -q 'old.txt' "$t/page" && b=old
+c=$(post sam /files/back --data-urlencode "was=$(ls "$t/data/bin")")
+[ "$a$b$c" = 303200303 ] && cmp -s "$t/data/files/May hours.csv" "$t/May hours.csv" && [ -z "$(ls "$t/data/bin")" ] \
+    && r=ok || { r=no; echo "$a $b $c"; ls "$t/data/bin"; }
+row "a deleted file is put back from the bin as it was, and one deleted 30 days ago is gone" "$r"
+
 # ---- accounts
 post sam /users/role -d 'name=Ben&role=viewer' >/dev/null
 [ "$(get ben /)" = 303 ] && [ "$(get ada /)" = 200 ] && post sam /users/remove -d 'name=Ada' >/dev/null \

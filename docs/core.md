@@ -376,6 +376,17 @@ Sam, by answering questions.
    delete, for Owners and Reviewers. A Viewer sees and downloads published
    results only. What is deleted stays in a bin for 30 days, and is emptied
    early, oldest first, if space runs short (#521).
+   - Built so far (2026-12-20): one flat list of office files, each at most
+     32 MB, that Owners and Reviewers add, open, replace and delete on the
+     Files page; a replaced or deleted file is in the bin for 30 days. They
+     are in `files/` on the data volume, which is the dashboard's: the one
+     place where it changes something on the box by itself, because a file
+     is larger than anything `pipeosd` is asked. Every job reads them at
+     `$OFFICE` and can change none; the bin is closed to jobs
+     (`crates/pipeos/src/web/files.rs`, `scripts/check-web`,
+     `scripts/check-jobs`).
+   - Not yet: folders, a choice of which job reads what, and emptying the
+     bin early when space runs short.
 5. **Two spending limits**, one for each month and one for each day (#519).
 6. **A job reaches nothing on the network unless an Owner allowed a site
    for it** (#571, changed 2026-12-18; it was "what the assistant may reach

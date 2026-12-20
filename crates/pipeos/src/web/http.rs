@@ -9,7 +9,7 @@ use std::net::IpAddr;
 const LONGEST_HEAD: usize = 16 * 1024;
 
 /// The most that a form may send.
-const LONGEST_BODY: usize = 64 * 1024;
+pub const LONGEST_BODY: usize = 64 * 1024;
 
 /// What a browser asks.
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -23,6 +23,8 @@ pub struct Asked {
     pub form: BTreeMap<String, String>,
     /// The address it came from, once whoever read it has said.
     pub from: Option<IpAddr>,
+    /// A file that was sent: the name it had, and all of it.
+    pub sent: Option<(String, Vec<u8>)>,
 }
 
 /// Why a request was not read: the status to answer with, or nothing if the
@@ -32,6 +34,15 @@ pub type Unread = Option<u16>;
 impl Asked {
     /// Reads a request. How long it may take is the connection's to say.
     pub fn read(from: &mut impl Read) -> Result<Self, Unread> {
+        let (mut asked, body) = Self::begun(from)?;
+        asked.rest(from, body, LONGEST_BODY)?;
+        Ok(asked)
+    }
+
+    /// Reads as far as the headers. With it comes what has arrived of the
+    /// body, for [`Asked::rest`]: whoever reads can look at who is asking
+    /// before saying how much they may send.
+    pub fn begun(from: &mut impl Read) -> Result<(Self, Vec<u8>), Unread> {
         let mut held = Vec::new();
         let end = loop {
             if let Some(end) = held.windows(4).position(|four| four == b"\r\n\r\n") {
@@ -42,27 +53,34 @@ impl Asked {
             }
             more(from, &mut held)?;
         };
-        let mut asked = Self::head(&held[..end]).ok_or(Some(400))?;
+        let asked = Self::head(&held[..end]).ok_or(Some(400))?;
         if asked.headers.contains_key("transfer-encoding") {
             return Err(Some(501));
         }
-        let length = match asked.headers.get("content-length") {
+        Ok((asked, held.split_off(end + 4)))
+    }
+
+    /// Reads the body, of at most `most` bytes.
+    pub fn rest(&mut self, from: &mut impl Read, mut body: Vec<u8>, most: usize) -> Result<(), Unread> {
+        let length = match self.headers.get("content-length") {
             None => 0,
             Some(length) if length.bytes().all(|b| b.is_ascii_digit()) => length.parse().map_err(|_| Some(413))?,
             Some(_) => return Err(Some(400)),
         };
-        if length > LONGEST_BODY {
+        if length > most {
             return Err(Some(413));
         }
-        let mut body = held.split_off(end + 4);
         while body.len() < length {
             more(from, &mut body)?;
         }
         body.truncate(length);
-        if asked.method != "GET" {
-            asked.form = form(&body).ok_or(Some(400))?;
+        let kind = self.header("content-type").unwrap_or_default();
+        if let Some(edge) = kind.strip_prefix("multipart/form-data; boundary=") {
+            self.sent = Some(sent(&body, edge.trim_matches('"')).ok_or(Some(400))?);
+        } else if self.method != "GET" {
+            self.form = form(&body).ok_or(Some(400))?;
         }
-        Ok(asked)
+        Ok(())
     }
 
     fn head(head: &[u8]) -> Option<Self> {
@@ -91,6 +109,7 @@ impl Asked {
         let (path, after) = target.split_once('?').unwrap_or((target, ""));
         Some(Asked {
             from: None,
+            sent: None,
             method: method.into(),
             path: path.into(),
             headers,
@@ -130,6 +149,21 @@ fn more(from: &mut impl Read, held: &mut Vec<u8>) -> Result<(), Unread> {
             Ok(())
         }
     }
+}
+
+/// The one file of a form that sends a file (RFC 7578): its name without
+/// any folder, and what is in it.
+fn sent(body: &[u8], edge: &str) -> Option<(String, Vec<u8>)> {
+    let find = |all: &[u8], this: &[u8]| all.windows(this.len()).position(|part| part == this);
+    let first = format!("--{edge}\r\n");
+    let part = body.strip_prefix(first.as_bytes())?;
+    let head = std::str::from_utf8(&part[..find(part, b"\r\n\r\n")?]).ok()?;
+    let name = head.split_once("filename=\"")?.1.split_once('"')?.0;
+    let name = name.rsplit(['/', '\\']).next()?.replace("%22", "\"");
+    let file = &part[head.len() + 4..];
+    let last = format!("\r\n--{edge}");
+    let file = &file[..find(file, last.as_bytes())?];
+    Some((name, file.to_vec()))
 }
 
 /// The fields of a form, as a browser writes them in a body.
@@ -279,6 +313,21 @@ mod tests {
         assert_eq!((asked.method.as_str(), asked.path.as_str()), ("POST", "/sign-in"));
         assert_eq!((asked.typed("name"), asked.typed("password")), ("Zoë B", "a&b=c d"));
         assert_eq!((asked.cookie("b"), asked.cookie("c")), (Some("2"), None));
+    }
+
+    #[test]
+    fn a_file_arrives_whole_under_its_own_name() {
+        let body = "--xx\r\nContent-Disposition: form-data; name=\"file\"; filename=\"C:\\docs\\May hours.csv\"\r\n\
+                    Content-Type: text/csv\r\n\r\na,b\r\n--x\r\n1,2\r\n--xx--\r\n";
+        let asked = read(&format!(
+            "POST /files/put HTTP/1.1\r\nContent-Type: multipart/form-data; boundary=xx\r\nContent-Length: {}\r\n\r\n{body}",
+            body.len()
+        ))
+        .unwrap();
+        assert_eq!(
+            asked.sent,
+            Some(("May hours.csv".into(), b"a,b\r\n--x\r\n1,2".to_vec()))
+        );
     }
 
     #[test]

@@ -6,6 +6,7 @@
 //! of what it holds outlives it.
 
 mod boxes;
+mod files;
 mod guard;
 mod html;
 mod http;
@@ -34,6 +35,10 @@ use routes::Who;
 
 /// How long a browser has to ask, from the moment it is connected.
 const TO_ASK: Duration = Duration::from_secs(20);
+
+/// How long it has to send a file, and how many are taken at once.
+const TO_PUT: Duration = Duration::from_secs(300);
+const PUT_AT_ONCE: usize = 2;
 
 /// How long it has to take the answer.
 const TO_TAKE: Duration = Duration::from_secs(20);
@@ -94,6 +99,8 @@ struct Web {
     /// Held by each result file that is on its way to a browser.
     sending: Arc<()>,
     sending_each: Mutex<BTreeMap<String, Arc<()>>>,
+    /// Held by each file that is on its way here from a browser.
+    putting: Arc<()>,
     /// The questions about jobs' sites that were answered "Not now".
     not_now: Mutex<std::collections::BTreeSet<crate::wanted::Wanted>>,
 }
@@ -119,6 +126,7 @@ pub fn serve(door: &Path, secure: SocketAddr, plain: SocketAddr) -> io::Result<(
         health: Mutex::default(),
         sending: Arc::default(),
         sending_each: Mutex::default(),
+        putting: Arc::default(),
         not_now: Mutex::default(),
     });
     crate::measure::serve(web.boxes.clone(), door_at);
@@ -273,11 +281,28 @@ impl Web {
         let Ok(mut stream) = self.browsers.accept(Timed::new(stream, Instant::now() + TO_ASK)) else {
             return;
         };
-        let answer = match Asked::read(&mut stream) {
+        let read = Asked::begun(&mut stream).and_then(|(mut asked, body)| {
+            // a file is let in only from someone who may put one here, and
+            // a few at a time: each is held whole
+            let putting = self.putting.clone();
+            let most = if self.may_put(&asked) && Arc::strong_count(&putting) <= PUT_AT_ONCE + 1 {
+                stream.sock.set_until(Instant::now() + TO_PUT);
+                files::MOST_SENT
+            } else {
+                http::LONGEST_BODY
+            };
+            asked.rest(&mut stream, body, most)?;
+            Ok(asked)
+        });
+        let answer = match read {
             Ok(mut asked) => {
                 asked.from = Some(from);
                 self.answer(&asked, from)
             }
+            Err(Some(413)) => pages::sorry(
+                413,
+                "That is more than this box takes at once. A file is at most 32 MB.",
+            ),
             Err(Some(status)) => pages::sorry(status, "The browser sent something this box does not read."),
             Err(None) => return,
         };
@@ -286,6 +311,20 @@ impl Web {
             stream.conn.send_close_notify();
             let _ = stream.flush();
         }
+    }
+
+    /// Whether this is a file from someone whose role lets them put one
+    /// here. Asked before the file is read; the page asks again.
+    fn may_put(&self, asked: &Asked) -> bool {
+        if (asked.method.as_str(), asked.path.as_str()) != ("POST", "/files/put") {
+            return false;
+        }
+        let Ok(accounts) = self.accounts() else {
+            return false;
+        };
+        let token = asked.cookie(COOKIE).unwrap_or_default();
+        let who = held(&self.sessions).whose(token, &accounts.people);
+        who.is_some() && routes::who_may("POST", "/files/put").includes(who.map(|who| who.role))
     }
 
     /// What holds for every page is seen to here, and only then is the page

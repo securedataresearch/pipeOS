@@ -94,6 +94,22 @@ out=$(as 801 cat "$t/data/certificate/key" "$t/data/state/name" 2>&1) || true
     && [ "$(as 800 cat "$t/data/certificate/key")" = certificate-key ] && grep -q front-desk "$t/data/state/name" && r=ok || { r=no; echo "$out"; }
 row "the assistant's user is refused the certificate key and the saved state" "$r"
 
+# ---- what people put on the box (#521)
+as 800 sh -c "echo early shift > '$t/data/files/rota.txt'; echo deleted > '$t/data/bin/1-old.txt'"
+cat > "$t/third" <<'JOB'
+#!/bin/sh
+cat "$OFFICE/rota.txt"
+echo late >> "$OFFICE/rota.txt"
+rm "$OFFICE/rota.txt"
+echo mine > "$OFFICE/new.txt"
+ls "$OFFICE/../bin"
+JOB
+ask set-job third "$t/third"
+ask run-job third
+[ "$(echo "$out" | head -n 1)" = "early shift" ] && [ "$(refusals "$out")" = 4 ] && [ "$(ls "$t/data/files")" = rota.txt ] \
+    && [ "$(cat "$t/data/files/rota.txt")" = "early shift" ] && r=ok || { r=no; echo "$out"; }
+row "a job reads a file people put on the box, and can change nothing there nor see what was deleted" "$r"
+
 # ---- a script on a schedule, its result held, and a Reviewer who lets it out,
 # on the pages and with the box's own clock: up to a minute is waited
 site=https://127.0.0.1:18443

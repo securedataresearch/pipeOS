@@ -16,6 +16,9 @@
 //!     results/      the job's own, and empty at each start: what it leaves
 //!                   here is for people (`results.rs`)
 //! results/          what is for people, where no job can reach it
+//! files/            the dashboard's: what people put on the box. A job reads
+//!                   it at `$OFFICE` and can change nothing there
+//! bin/              the dashboard's alone: what people deleted
 //! ```
 //!
 //! The user number of a job is the owner of its `files`. There is no second
@@ -102,12 +105,17 @@ const OUTPUT_SHOWN: u64 = 8 * 1024;
 pub fn close_directories(data: &Path, state: &Path, dashboard: u32) -> Result<(), String> {
     let (vault, certificate, jobs) = (data.join("vault"), data.join("certificate"), data.join("jobs"));
     let results = results::folder(data);
+    let (office, bin) = (data.join("files"), data.join("bin"));
     for (dir, owner, group, mode) in [
         (state, 0, 0, 0o700),
         (vault.as_path(), 0, 0, 0o700),
         (certificate.as_path(), dashboard, dashboard, 0o700),
         (jobs.as_path(), 0, 0, 0o711),
         (results.as_path(), 0, dashboard, 0o750),
+        // what people put on the box: a job reads it, and never sees what
+        // was deleted (#521)
+        (office.as_path(), dashboard, dashboard, 0o755),
+        (bin.as_path(), dashboard, dashboard, 0o700),
     ] {
         directory(dir, owner, group, mode).map_err(|e| format!("{} cannot be closed to others: {e}", dir.display()))?;
     }
@@ -648,6 +656,7 @@ pub fn run(
         .env("PATH", "/usr/local/bin:/usr/bin:/bin")
         .env("HOME", &files)
         .env("RESULTS", &leaves)
+        .env("OFFICE", data.join("files"))
         .current_dir(&files)
         .stdin(Stdio::null())
         .stdout(printed(&output)?)
