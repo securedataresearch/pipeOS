@@ -8,9 +8,11 @@
 set -eu
 cd "$(dirname "$0")/.."
 if [ "${1:-}" != inside ]; then
-    # the C compiler's packages are fetched while there is still a network:
-    # inside there is none, and a builder that ran nothing before has none kept
+    # what a build fetches is fetched while there is still a network: inside
+    # there is none, and a builder that ran nothing before has neither the
+    # C compiler's packages nor the Rust toolchain
     kept=$(mktemp -d); scripts/fetch-packages image/tools.lock "$kept" >/dev/null; rm -rf "$kept"
+    cargo --version >/dev/null
     [ "$(id -u)" = 0 ] && root='' || root=-r
     # shellcheck disable=SC2086  # nothing, or one option
     unshare $root --net sh "$0" inside; exit
