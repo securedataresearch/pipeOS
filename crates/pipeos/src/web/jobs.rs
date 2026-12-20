@@ -6,13 +6,14 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use door::{Account, DEFAULT_EGRESS_MAX_BYTES, Decided, Decision, EgressSummary, Job, Request, Response, Role, When};
+use door::{Account, Decided, Decision, EgressSummary, Job, Request, Response, Role, When};
 
 use super::Web;
 use super::html::{esc, field, group, icon, page_link, problem, row};
 use super::http::{Answer, Asked};
 use super::pages::{moment, verdict};
 use crate::asks::NOT_AN_ANSWER;
+use crate::wanted::{self, Wanted};
 
 const DAYS: [&str; 7] = [
     "Monday",
@@ -152,20 +153,6 @@ impl Web {
                 zone,
                 r#"spellcheck="false" maxlength="64""#,
             );
-        let egress = job.map(|j| &j.egress);
-        let hosts_text = egress.map_or(String::new(), |e| e.hosts.join("\n"));
-        let max_mb = egress.and_then(|e| e.max_bytes).unwrap_or(DEFAULT_EGRESS_MAX_BYTES) / (1024 * 1024);
-        let network = format!(
-            r#"<li><label class="entry"><span>Allowed sites (one per line)</span><textarea name="hosts" rows="4" spellcheck="false" autocapitalize="none" placeholder="api.anthropic.com">{}{}</textarea></label></li>"#,
-            "\n",
-            esc(&hosts_text)
-        ) + &field(
-            "Data limit per run (MB)",
-            "max_mb",
-            "number",
-            &max_mb.max(1).to_string(),
-            r#"min="1" max="500""#,
-        );
         // the page puts this device's own zone in a new one
         let new = if when.is_none() { " data-zone" } else { "" };
         if job.is_none() {
@@ -173,7 +160,7 @@ impl Web {
         }
         let mut body = problem(why)
             + &format!(
-                r#"<form method="post" action="/jobs/save" class="form"{new}>{}{}{}{}<div class="go"><button class="btn main pill">Save</button></div></form>"#,
+                r#"<form method="post" action="/jobs/save" class="form"{new}>{}{}{}<div class="go"><button class="btn main pill">Save</button></div></form>"#,
                 group(
                     "What it runs",
                     &what,
@@ -181,13 +168,12 @@ impl Web {
                 ),
                 group("Days", &days, "With no day ticked it runs only when you press Run now."),
                 group("At", &times, "It stays the same local time when the clocks change."),
-                group(
-                    "Network",
-                    &network,
-                    "With none, this job reaches nothing on the network."
-                ),
             );
         if let Some(job) = job {
+            let asks = self.asks_of(std::slice::from_ref(job), &format!("/jobs/one?job={}", job.name));
+            if !asks.is_empty() {
+                body = group("Needs you", &asks, "") + &body;
+            }
             body += &about(job);
         }
         Answer::page(200, self.page(who, "/jobs", "Jobs", &body))
@@ -219,28 +205,6 @@ impl Web {
                 return Ok(self.job_form(who, &draft, "that is not a time of day"));
             }
         };
-        let hosts: Vec<String> = asked
-            .typed("hosts")
-            .lines()
-            .map(str::trim)
-            .filter(|line| !line.is_empty())
-            .map(str::to_ascii_lowercase)
-            .collect();
-        let max_bytes = match asked.typed("max_mb").trim() {
-            "" => None,
-            raw => match raw.parse::<u64>() {
-                Ok(mb) if (1..=500).contains(&mb) => Some(mb * 1024 * 1024),
-                _ => {
-                    let draft = JobDraft {
-                        job: None,
-                        name: &job,
-                        script,
-                        when: when.as_ref(),
-                    };
-                    return Ok(self.job_form(who, &draft, "the data limit must be between 1 and 500 MB"));
-                }
-            },
-        };
         // a new job must not take the place of one with its name
         if !asked.typed("new").is_empty() && self.the_jobs()?.0.iter().any(|one| one.name == job) {
             let why = format!("there is a job {job} already");
@@ -269,20 +233,7 @@ impl Web {
         if let Err(why) = self.ask(&schedule) {
             return self.one_job(who, &job, &format!("the script was saved, but not when it runs: {why}"));
         }
-        let egress = Request::SetEgress {
-            job: job.clone(),
-            hosts,
-            max_bytes,
-            by: who.name.clone(),
-        };
-        match self.ask(&egress) {
-            Ok(_) => Ok(Answer::go_to(&format!("/jobs/one?job={job}"))),
-            Err(why) => self.one_job(
-                who,
-                &job,
-                &format!("the script was saved, but its network settings were not: {why}"),
-            ),
-        }
+        Ok(Answer::go_to(&format!("/jobs/one?job={job}")))
     }
 
     /// Starts a job and does not wait for it.
@@ -314,29 +265,82 @@ impl Web {
         }
     }
 
-    pub(super) fn lan_job(&self, who: &Account, asked: &Asked) -> Result<Answer, String> {
-        let job = asked.typed("job");
-        let req = Request::SetJobLan {
-            job: job.into(),
-            allow_lan: asked.typed("allow_lan") == "yes",
-            by: who.name.clone(),
-        };
-        match self.ask(&req) {
-            Ok(_) => Ok(Answer::go_to(&format!("/jobs/one?job={job}"))),
-            Err(why) => self.one_job(who, job, &why),
+    /// What jobs asked to reach and were refused, each a row with its two
+    /// answers. `back` is the page to show afterwards.
+    pub(super) fn asks_of(&self, jobs: &[Job], back: &str) -> String {
+        let not_now = super::held(&self.not_now);
+        let rows = jobs.iter().flat_map(wanted::of).filter(|one| !not_now.contains(one)).map(|one| {
+            let hidden = format!(
+                r#"<input type="hidden" name="job" value="{}"><input type="hidden" name="site" value="{}"><input type="hidden" name="older" value="{}"><input type="hidden" name="back" value="{}">"#,
+                esc(&one.job),
+                esc(&one.site),
+                if one.older { "yes" } else { "" },
+                esc(back),
+            );
+            let end = format!(
+                r#"<form method="post" action="/jobs/not-now">{hidden}<button class="btn">Not now</button></form><form method="post" action="/jobs/allow">{hidden}<button class="btn main">Allow</button></form>"#
+            );
+            let second = "It was stopped when it last ran. Allow it if this job should use that site.";
+            row(&icon("world", ""), &one.sentence(), second, &end)
+        });
+        rows.collect()
+    }
+
+    /// The page an answer leads back to: one of this box's own.
+    fn back(asked: &Asked) -> String {
+        match asked.typed("back") {
+            back if back.strip_prefix("/jobs/one?job=").is_some_and(|job| {
+                !job.is_empty() && job.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+            }) =>
+            {
+                back.into()
+            }
+            _ => "/".into(),
         }
     }
 
-    pub(super) fn tls12_job(&self, who: &Account, asked: &Asked) -> Result<Answer, String> {
-        let job = asked.typed("job");
-        let req = Request::SetJobTls12 {
-            job: job.into(),
-            allow_tls12: asked.typed("allow_tls12") == "yes",
-            by: who.name.clone(),
+    pub(super) fn allow_site(&self, who: &Account, asked: &Asked) -> Result<Answer, String> {
+        let (name, site) = (asked.typed("job"), asked.typed("site"));
+        let Some(job) = self.the_jobs()?.0.into_iter().find(|job| job.name == name) else {
+            return self.jobs(who, "there is no such job");
         };
-        match self.ask(&req) {
-            Ok(_) => Ok(Answer::go_to(&format!("/jobs/one?job={job}"))),
-            Err(why) => self.one_job(who, job, &why),
+        match wanted::allow(&|request| self.ask(request), &job, site, &who.name) {
+            Ok(()) => Ok(Answer::go_to(&Self::back(asked))),
+            Err(why) => self.one_job(who, name, &why),
+        }
+    }
+
+    /// Not now: it is asked again when the job next asks, or the box starts.
+    pub(super) fn not_now(&self, asked: &Asked) -> Answer {
+        let mut not_now = super::held(&self.not_now);
+        if not_now.len() < 1000 {
+            not_now.insert(Wanted {
+                job: asked.typed("job").into(),
+                site: asked.typed("site").into(),
+                older: asked.typed("older") == "yes",
+            });
+        }
+        Answer::go_to(&Self::back(asked))
+    }
+
+    pub(super) fn forget_site(&self, who: &Account, asked: &Asked) -> Result<Answer, String> {
+        let (name, site) = (asked.typed("job"), asked.typed("site"));
+        let Some(job) = self.the_jobs()?.0.into_iter().find(|job| job.name == name) else {
+            return self.jobs(who, "there is no such job");
+        };
+        let done = if site.is_empty() {
+            let older = Request::SetJobTls12 {
+                job: name.into(),
+                allow_tls12: false,
+                by: who.name.clone(),
+            };
+            self.ask(&older).map(|_| ())
+        } else {
+            wanted::forget(&|request| self.ask(request), &job, site, &who.name)
+        };
+        match done {
+            Ok(()) => Ok(Answer::go_to(&format!("/jobs/one?job={name}"))),
+            Err(why) => self.one_job(who, name, &why),
         }
     }
 
@@ -496,46 +500,44 @@ fn about(job: &Job) -> String {
         ("What it leaves waits for somebody to approve it", "yes", "Trust it")
     };
     let trusted = format!(r#"<input type="hidden" name="trusted" value="{turn}">"#);
-    let (lan_text, lan_turn, lan_button, lan_sure) = if job.egress.allow_lan {
-        (
-            "Allowed: local-network addresses may be reached",
-            "no",
-            "Block local network",
-            String::new(),
-        )
+    let mut reaches: String = job
+        .egress
+        .hosts
+        .iter()
+        .map(|site| {
+            let hidden = format!(r#"<input type="hidden" name="site" value="{}">"#, esc(site));
+            let where_ = if door::in_the_office(site) {
+                "In this office"
+            } else {
+                ""
+            };
+            row(
+                &icon("world", ""),
+                site,
+                where_,
+                &press("/jobs/forget", "", &hidden, "Stop"),
+            )
+        })
+        .collect();
+    if job.egress.allow_tls12 {
+        reaches += &row(
+            &icon("key", ""),
+            "Sites that protect what is sent in an older way",
+            "",
+            &press("/jobs/forget", "", "", "Stop"),
+        );
+    }
+    let hint = if reaches.is_empty() {
+        reaches = row(&icon("yes", "ok"), "Nothing", "", "");
+        "When it asks for a site, the box's first page asks you."
     } else {
-        (
-            "Blocked: only public sites may be reached",
-            "yes",
-            "Allow local network",
-            format!(
-                r#" data-sure="Allow local network for {name}?" data-lost="This job will be able to reach allowed addresses on your office network.""#
-            ),
-        )
+        "It reaches these sites and no other."
     };
-    let lan_hidden = format!(r#"<input type="hidden" name="allow_lan" value="{lan_turn}">"#);
-    let (tls_text, tls_turn, tls_button, tls_sure) = if job.egress.allow_tls12 {
-        (
-            "TLS 1.2 fallback is allowed for older sites",
-            "no",
-            "Require TLS 1.3",
-            String::new(),
-        )
-    } else {
-        (
-            "TLS 1.3 required",
-            "yes",
-            "Allow TLS 1.2",
-            format!(
-                r#" data-sure="Allow TLS 1.2 for {name}?" data-lost="This job will accept older TLS 1.2 encryption without post-quantum key exchange.""#
-            ),
-        )
-    };
-    let tls_hidden = format!(r#"<input type="hidden" name="allow_tls12" value="{tls_turn}">"#);
     let remove = format!(
         r#" data-sure="Remove {name}?" data-lost="Its script, its files and what waits for approval are erased. What it published stays.""#
     );
     group("Recent runs", &runs, "")
+        + &group("On the network it may reach", &reaches, hint)
         + &group(
             "This job",
             &(row(&icon("clock", ""), "Run it", "Beside its schedule", &now)
@@ -544,18 +546,6 @@ fn about(job: &Job) -> String {
                     "Approval",
                     is,
                     &press("/jobs/trust", "", &trusted, button),
-                )
-                + &row(
-                    &icon("world", ""),
-                    "Local network",
-                    lan_text,
-                    &press("/jobs/lan", &lan_sure, &lan_hidden, lan_button),
-                )
-                + &row(
-                    &icon("key", ""),
-                    "Older encryption",
-                    tls_text,
-                    &press("/jobs/tls12", &tls_sure, &tls_hidden, tls_button),
                 )
                 + &row(
                     &icon("no", ""),

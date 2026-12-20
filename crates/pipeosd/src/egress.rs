@@ -653,7 +653,7 @@ fn handle_connect(mut job: TcpStream, head: ParsedHead, shared: &Shared, open: &
                 let mut record = vec![0u8; len];
                 if upstream.read_exact(&mut record).is_ok() {
                     if !shared.policy.allow_tls12 && !is_tls13_server_hello(&record) {
-                        blocked_tls = Some(format!("{host} (TLS 1.2 refused)"));
+                        blocked_tls = Some(format!("{host}{}", door::OLDER_REFUSED));
                         let _ = upstream.shutdown(Shutdown::Both);
                         let _ = job.shutdown(Shutdown::Both);
                     } else if shared.take_bytes((5 + len) as u64)
@@ -756,12 +756,7 @@ pub fn check_host(host: &str, allow_lan: bool) -> Result<String, String> {
 /// Whether `host` requires `allow_lan` to be enabled on a job.
 #[must_use]
 pub fn host_requires_lan(host: &str) -> bool {
-    let host = host.trim().to_ascii_lowercase();
-    if host.parse::<Ipv4Addr>().is_ok() {
-        return true;
-    }
-    let rest = host.strip_prefix("*.").unwrap_or(&host);
-    rest == "local" || rest.ends_with(".local") || !rest.contains('.')
+    door::in_the_office(host)
 }
 
 /// Whether `ip` is an RFC1918 private IPv4 address.

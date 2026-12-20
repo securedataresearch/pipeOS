@@ -8,6 +8,7 @@ mod asks;
 mod install;
 mod look;
 mod measure;
+mod wanted;
 
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -41,6 +42,11 @@ const USAGE: &str = "usage: pipeos [--socket PATH] COMMAND
               no longer
   remove-job NAME
               erase the job NAME, its files and what waits for approval
+  asked       what jobs asked to reach when they last ran and were refused,
+              a line each, such as: report wants to reach api.example.com
+  allow NAME SITE
+              let the job NAME reach SITE from its next run, as the
+              button Allow does on the box's first page
   egress NAME SITES
               the sites the job NAME may reach, with commas between, such
               as: egress report api.example.com,files.example.com. With
