@@ -141,6 +141,14 @@ a=$(get "$second" /sign-in -X POST -d 'name=Sam&password=four+ordinary+words')
 [ "$copied$a" = 303303 ] && [ "$(get "$second" /users)" = 200 ] && grep -q 'Copied here from desk' "$t/page" \
     && ! cat "$t"/wire? | grep -aq 'pbkdf2' && r=ok || { r=no; echo "$copied $a"; sed -n 's/.*role="alert">\([^<]*\).*/\1/p' "$t/page"; }
 row "an Owner copied their account to every box, and signs in on the box the name moved to" "$r"
+sign_in() { get "$1" /sign-in -X POST -d 'name=Sam&password=four+ordinary+words' >/dev/null; }
+r=ok
+for number in 2 3 4; do
+    sign_in "$number"
+    if [ "$number" = "$second" ]; then says='Answers to pipeos.local'; else says='pipeos.local is box-2'; fi
+    within 20 page_has "$number" / "<small>$says</small>" 1 || { r=no; echo "box $number does not say: $says"; }
+done
+row "every box that is up says on its pages which box answers to pipeos.local now" "$r"
 switch_on 1; sleep 20
 held_by "10.9.0.1$second" && r=ok || { r=no; holders; }
 row "the first box comes back and waits its turn: the name stays where it is" "$r"
@@ -172,6 +180,13 @@ within 240 measured && grep -q '4,118,054,813 primes and 40 record gaps' "$t/pag
 row "a box is switched off in the middle of a measurement, which is still right, and goes after everything else" "$r"
 within 40 page_has 1 / 'is not answering' 1 && get 1 /cluster >/dev/null && grep -q 'Not answering' "$t/page" && r=ok || r=no
 row "a box that stops answering is shown so, and stays in the list" "$r"
+r=ok
+for number in 1 2 3 4; do
+    [ "$number" != "$fourth" ] || continue
+    sign_in "$number"
+    within 40 page_has "$number" / 'is not answering' 1 || { r=no; echo "box $number says nothing of it"; }
+done
+row "every box that is still up says on its first page that a box is not answering" "$r"
 
 # taken out while it was off: it hears of it when it is back
 rest=$(echo 1 2 3 4 | sed "s/ $fourth//")
