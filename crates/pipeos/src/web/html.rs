@@ -142,6 +142,7 @@ const PAGES: &[(&str, &str, &str)] = &[
     ("/files", "Files", "file"),
     ("/results", "Results", "file"),
     ("/updates", "Updates", "down"),
+    ("/backup", "Backup", "down"),
     ("/leaving", "What leaves this box", "world"),
     ("/users", "Users", "person"),
 ];

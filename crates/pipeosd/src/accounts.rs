@@ -649,7 +649,7 @@ fn new_code(saved: &mut Saved) -> Result<Secret, String> {
 
 /// A code as it was made, from one typed off paper: capitals, and what is
 /// between the words and the numbers, do not matter.
-fn as_made(typed: &str) -> String {
+pub(crate) fn as_made(typed: &str) -> String {
     let lower = typed.to_lowercase();
     let parts: Vec<&str> = lower
         .split(|c: char| !c.is_alphanumeric())

@@ -426,6 +426,30 @@ Stated plainly, because the decision was made knowing some of it and not all:
 - **One stick is one point of failure.** Both slots are on it. Two slots
   protect against a bad version, not against a dead stick; the protection
   against that is the backup (#243) and a spare stick made from the box.
+- **The backup, as built so far (#243, 2026-12-20).** An Owner presses
+  "Back up now" beside a USB drive of 8 GB or more. The drive is given
+  over to backups whole, as a stick is given over to pipeOS: the box reads
+  no file system from it, so a drive somebody prepared cannot trick it. It
+  holds two backups in two halves and a new one is written over the older,
+  so one that fails half-way leaves the last good one alone
+  (`crates/pipeosd/src/backup.rs`).
+  - In it: the box's name, accounts, certificates and membership, and of
+    the data volume the jobs, what they left, the office's files and the
+    bin. Not in it: the rest of the saved state, which is this machine's
+    own, such as the newest version list it accepted.
+  - It is sealed with AES-256-GCM in pieces of 1 MB, under a key worked
+    out from the recovery code when a code is made and kept in the vault
+    (`crates/crypto/src/sealed.rs`). The code itself is not kept, so a box
+    that got its code before this was built has no key, and says so, until
+    an Owner makes a new code.
+  - A box nobody has claimed offers "Bring this box back from a backup" on
+    its first page: the drive and the recovery code. All of the backup is
+    read and checked before anything on the box changes, and then the box
+    restarts as the one the backup is of.
+  - Not yet: a schedule, the office's server and a second disk as places,
+    a drive the box can start from, and a restore tried on a stick made by
+    the installer. The page waits while a backup is made, which for much
+    data is long. A job that runs during a backup may be caught half-way.
 - **Anyone holding the stick can change it.** Nothing checks the image at
   start-up, because Secure Boot is off, as today. The signature protects the
   download and the install, not a stick someone has taken away and edited.

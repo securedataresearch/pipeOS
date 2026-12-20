@@ -5,6 +5,7 @@
 //! shows and does, it asks of `pipeosd`. It keeps no password, and nothing
 //! of what it holds outlives it.
 
+mod backup;
 mod boxes;
 mod files;
 mod guard;
@@ -360,7 +361,10 @@ impl Web {
         if !claimed && self.boxes.in_a_cluster() {
             return self.nobody_here();
         }
-        let in_setup = matches!(asked.path.as_str(), "/setup" | "/setup/you" | "/setup/name");
+        let in_setup = matches!(
+            asked.path.as_str(),
+            "/setup" | "/setup/you" | "/setup/name" | "/setup/back"
+        );
         if claimed == in_setup {
             return Answer::go_to(if claimed { "/" } else { "/setup" });
         }

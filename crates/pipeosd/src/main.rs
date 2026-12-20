@@ -5,6 +5,7 @@
 //! by itself.
 
 mod accounts;
+mod backup;
 mod boot;
 mod caller;
 mod certificates;
@@ -389,6 +390,42 @@ fn carry_out(request: &Request, settings: &Settings) -> Response {
             Ok(()) => Response::StickMade {},
             Err(reason) => Response::Refused { reason },
         },
+        Request::Backup {} => Response::Backup {
+            ready: backup::has_key(&settings.data_volume),
+            last: backup::last(&settings.data_volume).map(|last| door::BackupRun {
+                at: last.at,
+                problem: last.problem,
+            }),
+            // a box with no drive to offer still says how the last one went
+            drives: updating::own_stick(settings)
+                .and_then(|own| installer::sticks(&own, &settings.mounts))
+                .unwrap_or_default(),
+        },
+        Request::BackUp { drive } => {
+            let done = back_up(drive, settings);
+            backup::note(
+                &settings.data_volume,
+                &backup::Last {
+                    at: clock::now(),
+                    problem: done.clone().err(),
+                },
+            );
+            match done {
+                Ok(()) => Response::BackedUp {},
+                Err(reason) => Response::Refused { reason },
+            }
+        }
+        Request::BringBack { drive, code } => match bring_back(drive, code.text(), settings) {
+            Ok(name) => {
+                // what this pipeosd holds in memory is the box that was here
+                thread::spawn(|| {
+                    thread::sleep(Duration::from_secs(2));
+                    restart("a backup was brought back");
+                });
+                Response::BroughtBack { name }
+            }
+            Err(reason) => Response::Refused { reason },
+        },
         Request::Offer {} => the_offer(settings),
         Request::AcceptList { list, signature } => {
             let accepted = release::signature::Keys::read(&settings.release_keys)
@@ -520,10 +557,12 @@ fn about_accounts(request: &Request, settings: &Settings) -> Result<Response, St
                 return Err("this box is in a cluster, and nobody has an account on it yet".into());
             }
             let code = accounts.first_owner(name, password)?;
+            keep_backup_key(settings, &code);
             return Ok(Response::RecoveryCode { code });
         }
         Request::NewRecoveryCode {} => {
             let code = accounts.new_recovery_code()?;
+            keep_backup_key(settings, &code);
             return Ok(Response::RecoveryCode { code });
         }
         Request::SignIn { name, password, from } => {
@@ -582,6 +621,84 @@ fn make_stick(id: &str, settings: &Settings) -> Result<(), String> {
         boot_partition: Path::new(installer::BOOT_PARTITION),
     }
     .make(id)
+}
+
+/// The key backups are sealed with comes from the recovery code, and can
+/// only be worked out while the code is here (#243). Without it the box
+/// works, and says that it cannot be backed up.
+fn keep_backup_key(settings: &Settings, code: &door::Secret) {
+    if let Err(why) = backup::keep_key(&settings.data_volume, code.text(), None) {
+        eprintln!("pipeosd: {why}");
+    }
+}
+
+/// What a backup holds of this box.
+const BACKED_UP: [&str; 4] = [
+    state::NAME.name,
+    state::ACCOUNTS.name,
+    state::CERTIFICATES.name,
+    state::CLUSTER.name,
+];
+
+/// Opens a drive that [`installer::sticks`] offers now.
+fn backup_drive(id: &str, settings: &Settings) -> Result<std::fs::File, String> {
+    let own = updating::own_stick(settings)?;
+    if !installer::sticks(&own, &settings.mounts)?
+        .iter()
+        .any(|stick| stick.id == id)
+    {
+        return Err(format!("{id} is not a drive that can be used: look at the list again"));
+    }
+    let name = id.rsplit_once('-').map_or(id, |(name, _)| name);
+    std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(settings.dev_root.join(name))
+        .map_err(|e| format!("the drive {id} cannot be opened: {e}"))
+}
+
+fn back_up(drive: &str, settings: &Settings) -> Result<(), String> {
+    // what is kept in memory goes to the stick first, and so into the backup
+    write_out(settings)?;
+    let mut drive = backup_drive(drive, settings)?;
+    let name = match name(settings) {
+        Response::Name { name: Some(name) } => name,
+        _ => String::new(),
+    };
+    let places = backup::Places {
+        state: &settings.state_dir,
+        parts: &BACKED_UP,
+        data: &settings.data_volume,
+    };
+    let head = backup::make(&mut drive, places, &name, clock::now())?;
+    eprintln!("pipeosd: backed up to a drive, as {} at {}", head.name, head.at);
+    Ok(())
+}
+
+/// Only onto a box that nobody has claimed and that is in no cluster: it
+/// becomes the box the backup is of.
+fn bring_back(drive: &str, code: &str, settings: &Settings) -> Result<String, String> {
+    health::data_volume_is_mounted(&places(settings))?;
+    let _one = membership::one_at_a_time();
+    let state = || state::State::at(&settings.state_dir);
+    let (people, _, _) = accounts::Accounts::of(state()).list()?;
+    if !people.is_empty() || membership::Cluster::of(state()).has_others()? {
+        return Err("a backup is brought back onto a new box only, and this one is in use".into());
+    }
+    let mut drive = backup_drive(drive, settings)?;
+    let places = backup::Places {
+        state: &settings.state_dir,
+        parts: &BACKED_UP,
+        data: &settings.data_volume,
+    };
+    // typed off paper: as the box wrote it when it made the key
+    let head = backup::bring_back(&mut drive, places, &accounts::as_made(code))?;
+    eprintln!(
+        "pipeosd: brought back the box {} from its backup of {}",
+        head.name, head.at
+    );
+    close_directories(settings)?;
+    Ok(head.name)
 }
 
 fn the_offer(settings: &Settings) -> Response {
