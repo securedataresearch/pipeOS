@@ -4,7 +4,7 @@ found the record gaps between primes together: the whole of the demo (#545, #548
 It is for trying by hand, and is not a check: scripts/check-cluster goes
 through the same on every pull request with no virtual machine.
 
-usage: scripts/try-cluster [--look] [IMAGE]
+usage: scripts/try-cluster [--look [--one]] [IMAGE]
 
 Each machine starts from a stick of its own, as a box does, and is on one
 network with the others and with this script, which gives out the addresses
@@ -14,7 +14,8 @@ target/try-cluster, and used again until that is deleted.
 
 With --look it does nothing to the boxes: it starts them and opens Firefox on
 their network, at pipeos.local, for you to go through it yourself. Closing
-Firefox switches the boxes off.
+Firefox switches the boxes off. With --one as well there is one box, new
+and by itself, to name and claim.
 
 Needs what scripts/check-start needs, and user namespaces or root.
 """
@@ -37,7 +38,7 @@ import urllib.parse
 import urllib.request
 
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-BOXES = [1, 2, 3, 4]
+BOXES = [1] if "--one" in sys.argv else [1, 2, 3, 4]
 US = "10.9.0.1"
 PASSWORD = "four ordinary words"
 began = time.monotonic()
@@ -300,7 +301,7 @@ def inside(work, looks):
     boxes = [Box(work, number) for number in BOXES]
     for box in boxes:
         box.switch_on()
-    say("four boxes are switched on")
+    say("four boxes are switched on" if len(boxes) > 1 else "the box is switched on")
     done = look(work) if looks else demo(boxes)
     for box in boxes:
         if box.machine.poll() is None:
@@ -313,7 +314,7 @@ if __name__ == "__main__":
     given = sys.argv[1:]
     if given[:1] == ["inside"]:
         sys.exit(inside(given[1], "--look" in given))
-    images = [word for word in given if word != "--look"]
+    images = [word for word in given if word not in ("--look", "--one")]
     if len(images) > 1 or any(word.startswith("-") for word in images):
         sys.exit(__doc__)
     sys.exit(prepare(images[0] if images else None))
