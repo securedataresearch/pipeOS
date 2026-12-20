@@ -149,5 +149,24 @@ web Ada /leaving > "$t/leaving"
 grep -q '<b>rates</b><small>rates.example.org</small>' "$t/leaving" && ! grep -q '<b>hours</b>' "$t/leaving" && r=ok || r=no
 row "a Viewer sees each job that may reach sites, and which" "$r"
 
+# ---- a key typed in once, and a job the box keeps running (#521, #578)
+web sam /secrets/keep -d name=GH_TOKEN --data-urlencode 'value=token "with" a quote' >/dev/null
+web sam /secrets/keep -d name=PATH -d value=/tmp >/dev/null
+script='#!/bin/sh
+echo "has:$GH_TOKEN:$ANTHROPIC_API_KEY" >> seen'
+for job in helper other; do
+    web sam /jobs/save -d new=yes -d job=$job --data-urlencode "script=$script" -d time=06:00 -d zone=UTC >/dev/null
+done
+web sam /jobs/kept -d job=helper -d kept=on -d GH_TOKEN=on -d ANTHROPIC_API_KEY=on >/dev/null
+ask run-job other
+seen=$t/data/jobs/helper/files/seen
+i=0; until [ "$(cat "$seen" 2>/dev/null | wc -l)" -ge 2 ]; do i=$((i + 1)); [ "$i" -lt 60 ] || break; sleep 1; done
+web sam /jobs/kept -d job=helper >/dev/null
+[ "$(sort -u "$seen")" = 'has:token "with" a quote:' ] && [ "$(wc -l < "$seen")" -ge 2 ] \
+    && [ "$(cat "$t/data/jobs/other/files/seen")" = "has::" ] && [ ! -e "$t/data/vault/key-PATH" ] && [ "$(stat -c %a:%u "$t/data/vault/key-GH_TOKEN")" = 600:0 ] \
+    && ! web sam /secrets | grep -q 'a quote' && ! web sam '/jobs/one?job=helper' | grep -q 'a quote' \
+    && r=ok || { r=no; cat "$seen"; ls -l "$t/data/vault"; cat "$t/run/log"; }
+row "a key an Owner typed in once reaches the job it is handed to, unchanged, and no other; a job that is kept running is started again when it ends" "$r"
+
 echo "$((n))/$n rows run"
 exit "$fail"

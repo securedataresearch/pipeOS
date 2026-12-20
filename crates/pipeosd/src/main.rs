@@ -390,6 +390,19 @@ fn carry_out(request: &Request, settings: &Settings) -> Response {
             Ok(()) => Response::StickMade {},
             Err(reason) => Response::Refused { reason },
         },
+        Request::Keys {} | Request::SetKey { .. } | Request::RemoveKey { .. } => {
+            let done = close_directories(settings).and_then(|()| match request {
+                Request::SetKey { name, value } => jobs::set_key(&settings.data_volume, name, Some(value.text())),
+                Request::RemoveKey { name } => jobs::set_key(&settings.data_volume, name, None),
+                _ => Ok(()),
+            });
+            match done {
+                Ok(()) => Response::Keys {
+                    held: jobs::keys(&settings.data_volume),
+                },
+                Err(reason) => Response::Refused { reason },
+            }
+        }
         Request::Backup {} => Response::Backup {
             ready: backup::has_key(&settings.data_volume),
             last: backup::last(&settings.data_volume).map(|last| door::BackupRun {
@@ -463,6 +476,7 @@ fn carry_out(request: &Request, settings: &Settings) -> Response {
         },
         Request::SetSchedule { job, .. }
         | Request::SetTrusted { job, .. }
+        | Request::SetKept { job, .. }
         | Request::SetEgress { job, .. }
         | Request::SetJobLan { job, .. }
         | Request::SetJobTls12 { job, .. }
@@ -471,6 +485,7 @@ fn carry_out(request: &Request, settings: &Settings) -> Response {
             let done = with_jobs(job, settings, |data| match request {
                 Request::SetSchedule { when, .. } => jobs::set_schedule(data, job, when.as_ref()),
                 Request::SetTrusted { trusted, by, .. } => jobs::set_trusted(data, job, *trusted, by),
+                Request::SetKept { kept, keys, by, .. } => jobs::set_kept(data, job, *kept, keys, by),
                 Request::SetEgress {
                     hosts, max_bytes, by, ..
                 } => jobs::set_egress(data, job, hosts, *max_bytes, by),

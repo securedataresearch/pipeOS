@@ -141,6 +141,8 @@ mod tests {
             next: None,
             trusted: false,
             running: false,
+            kept: false,
+            keys: Vec::new(),
             runs: vec![JobRun {
                 at: String::new(),
                 seconds: 1,
