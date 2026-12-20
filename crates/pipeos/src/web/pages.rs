@@ -3,7 +3,7 @@
 
 use door::{Account, Request, Response, Role, Secret};
 
-use super::html::{On, alone, esc, field, group, icon, is_owner, page, picture, problem, row};
+use super::html::{Holder, On, alone, esc, field, group, icon, is_owner, page, picture, problem, row};
 use super::http::{Answer, Asked};
 use super::{Accounts, Web, held};
 use crate::asks::NOT_AN_ANSWER;
@@ -173,9 +173,22 @@ impl Web {
     }
 
     pub(super) fn page(&self, who: &Account, at: &str, title: &str, body: &str) -> String {
+        let in_a_cluster = self.boxes.in_a_cluster();
+        let holder = self
+            .boxes
+            .members()
+            .into_iter()
+            .find(|one| in_a_cluster && one.has_name);
         let on = On {
             box_name: &self.name_or_default(),
-            in_a_cluster: self.boxes.in_a_cluster(),
+            in_a_cluster,
+            holder: holder.map(|one| {
+                if one.is_this {
+                    Holder::ThisBox
+                } else {
+                    Holder::Another(one.name)
+                }
+            }),
         };
         page(&on, who, at, title, body)
     }
