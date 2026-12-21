@@ -22,6 +22,54 @@ pub struct Authority {
     pub ml_dsa_87: String,
 }
 
+/// What a box does in a team (#578): four boxes that build something
+/// together, each an assistant with a job of its own.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Role {
+    /// Turns a request into pieces of work and hands them out.
+    Coordinator,
+    /// Writes a piece and offers it.
+    Builder,
+    /// Tries what was offered, and takes it or sends it back.
+    Tester,
+    /// Runs what was taken, for the office to open.
+    Runner,
+}
+
+impl Role {
+    /// Every role, in the order a team is given them.
+    pub const ALL: [Role; 4] = [Role::Coordinator, Role::Builder, Role::Tester, Role::Runner];
+
+    /// As it is written in a form and in the list.
+    #[must_use]
+    pub fn name(self) -> &'static str {
+        match self {
+            Role::Coordinator => "coordinator",
+            Role::Builder => "builder",
+            Role::Tester => "tester",
+            Role::Runner => "runner",
+        }
+    }
+
+    /// The role of that name.
+    #[must_use]
+    pub fn named(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|role| role.name() == name)
+    }
+
+    /// As a page says it.
+    #[must_use]
+    pub fn called(self) -> &'static str {
+        match self {
+            Role::Coordinator => "Coordinator",
+            Role::Builder => "Builder",
+            Role::Tester => "Tester",
+            Role::Runner => "Runs the app",
+        }
+    }
+}
+
 /// One box, as the list has it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -40,6 +88,12 @@ pub struct Member {
     /// An Owner removed it. The record stays, so that an old copy of the
     /// list cannot bring the box back.
     pub removed: bool,
+    /// What it does in the team, if an Owner gave it a role.
+    #[serde(default)]
+    pub role: Option<Role>,
+    /// How many times its role was set: of two, the one set last.
+    #[serde(default)]
+    pub roled: u32,
 }
 
 impl Member {
@@ -51,9 +105,12 @@ impl Member {
             Ordering::Equal => {}
         }
         let (renamed, name) = (self.renamed, self.name).max((other.renamed, other.name));
+        let (roled, role) = (self.roled, self.role).max((other.roled, other.role));
         Member {
             name,
             renamed,
+            role,
+            roled,
             // the same in both, unless somebody has been at one of them; then
             // at least every box comes to the same answer
             authority: self.authority.min(other.authority),
@@ -77,6 +134,8 @@ pub enum NotDone {
     NotAMember,
     /// Another box in the cluster has that name.
     NameTaken,
+    /// A team is four boxes, and the cluster has fewer.
+    TooFew,
     /// The record has been changed as often as a record may be.
     TooOften,
 }
@@ -87,6 +146,7 @@ impl fmt::Display for NotDone {
             Self::Already => "that box is in the cluster already",
             Self::NotAMember => "that box is not in the cluster",
             Self::NameTaken => "another box in the cluster has that name",
+            Self::TooFew => "a team is four boxes, and this cluster has fewer",
             Self::TooOften => "that box has been changed too often",
         })
     }
@@ -158,6 +218,8 @@ impl Members {
             place,
             joining: 1,
             removed: false,
+            role: None,
+            roled: 0,
         };
         match self.0.entry(id.into()) {
             Entry::Occupied(there) if !there.get().removed => return Err(NotDone::Already),
@@ -192,6 +254,38 @@ impl Members {
         }
         member.name = name.into();
         member.renamed += 1;
+        Ok(())
+    }
+
+    /// Gives a box a role, or with none takes its role away. A role is one
+    /// box's: the box that had it has none after.
+    pub fn give_role(&mut self, id: &str, role: Option<Role>) -> Result<(), NotDone> {
+        if self.get(id).is_none() {
+            return Err(NotDone::NotAMember);
+        }
+        for (other, member) in &mut self.0 {
+            let had = role.is_some() && member.role == role && other != id;
+            if (other == id && member.role != role) || had {
+                if member.roled >= HIGHEST {
+                    return Err(NotDone::TooOften);
+                }
+                member.role = if other == id { role } else { None };
+                member.roled += 1;
+            }
+        }
+        Ok(())
+    }
+
+    /// Makes the cluster a team: the first four boxes, in the order they
+    /// joined, are given the four roles.
+    pub fn make_team(&mut self) -> Result<(), NotDone> {
+        let first: Vec<String> = self.now().iter().take(4).map(|(id, _)| (*id).to_string()).collect();
+        if first.len() < Role::ALL.len() {
+            return Err(NotDone::TooFew);
+        }
+        for (id, role) in first.iter().zip(Role::ALL) {
+            self.give_role(id, Some(role))?;
+        }
         Ok(())
     }
 
@@ -253,6 +347,41 @@ mod tests {
 
     fn ids(members: &Members) -> Vec<&str> {
         members.now().into_iter().map(|(id, _)| id).collect()
+    }
+
+    #[test]
+    fn a_team_is_four_roles_and_a_role_given_later_wins_on_every_box() {
+        let mut few = cluster(&["a", "b", "c"]);
+        assert_eq!(few.make_team(), Err(NotDone::TooFew));
+        let mut one = cluster(&["a", "b", "c", "d", "e"]);
+        one.make_team().unwrap();
+        let roles = |members: &Members| -> Vec<Option<Role>> { members.now().iter().map(|(_, m)| m.role).collect() };
+        assert_eq!(
+            roles(&one),
+            [
+                Some(Role::Coordinator),
+                Some(Role::Builder),
+                Some(Role::Tester),
+                Some(Role::Runner),
+                None
+            ]
+        );
+        // on another box, meanwhile, the fifth is made the coordinator
+        let mut two = one.clone();
+        two.give_role("e", Some(Role::Coordinator)).unwrap();
+        assert_eq!(two.get("a").unwrap().role, None, "a role is one box's");
+        assert_eq!(two.give_role("z", Some(Role::Tester)), Err(NotDone::NotAMember));
+        let both = merged(&one, &two);
+        assert_eq!(roles(&both), roles(&two));
+        // and a role is taken away
+        two.give_role("e", None).unwrap();
+        assert_eq!(merged(&both, &two).get("e").unwrap().role, None);
+        // a list written before there were roles is read
+        let old = r#"{"a":{"name":"desk","renamed":0,"authority":{"ed25519":"x","ml_dsa_87":"y"},"place":1,"joining":1,"removed":false}}"#;
+        assert_eq!(
+            serde_json::from_str::<Members>(old).unwrap().get("a").unwrap().role,
+            None
+        );
     }
 
     /// Both ways round, twice over, and by way of a third: always one list.

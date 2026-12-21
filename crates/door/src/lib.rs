@@ -565,6 +565,16 @@ pub enum Request {
         /// Which.
         id: String,
     },
+    /// Give a box in the cluster a role in the team, or with none take its
+    /// role away. The box that had the role has none after.
+    GiveRole {
+        /// Which.
+        id: String,
+        /// The role.
+        role: Option<cluster::Role>,
+    },
+    /// Make the cluster a team: its first four boxes get the four roles.
+    MakeTeam {},
     /// Take in another member's copy of the list.
     MergeMembers {
         /// The id of the box it came from.
@@ -1138,6 +1148,11 @@ mod tests {
                 keys: vec!["GH_TOKEN".into()],
                 by: "Sam".into(),
             },
+            Request::GiveRole {
+                id: "x".into(),
+                role: Some(cluster::Role::Tester),
+            },
+            Request::MakeTeam {},
             Request::Assistant {},
             Request::KeepAssistant {
                 version: "2.1.354".into(),

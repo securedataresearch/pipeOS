@@ -96,6 +96,11 @@ impl Web {
             ("POST", "/cluster/remove", Some(who)) => {
                 Ok(self.cluster_changed(who, self.boxes.remove(asked.typed("id"))))
             }
+            ("POST", "/cluster/team", Some(who)) => Ok(self.cluster_changed(who, self.boxes.make_team())),
+            ("POST", "/cluster/role", Some(who)) => {
+                let role = cluster::Role::named(asked.typed("role"));
+                Ok(self.cluster_changed(who, self.boxes.give_role(asked.typed("id"), role)))
+            }
             ("POST", "/cluster/count", Some(who)) => {
                 let limit = asked.typed("below").parse().unwrap_or(0);
                 let begun = self.boxes.begin_count(limit).map(|_| ());
@@ -195,9 +200,16 @@ impl Web {
             .members()
             .into_iter()
             .find(|one| in_a_cluster && one.has_name);
+        let role = self
+            .boxes
+            .members()
+            .into_iter()
+            .find(|one| one.is_this)
+            .and_then(|one| one.role);
         let on = On {
             box_name: &self.name_or_default(),
             in_a_cluster,
+            role: role.filter(|_| in_a_cluster).map(cluster::Role::called),
             holder: holder.map(|one| {
                 if one.is_this {
                     Holder::ThisBox

@@ -551,6 +551,8 @@ fn carry_out(request: &Request, settings: &Settings) -> Response {
         | Request::AddMember { .. }
         | Request::RenameMember { .. }
         | Request::RemoveMember { .. }
+        | Request::GiveRole { .. }
+        | Request::MakeTeam {}
         | Request::MergeMembers { .. }
         | Request::SharedAuthority { .. }
         | Request::TakeAuthority { .. }

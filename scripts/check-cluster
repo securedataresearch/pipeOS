@@ -160,6 +160,19 @@ row "the holder's cable is pulled and the name moves; put back, one box has it a
 
 get 1 /sign-in -X POST -d 'name=Sam&password=four+ordinary+words' >/dev/null
 within 20 page_has 1 /cluster 'Working\|Here' 4 || true
+# a team (#578): one press gives the first four boxes the four roles, and
+# every box says which box has which. Then the last box is made the tester.
+team() { for number in 1 2 3 4; do page_has "$number" /cluster '<small>\(Coordinator\|Builder\|Tester\|Runs the app\), ' 4 || return 1; done; }
+a=$(get 1 /cluster/team -X POST)
+within 20 team && grep -q '<b>desk</b><small>Coordinator, ' "$t/page" && grep -q '<b>box-4</b><small>Runs the app, ' "$t/page" && r=ok || r=no
+last=$(get 1 /cluster >/dev/null; sed -n 's/.*<option value="\([0-9a-f]*\)">box-4<.*/\1/p' "$t/page" | head -1)
+b=$(get 1 /cluster/role -X POST -d "id=$last" -d role=tester)
+moved() { get "$fourth" /cluster >/dev/null; grep -q '<b>box-4</b><small>Tester, ' "$t/page" && ! grep -q '<b>box-3</b><small>Tester' "$t/page"; }
+within 20 moved && get "$fourth" / >/dev/null && grep -q '<small>Tester</small>' "$t/page" || r=no
+[ "$a$b" = 303303 ] || r=no
+[ "$r" = ok ] || { echo "$a $b $last"; get 1 /cluster >/dev/null; grep -o '<b>[a-z0-9-]*</b><small>[^<]*' "$t/page"; }
+row "one press makes the four boxes a team, an Owner gives a box another role, and every box's page says which box has which" "$r"
+
 # the measurement (#549): the record gaps between primes, by box 1 alone and
 # then by every box. From the command line first, then from the page
 measured() { get 1 /cluster >/dev/null; grep -q 'Right: it is what is published' "$t/page"; }
