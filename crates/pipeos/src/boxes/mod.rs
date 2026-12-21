@@ -407,19 +407,8 @@ impl Boxes {
     /// copies away. It says which boxes have it afterwards, by id, and what
     /// went wrong with the others, by name.
     pub fn copy_account(&self, name: &str, had: &[String], take_away: bool) -> (Vec<String>, Vec<String>) {
-        let others: Vec<(String, String, Option<Ipv4Addr>)> = {
-            let state = held(&self.state);
-            let others = state.members.now().into_iter().filter(|(id, _)| *id != self.id);
-            let at = |id: &str| {
-                let peer = state.peers.get(id).filter(|peer| peer.heard.elapsed() < QUIET);
-                peer.map(|peer| peer.at)
-            };
-            others
-                .map(|(id, member)| (id.to_string(), member.name.clone(), at(id)))
-                .collect()
-        };
         let (mut have, mut failed) = (Vec::new(), Vec::new());
-        for (id, box_name, at) in others {
+        for (id, box_name, at) in self.others() {
             let has = had.contains(&id);
             if take_away && !has {
                 continue;
@@ -453,6 +442,41 @@ impl Boxes {
             }
         }
         (have, failed)
+    }
+
+    /// The other boxes of the cluster: id, name, and where it is if it answers.
+    fn others(&self) -> Vec<(String, String, Option<Ipv4Addr>)> {
+        let state = held(&self.state);
+        let others = state.members.now().into_iter().filter(|(id, _)| *id != self.id);
+        let at = |id: &str| {
+            let peer = state.peers.get(id).filter(|peer| peer.heard.elapsed() < QUIET);
+            peer.map(|peer| peer.at)
+        };
+        others
+            .map(|(id, member)| (id.to_string(), member.name.clone(), at(id)))
+            .collect()
+    }
+
+    /// Gives a key that an Owner typed in here to every other box, or with
+    /// none has them forget it. It says what went wrong, by the box's name.
+    pub fn share_key(&self, name: &str, value: Option<&door::Secret>) -> Vec<String> {
+        let mut failed = Vec::new();
+        for (id, box_name, at) in self.others() {
+            let done = at.ok_or_else(|| "it does not answer".to_string()).and_then(|at| {
+                let ask = Ask::TakeKey {
+                    name: name.into(),
+                    value: value.cloned(),
+                };
+                let known = |who: &KnownBy| who.id() == id;
+                self.open(at, known)?.ask(&ask).map(drop)
+            });
+            let what = if value.is_some() { "given to" } else { "taken back from" };
+            match done {
+                Ok(()) => eprintln!("pipeos: the key {name} was {what} the box {id}"),
+                Err(why) => failed.push(format!("{box_name}: {why}")),
+            }
+        }
+        failed
     }
 
     pub fn rename(&self, id: &str, name: &str) -> Result<(), String> {
@@ -841,6 +865,10 @@ impl Boxes {
             }
             Ask::DropAccount { name } if member => {
                 self.door.ask(&Request::DropAccount { from: id, name })?;
+                Ok(Told::Done {})
+            }
+            Ask::TakeKey { name, value } if member => {
+                self.door.ask(&Request::TakeKey { from: id, name, value })?;
                 Ok(Told::Done {})
             }
             Ask::Compare { commitment } if self.waits() => {

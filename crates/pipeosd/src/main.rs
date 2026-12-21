@@ -409,10 +409,25 @@ fn carry_out(request: &Request, settings: &Settings) -> Response {
             Ok(()) => Response::StickMade {},
             Err(reason) => Response::Refused { reason },
         },
-        Request::Keys {} | Request::SetKey { .. } | Request::RemoveKey { .. } => {
+        Request::Keys {} | Request::SetKey { .. } | Request::RemoveKey { .. } | Request::TakeKey { .. } => {
             let done = close_directories(settings).and_then(|()| match request {
                 Request::SetKey { name, value } => jobs::set_key(&settings.data_volume, name, Some(value.text())),
                 Request::RemoveKey { name } => jobs::set_key(&settings.data_volume, name, None),
+                Request::TakeKey { from, name, value } => {
+                    // not while that box is being removed
+                    let _one = membership::one_at_a_time();
+                    if !membership::Cluster::of(state::State::at(&settings.state_dir)).has_other(from)? {
+                        return Err("that box is not in the cluster".into());
+                    }
+                    jobs::set_key(&settings.data_volume, name, value.as_ref().map(door::Secret::text))?;
+                    let what = if value.is_some() {
+                        "kept here for"
+                    } else {
+                        "forgotten for"
+                    };
+                    eprintln!("pipeosd: the key {name} was {what} the box {from}");
+                    Ok(())
+                }
                 _ => Ok(()),
             });
             match done {
