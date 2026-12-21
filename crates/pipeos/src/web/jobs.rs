@@ -355,6 +355,8 @@ impl Web {
             wanted::forget(&|request| self.ask(request), &job, site, &who.name)
         };
         match done {
+            // from "What leaves this box", back to it
+            Ok(()) if asked.typed("back") == "/leaving" => Ok(Answer::go_to("/leaving")),
             Ok(()) => Ok(Answer::go_to(&format!("/jobs/one?job={name}"))),
             Err(why) => self.one_job(who, name, &why),
         }

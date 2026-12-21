@@ -1,7 +1,10 @@
 //! "What leaves this box" (#397): every site this box reaches beyond the
 //! office's network, by itself and for its jobs, on one page.
 
-use door::{Account, Role};
+use std::collections::BTreeMap;
+use std::fs;
+
+use door::{Account, Decided, Decision, Role, in_the_office};
 
 use super::Web;
 use super::html::{esc, group, icon, row};
@@ -19,9 +22,34 @@ fn own_sites() -> Vec<(&'static str, &'static str)> {
         .collect()
 }
 
+/// Who allowed what a job may reach now, as `decisions` has it: each site
+/// with whoever said yes to it last, and the older protection under no site.
+fn allowed_by(decisions: &str, job: &str) -> BTreeMap<String, String> {
+    let mut by = BTreeMap::new();
+    let lines = decisions
+        .lines()
+        .filter_map(|line| serde_json::from_str::<Decision>(line).ok());
+    for line in lines.filter(|line| line.job == job) {
+        match (line.did, line.sites) {
+            (Decided::Sites, Some(sites)) => {
+                by.retain(|site: &String, _| site.is_empty() || sites.contains(site));
+                for site in sites {
+                    by.entry(site).or_insert_with(|| line.by.clone());
+                }
+            }
+            (Decided::Tls12Allowed, _) => {
+                by.insert(String::new(), line.by);
+            }
+            _ => {}
+        }
+    }
+    by
+}
+
 impl Web {
     pub(super) fn leaving(&self, who: &Account) -> Result<Answer, String> {
-        let (jobs, _) = self.the_jobs()?;
+        let (jobs, folder) = self.the_jobs()?;
+        let decisions = fs::read_to_string(folder.join("decisions")).unwrap_or_default();
         let own: String = own_sites()
             .into_iter()
             .map(|(site, what)| row(&icon("world", ""), site, what, ""))
@@ -30,19 +58,40 @@ impl Web {
         let of_jobs: String = reaching
             .iter()
             .map(|job| {
-                let mut second = job.egress.hosts.join(", ");
-                if job.egress.allow_lan {
-                    second += ". It may also reach addresses in the office";
-                }
-                if job.egress.allow_tls12 {
-                    second += ". An older kind of protection (TLS 1.2) is allowed";
-                }
-                let end = if who.role == Role::Owner {
-                    format!(r#"<a class="btn" href="/jobs/one?job={}">Open</a>"#, esc(&job.name))
-                } else {
-                    String::new()
+                let by = allowed_by(&decisions, &job.name);
+                let one = |site: &str, name: &str, reach: &str| {
+                    let mut second = format!("{} may reach {reach}", job.name);
+                    if let Some(by) = by.get(site) {
+                        second += &format!(", allowed by {by}");
+                    }
+                    let end = if who.role == Role::Owner {
+                        format!(
+                            r#"<form method="post" action="/jobs/forget"><input type="hidden" name="back" value="/leaving"><input type="hidden" name="job" value="{}"><input type="hidden" name="site" value="{}"><button class="btn">Stop</button></form>"#,
+                            esc(&job.name),
+                            esc(site)
+                        )
+                    } else {
+                        String::new()
+                    };
+                    row(&icon("world", ""), name, &second, &end)
                 };
-                row(&icon("clock", ""), &job.name, &second, &end)
+                let mut rows: String = job
+                    .egress
+                    .hosts
+                    .iter()
+                    .map(|site| {
+                        let reach = if in_the_office(site) {
+                            "it, in this office"
+                        } else {
+                            "it"
+                        };
+                        one(site, site, reach)
+                    })
+                    .collect();
+                if job.egress.allow_tls12 {
+                    rows += &one("", "Sites that protect what is sent in an older way", "them");
+                }
+                rows
             })
             .collect();
         let of_jobs = if reaching.is_empty() {
@@ -55,7 +104,7 @@ impl Web {
             group(
                 "Jobs",
                 &of_jobs,
-                "A job reaches only the sites an Owner allowed for it. What it sends anywhere else is dropped.",
+                "A job reaches only the sites an Owner allowed for it. What it sends anywhere else is dropped. An Owner takes a site back with Stop.",
             )
         };
         let mut today = row(
@@ -93,6 +142,21 @@ impl Web {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_site_keeps_the_name_of_whoever_allowed_it_until_it_is_taken_back() {
+        let line = |by: &str, sites: &[&str]| {
+            format!(r#"{{"by":"{by}","did":"sites","job":"rates","run":null,"sites":{sites:?},"when":1}}"#) + "\n"
+        };
+        let decisions = line("sam", &["a.example"])
+            + &line("ben", &["a.example", "b.example"])
+            + &line("ben", &["b.example"])
+            + &line("ada", &["b.example", "a.example"])
+            + &line("sam", &["other.example"]).replace("rates", "hours");
+        let by = super::allowed_by(&decisions, "rates");
+        let by: Vec<_> = by.iter().map(|(site, by)| (site.as_str(), by.as_str())).collect();
+        assert_eq!(by, [("a.example", "ada"), ("b.example", "ben")]);
+    }
+
     #[test]
     fn the_list_names_the_two_sites_and_nothing_else() {
         let sites: Vec<_> = super::own_sites().into_iter().map(|(site, _)| site).collect();
