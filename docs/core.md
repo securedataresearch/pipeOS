@@ -334,13 +334,25 @@ Sam, by answering questions.
      The one before is kept beside it. What vouches for the program is
      Anthropic's site alone, over an encrypted connection: there is no
      signature of theirs that the box checks. Nothing updates it by
-     itself; "Get the newest" does (`crates/pipeosd/src/assistant.rs`,
+     itself; "Get the newest" does (`crates/pipeosd/src/fetched.rs`,
      `scripts/check-jobs`).
    - While the assistant is on, a job runs it by its name, `claude`. It is
      a job like any other: its own user, the keys it was handed, and no
      site until an Owner said yes, so the first run asks for Anthropic's.
      It is told to speak to no other site of Anthropic's (no usage
      reports, no updates of itself).
+   - The board is the same again, for pipe: where the boxes of a team talk
+     to each other and a person reads along (#578). It is off until an
+     Owner turns it on, on the Secrets page or with `pipeos board on`.
+     The box then asks `pipe.online` which version is the newest and what
+     its digest is, fetches the program from `release.pipeterminal.com`,
+     about 20 MB, and keeps it only with that digest
+     (`/data/board/pipe`). The digest is a BLAKE3, the only one pipe
+     publishes, and that is all BLAKE3 is used for here. The two come from
+     two sites, so one of them alone cannot pass off another program; there
+     is no signature. While it is on, a job runs it by its name, `pipe`,
+     with the pipe key if it was handed it, and reaches pipe's servers
+     only when an Owner said yes to them.
    - A job runs on days and at a time in a time zone, read from the
      system's own zone files (`crates/pipeosd/src/when.rs`, #386). A run
      that was missed because the box was off is made up once, when it is on

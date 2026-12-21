@@ -5,13 +5,13 @@
 //! by itself.
 
 mod accounts;
-mod assistant;
 mod backup;
 mod boot;
 mod caller;
 mod certificates;
 mod clock;
 mod egress;
+mod fetched;
 mod hardware;
 mod health;
 mod installer;
@@ -437,18 +437,18 @@ fn carry_out(request: &Request, settings: &Settings) -> Response {
                 Err(reason) => Response::Refused { reason },
             }
         }
-        Request::Assistant {} | Request::KeepAssistant { .. } | Request::RemoveAssistant {} => {
+        Request::Fetched { program } | Request::KeepFetched { program, .. } | Request::RemoveFetched { program } => {
             let done = close_directories(settings).and_then(|()| match request {
-                Request::KeepAssistant { version, checksum } => {
-                    assistant::keep(&settings.data_volume, version, checksum)
+                Request::KeepFetched { version, checksum, .. } => {
+                    fetched::keep(&settings.data_volume, *program, version, checksum)
                 }
-                Request::RemoveAssistant {} => assistant::remove(&settings.data_volume),
+                Request::RemoveFetched { .. } => fetched::remove(&settings.data_volume, *program),
                 _ => Ok(()),
             });
             match done {
-                Ok(()) => Response::Assistant {
-                    version: assistant::version(&settings.data_volume),
-                    incoming: assistant::incoming(&settings.data_volume).display().to_string(),
+                Ok(()) => Response::Fetched {
+                    version: fetched::version(&settings.data_volume, *program),
+                    incoming: fetched::incoming(&settings.data_volume, *program).display().to_string(),
                 },
                 Err(reason) => Response::Refused { reason },
             }

@@ -232,6 +232,35 @@ impl Default for Sha256 {
     }
 }
 
+/// A BLAKE3 worked out a piece at a time. It is the digest pipe publishes
+/// for its program (#578), and is used for nothing else.
+pub struct Blake3(blake3::Hasher);
+
+impl Blake3 {
+    /// The start: nothing read yet.
+    #[must_use]
+    pub fn new() -> Self {
+        Self(blake3::Hasher::new())
+    }
+
+    /// The next piece of the data.
+    pub fn update(&mut self, data: &[u8]) {
+        self.0.update(data);
+    }
+
+    /// The BLAKE3 of every piece given, in the order given.
+    #[must_use]
+    pub fn finish(self) -> [u8; 32] {
+        *self.0.finalize().as_bytes()
+    }
+}
+
+impl Default for Blake3 {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 /// A SHA-512 worked out a piece at a time, so that a file as large as the
 /// system image is read once and never held whole.
 pub struct Sha512(digest::Context);

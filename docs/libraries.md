@@ -32,7 +32,12 @@ request, and the reason is what gets reviewed.
 | `subtle` | `rustls` | yes | Compares secrets in a time that does not depend on what they are. Required by `rustls`. |
 | `once_cell` | `rustls` | yes | Works a value out once and keeps it. Required by `rustls`. |
 | `zeroize` | `aws-lc-rs` | yes | Wipes a secret from memory when it is no longer needed. Required by `aws-lc-rs`. |
-| `cc` | `aws-lc-sys` | no, build only | Runs the C compiler on aws-lc's source. It is told which compiler: the locked one. |
+| `blake3` | `crypto` | yes | The BLAKE3 digest, by its designers. pipe publishes that digest and no other for its program, so it is what the box holds a fetched pipe against before keeping it (#578). Used for nothing else. Built from its Rust code alone (`pure`): none of its C or assembly. |
+| `arrayvec` | `blake3` | yes | A list of fixed size that needs no memory of its own. Required by `blake3`. |
+| `constant_time_eq` | `blake3` | yes | Compares two digests in a time that does not depend on what they are. Required by `blake3`. |
+| `cpufeatures` | `blake3` | yes | Asks the processor what it can do, so that `blake3` uses its faster Rust code where the processor has the instructions for it. Required by `blake3` on this kind of machine. |
+| `rustversion` | `constant_time_eq` | no, build only | Tells a build script which Rust compiles it. Required by `constant_time_eq`. |
+| `cc` | `aws-lc-sys`, `blake3` | no, build only | Runs the C compiler on aws-lc's source. It is told which compiler: the locked one. | `blake3` names it for its own C and assembly, which are not built: the Rust code alone is (`pure`). |
 | `cmake` | `aws-lc-sys` | no, build only | Required by `aws-lc-sys`, for its other way of building. Never run: the build sets `AWS_LC_SYS_CMAKE_BUILDER=0`. |
 | `dunce` | `aws-lc-sys` | no, build only | Tidies a path on Windows. Required by `aws-lc-sys`; does nothing on Linux. |
 | `fs_extra` | `aws-lc-sys` | no, build only | Copies directories. Required by `aws-lc-sys`, for its cmake way of building. |
@@ -41,7 +46,7 @@ request, and the reason is what gets reviewed.
 | `shlex` | `cc` | no, build only | Splits compiler options given as one line of text. Required by `cc`. |
 | `find-msvc-tools` | `cc` | no, build only | Finds Microsoft's compiler on Windows. Required by `cc`; does nothing on Linux. |
 | `getrandom` | `jobserver` | no, never built | Named by `jobserver` for Windows only. Cargo wants its source present all the same. |
-| `cfg-if` | `getrandom` | no, never built | Required by `getrandom`. |
+| `cfg-if` | `blake3`, `getrandom` | yes | Chooses code by the kind of machine at build time. Required by `blake3`, and by `getrandom`, which is never built. |
 | `r-efi` | `getrandom` | no, never built | Named by `getrandom` for UEFI programs only. |
 
 `libc` is now also required by `cc` and `jobserver`, at build time.
