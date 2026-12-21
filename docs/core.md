@@ -313,6 +313,16 @@ Sam, by answering questions.
      files and 20 MB; 20 runs of a job may wait, and one file a job writes
      is at most 64 MB. Nothing clears what was published yet, and nothing
      limits how much a job writes in all.
+   - A job can be one the box keeps running: started again each time it
+     ends, fifteen seconds after it last started at the soonest, and
+     stopped after an hour if it has not ended. That is what a box's role
+     in a team is (#578). An Owner types a key in once on the Secrets page:
+     for Claude, for GitHub, for the pipe board, and no other name, so none
+     can be one that changes how a program runs. It is kept in the vault,
+     never shown again, and handed to the jobs the Owner ticks, which hold
+     it while they run and can still reach only their allowed sites. The
+     box adding a key to a request, so that no job holds it, is still to
+     come (#521). Keys are not in a backup (`scripts/check-jobs`).
    - A job runs on days and at a time in a time zone, read from the
      system's own zone files (`crates/pipeosd/src/when.rs`, #386). A run
      that was missed because the box was off is made up once, when it is on

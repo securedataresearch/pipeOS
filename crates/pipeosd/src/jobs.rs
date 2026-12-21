@@ -89,7 +89,15 @@ struct Plan {
     since: u64,
     trusted: bool,
     egress: EgressPolicy,
+    /// Started again each time it ends (#578).
+    kept: bool,
+    /// The keys it is handed, by name.
+    keys: Vec<String>,
 }
+
+/// How long after it last started a job that is kept running is started
+/// again: one that ends at once must not spin.
+const KEPT_PAUSE: u64 = 15;
 
 /// The user numbers jobs are given, above every number the image uses.
 const FIRST_USER: u32 = 10_000;
@@ -250,6 +258,59 @@ pub fn set_trusted(data: &Path, name: &str, trusted: bool, by: &str) -> Result<(
     change_plan(data, name, |plan| plan.trusted = trusted)
 }
 
+/// Has the box keep a job running, or no longer, with these keys.
+pub fn set_kept(data: &Path, name: &str, kept: bool, keys: &[String], by: &str) -> Result<(), String> {
+    folder_of(data, name)?;
+    if let Some(unknown) = keys.iter().find(|key| !door::KEYS.iter().any(|known| known.0 == *key)) {
+        return Err(format!("{unknown} is not a key this box can hold"));
+    }
+    eprintln!("pipeosd: {by} had the job {name} kept running: {kept}, with the keys {keys:?}");
+    change_plan(data, name, |plan| {
+        plan.kept = kept;
+        plan.keys = keys.to_vec();
+    })
+}
+
+fn key_file(data: &Path, name: &str) -> PathBuf {
+    data.join("vault").join(format!("key-{name}"))
+}
+
+/// The names of the keys the box holds.
+pub fn keys(data: &Path) -> Vec<String> {
+    let held = door::KEYS.iter().filter(|key| key_file(data, key.0).is_file());
+    held.map(|key| key.0.to_string()).collect()
+}
+
+/// Keeps a key, or with none forgets it. Root's alone, in the vault.
+pub fn set_key(data: &Path, name: &str, value: Option<&str>) -> Result<(), String> {
+    if !door::KEYS.iter().any(|known| known.0 == name) {
+        return Err(format!("{name} is not a key this box can hold"));
+    }
+    let file = key_file(data, name);
+    let Some(value) = value.map(str::trim) else {
+        return match fs::remove_file(&file) {
+            Err(e) if e.kind() != io::ErrorKind::NotFound => Err(format!("the key was not forgotten: {e}")),
+            _ => Ok(()),
+        };
+    };
+    if value.is_empty() || value.len() > 4096 || value.contains(|c: char| c.is_control()) {
+        return Err("a key is one line, of at most 4096 characters".into());
+    }
+    let making = file.with_extension("new");
+    let write = || {
+        let _ = fs::remove_file(&making);
+        let mut to = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&making)?;
+        to.write_all(value.as_bytes())?;
+        to.sync_all()?;
+        fs::rename(&making, &file)
+    };
+    write().map_err(|e| format!("the key was not kept: {e}"))
+}
+
 /// Sets where a job may reach on the network.
 pub fn set_egress(data: &Path, name: &str, hosts: &[String], max_bytes: Option<u64>, by: &str) -> Result<(), String> {
     let folder = folder_of(data, name)?;
@@ -362,6 +423,8 @@ pub fn list(data: &Path, working: &Working) -> Result<Vec<Job>, String> {
             running,
             runs,
             egress: plan.egress,
+            kept: plan.kept,
+            keys: plan.keys,
         }
     });
     Ok(jobs.collect())
@@ -477,6 +540,13 @@ pub fn due(data: &Path, now: u64) -> Result<(Vec<String>, Vec<String>), String> 
     for name in names(data)? {
         let folder = data.join("jobs").join(&name);
         let plan = plan_of(&folder);
+        if plan.kept {
+            let running = RUNNING.lock().unwrap_or_else(PoisonError::into_inner).contains(&folder);
+            if !running && last_started(&folder).is_none_or(|started| started + KEPT_PAUSE <= now) {
+                due.push(name);
+            }
+            continue;
+        }
         let Some(when) = plan.when else { continue };
         let Ok(zone) = when::Zone::named(&when.zone, Path::new(when::ZONES)) else {
             continue;
@@ -618,6 +688,7 @@ pub fn run(
     // only now: until here the job could be removed, and another made
     let user = user_of(&folder)?;
     let plan = plan_of(&folder);
+    let limit = if plan.kept { door::KEPT_LIMIT } else { limit };
     let mut output = OpenOptions::new()
         .read(true)
         .write(true)
@@ -665,6 +736,13 @@ pub fn run(
         .gid(user);
     for (k, v) in proxy.env_vars() {
         command.env(k, v);
+    }
+    // its keys, which it holds for as long as it runs: it can still reach
+    // only the sites that were allowed it
+    for key in &plan.keys {
+        if let Ok(value) = fs::read_to_string(key_file(data, key)) {
+            command.env(key, value);
+        }
     }
     let started = command.spawn();
     let mut child = match started {

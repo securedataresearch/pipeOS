@@ -219,7 +219,26 @@ pub struct Job {
     /// Where this job may reach on the network, if anywhere.
     #[serde(default)]
     pub egress: EgressPolicy,
+    /// Whether the box keeps it running: started again each time it ends.
+    #[serde(default)]
+    pub kept: bool,
+    /// The keys it is handed when it starts, by their names in [`KEYS`].
+    #[serde(default)]
+    pub keys: Vec<String>,
 }
+
+/// The keys a box can hold for jobs: the name a program looks for, and what
+/// people call it. A fixed list, so that no name can be one that changes
+/// how a program runs, such as `PATH` (#521).
+pub const KEYS: [(&str, &str); 3] = [
+    ("ANTHROPIC_API_KEY", "Claude"),
+    ("GH_TOKEN", "GitHub"),
+    ("PIPE_RELAY_TOKEN", "pipe"),
+];
+
+/// How long one run of a job that is kept running may take. Then it is
+/// stopped, and started again.
+pub const KEPT_LIMIT: Duration = Duration::from_secs(60 * 60);
 
 /// One line of the file `decisions` beside the results, which `pipeosd`
 /// writes and the dashboard reads: who decided what, and when. The fields
@@ -385,6 +404,33 @@ pub enum Request {
         trusted: bool,
         /// Who said so.
         by: String,
+    },
+    /// Have the box keep a job running, or no longer, and say which keys
+    /// it is handed.
+    SetKept {
+        /// The job.
+        job: String,
+        /// Whether it is started again each time it ends.
+        kept: bool,
+        /// The keys it gets, by their names in [`KEYS`].
+        keys: Vec<String>,
+        /// Who said so.
+        by: String,
+    },
+    /// Which of [`KEYS`] the box holds. Never what they are.
+    Keys {},
+    /// Keep a key, in place of the one of that name. It is never given back
+    /// to anyone but a job that is handed it.
+    SetKey {
+        /// One of [`KEYS`].
+        name: String,
+        /// The key.
+        value: Secret,
+    },
+    /// Forget a key.
+    RemoveKey {
+        /// One of [`KEYS`].
+        name: String,
     },
     /// Set the sites a job may reach, and how much it may send and receive in a run.
     SetEgress {
@@ -701,6 +747,12 @@ pub enum Response {
     /// The answer to [`Request::MakeStick`]: it is finished, and was read
     /// back and checked.
     StickMade {},
+    /// The answer to [`Request::Keys`], [`Request::SetKey`] and
+    /// [`Request::RemoveKey`].
+    Keys {
+        /// The names of the keys the box holds.
+        held: Vec<String>,
+    },
     /// The answer to [`Request::Backup`].
     Backup {
         /// Whether the box has the key a backup is sealed with. One that
@@ -1048,6 +1100,20 @@ mod tests {
             Request::Offer {},
             Request::Sticks {},
             Request::MakeStick { stick: "sdb-9".into() },
+            Request::Keys {},
+            Request::SetKey {
+                name: "GH_TOKEN".into(),
+                value: Secret::new("x".into()),
+            },
+            Request::RemoveKey {
+                name: "GH_TOKEN".into(),
+            },
+            Request::SetKept {
+                job: "x".into(),
+                kept: true,
+                keys: vec!["GH_TOKEN".into()],
+                by: "Sam".into(),
+            },
             Request::Backup {},
             Request::BackUp { drive: "sdb-9".into() },
             Request::BringBack {

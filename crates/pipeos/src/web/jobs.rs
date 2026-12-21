@@ -265,6 +265,22 @@ impl Web {
         }
     }
 
+    /// Whether the box keeps a job running, and the keys it is handed.
+    pub(super) fn keep_job(&self, who: &Account, asked: &Asked) -> Result<Answer, String> {
+        let job = asked.typed("job");
+        let keys = door::KEYS.iter().filter(|key| asked.typed(key.0) == "on");
+        let keep = Request::SetKept {
+            job: job.into(),
+            kept: asked.typed("kept") == "on",
+            keys: keys.map(|key| key.0.to_string()).collect(),
+            by: who.name.clone(),
+        };
+        match self.ask(&keep) {
+            Ok(_) => Ok(Answer::go_to(&format!("/jobs/one?job={job}"))),
+            Err(why) => self.one_job(who, job, &why),
+        }
+    }
+
     /// What jobs asked to reach and were refused, each a row with its two
     /// answers. `back` is the page to show afterwards.
     pub(super) fn asks_of(&self, jobs: &[Job], back: &str) -> String {
@@ -545,8 +561,31 @@ fn about(job: &Job) -> String {
     let remove = format!(
         r#" data-sure="Remove {name}?" data-lost="Its script, its files and what waits for approval are erased. What it published stays.""#
     );
+    let tick = |field: &str, on: bool, text: &str, second: &str| {
+        format!(
+            r#"<li><label class="row"><input type="checkbox" name="{field}"{}><span class="text"><b>{}</b><small>{}</small></span></label></li>"#,
+            if on { " checked" } else { "" },
+            esc(text),
+            esc(second)
+        )
+    };
+    let mut always = tick(
+        "kept",
+        job.kept,
+        "Keep it running",
+        "The box starts it again each time it ends. Its schedule is not used.",
+    );
+    for (key, called) in door::KEYS {
+        let has = job.keys.iter().any(|one| one == key);
+        always += &tick(key, has, &format!("Hand it the {called} key"), "From the Secrets page");
+    }
+    let always = format!(
+        r#"<form method="post" action="/jobs/kept" class="form"><input type="hidden" name="job" value="{name}">{}<div class="go"><button class="btn">Save</button></div></form>"#,
+        group("All the time, and with keys", &always, "")
+    );
     group("Recent runs", &runs, "")
         + &group("On the network it may reach", &reaches, hint)
+        + &always
         + &group(
             "This job",
             &(row(&icon("clock", ""), "Run it", "Beside its schedule", &now)
