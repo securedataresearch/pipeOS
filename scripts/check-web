@@ -10,7 +10,11 @@ if [ "${1:-}" != inside ]; then
     # what a build fetches is fetched while there is still a network: inside
     # there is none, and a builder that ran nothing before has neither the
     # C compiler's packages nor the Rust toolchain
-    kept=$(mktemp -d); scripts/fetch-packages image/tools.lock "$kept" >/dev/null; rm -rf "$kept"
+    # into the cache scripts/c-compiler reads, or it is fetched for nothing
+    kept=$(mktemp -d)
+    PIPEOS_PACKAGE_CACHE=${PIPEOS_PACKAGE_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/pipeos/packages} \
+        scripts/fetch-packages image/tools.lock "$kept" >/dev/null
+    rm -rf "$kept"
     cargo --version >/dev/null
     # a network of its own: its two ports are then free whatever else runs
     # on this machine, another run of this check too
