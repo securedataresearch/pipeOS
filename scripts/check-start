@@ -154,13 +154,18 @@ row "the working set may use 128 MB of memory and the system's memory layer 512 
 # DNS), before and after the box is given one, and writes down everything the
 # box says meanwhile.
 # The last question is asked with the rules gone: it shows that only they
-# kept the outside out
+# kept the outside out.
+# The network the cable leads to is as an office's is: a router that says it
+# leads out, and a name server. Neither answers, and all the box sends there
+# is kept (#397): the time server is asked for by itself within seconds, and
+# the daily look, which waits up to an hour, is asked for here.
 # shellcheck disable=SC2016  # the command is for the shell in the machine
-vm --net --cable-at '^cable: out' --run 'address() { ip -4 addr show dev eth0 | sed -n "s/^ *inet \([0-9.]*\).*/\1/p"; }
+vm --net-out "$t/heard.pcap" --cable-at '^cable: out' --run 'address() { ip -4 addr show dev eth0 | sed -n "s/^ *inet \([0-9.]*\).*/\1/p"; }
         su -s /bin/sh pipeos -c "pipeos health"
         echo "cable: out, address: $(address)"
         i=0; until [ -n "$(address)" ] || [ "$i" -ge 60 ]; do i=$((i + 1)); sleep 1; done
         echo "cable: in, address: $(address)"
+        su -s /bin/sh pipeos -c "pipeos look" > /dev/null 2>&1 &
         echo "ipv6: $(ip -6 addr | grep -c inet6)"
         unshare -n sleep 600 & sleep 1; other=$!
         ip link add near type veth
@@ -288,6 +293,39 @@ grep -q '^heard: front-office.local 1 c0a84d01$' "$t/net" \
     && ! grep '^heard: ' "$t/net" | grep -Evq '^heard: (pipeos|front-office)\.local (1 (c0a84d01|cb007101)|47 [0-9a-f]*000140)$|^heard: who$' && r=ok || r=no
 [ "$r" = ok ] || grep '^heard: ' "$t/net" || show "$t/net"
 row "what it says to the network is its name, its address and the question who is there, and nothing else" "$r"
+# every packet the box sent on the cable: a name it asked the name server
+# for, or where else it went. Its own network, and what is said to everyone
+# on it, is not beyond the office.
+python3 -I - "$t/heard.pcap" > "$t/sent" <<'END' || true
+import struct, sys
+data = open(sys.argv[1], "rb").read()
+at, said = 24, set()
+while at + 16 <= len(data):
+    size = struct.unpack("<I", data[at + 8:at + 12])[0]
+    frame, at = data[at + 16:at + 16 + size], at + 16 + size
+    kind = frame[12:14]
+    if kind == b"\x08\x06" or frame[6:9] == b"\x52\x55\x0a":  # asking who has an address; from the router
+        continue
+    if kind != b"\x08\x00":
+        said.add("other: " + kind.hex())
+        continue
+    ip = frame[14:]
+    inside, to = ip[(ip[0] & 15) * 4:], ".".join(map(str, ip[16:20]))
+    port = struct.unpack("!H", inside[2:4])[0] if ip[9] in (6, 17) else 0
+    if port == 53:
+        question, name, i = inside[(8 if ip[9] == 17 else 22):][12:], [], 0
+        while question[i]:
+            name.append(question[i + 1:i + 1 + question[i]].decode())
+            i += 1 + question[i]
+        said.add("asked: " + ".".join(name))
+    elif not (to.startswith("10.0.2.") or ip[16] >= 224):
+        said.add(f"beyond: {to} {ip[9]} {port}")
+print("\n".join(sorted(said)))
+END
+sed -n 's/^[a-z-]* \([a-z0-9.-]*\.[a-z]*\) .*/asked: \1/p' image/outside | sort > "$t/may"
+grep -q '^asked: pool.ntp.org$' "$t/sent" && [ "$(sort "$t/sent")" = "$(cat "$t/may")" ] && r=ok || r=no
+[ "$r" = ok ] || cat "$t/sent"
+row "on a network that leads out, a new box asks for the time server and for the list of versions, and sends nothing else beyond the office" "$r"
 
 # the clock (#525), in one start: the machine's own says 2020. First with no
 # network: it is reported, set by hand, and set too early. Then the cable is

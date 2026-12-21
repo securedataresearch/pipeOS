@@ -67,6 +67,12 @@
 #                       after it
 #   --cable-at REGEX    with --net: its cable is out, and is plugged in
 #                       when a line matching this is in LOG
+#   --net-out FILE      the same card on a network as an office has: its
+#                       router says it leads out and names a name server.
+#                       Neither answers, as QEMU is given a network of its
+#                       own with nothing on it (needs user namespaces or
+#                       root). Everything that passes the card, either way,
+#                       is written to FILE as it was on the cable (pcap)
 #
 # --run puts nothing in the image and needs nothing from it. The image has
 # no login and no switch that gives a shell. Instead, as QEMU loads the
@@ -85,7 +91,7 @@
 # and with this machine's otherwise.
 set -eu
 PATH=$PATH:/usr/sbin:/sbin
-slot=a id='' decoy='' stick='' on='' tools='' run='' append='' until='' restart=no rate='' deadline=300 memory=2048 net=none cable='' answers='' clock=utc watchdog=no
+slot=a id='' decoy='' stick='' on='' tools='' run='' append='' until='' restart=no rate='' deadline=300 memory=2048 net=none cable='' heard='' answers='' clock=utc watchdog=no
 image='' log=''
 while [ $# -gt 0 ]; do
     case "$1" in
@@ -109,6 +115,7 @@ while [ $# -gt 0 ]; do
         --answer) answers="$answers$2	$3
 "; shift 3 ;;
         --cable-at) cable=$2; shift 2 ;;
+        --net-out) net=user,model=e1000e,id=port heard=$2; shift 2 ;;
         -*) echo "try-in-vm: unknown option $1" >&2; exit 2 ;;
         *) if [ -z "$image" ]; then image=$1; elif [ -z "$log" ]; then log=$1
            else echo "try-in-vm: unexpected argument $1" >&2; exit 2; fi
@@ -231,6 +238,7 @@ if [ -z "${PIPEOS_NO_KVM:-}" ] && [ -r /dev/kvm ] && [ -w /dev/kvm ]; then accel
 set -- -accel "$accel"
 [ "$accel" = tcg ] || set -- "$@" -accel tcg
 set -- "$@" -m "$memory" -display none -nic "$net" -rtc "base=$clock" -chardev "file,id=serial,path=$log,input-path=$t/typed" -serial chardev:serial -device qemu-xhci,id=usb -device usb-kbd,bus=usb.0
+[ -z "$heard" ] || set -- "$@" -object "filter-dump,id=heard,netdev=port,file=$heard"
 [ "$watchdog" = no ] || set -- "$@" -device i6300esb -action watchdog=reset
 if [ -n "$stick" ]; then
     set -- "$@" -drive "if=pflash,format=raw,readonly=on,file=$ovmf/OVMF_CODE.fd" \
@@ -252,7 +260,13 @@ mkfifo "$t/monitor" "$t/typed"
 exec 3<> "$t/monitor" 4<> "$t/typed"
 read_to=0
 [ -z "$cable" ] || echo 'set_link port off' >&3
-qemu-system-x86_64 "$@" -monitor stdio <&3 >/dev/null 2> "$t/qemu.err" &
+alone=''
+if [ -n "$heard" ]; then
+    alone='unshare --net'
+    [ "$(id -u)" = 0 ] || alone="$alone -r"
+fi
+# shellcheck disable=SC2086  # nothing, or a command and its options
+$alone qemu-system-x86_64 "$@" -monitor stdio <&3 >/dev/null 2> "$t/qemu.err" &
 qemu=$!
 
 while :; do
