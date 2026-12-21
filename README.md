@@ -18,8 +18,8 @@ update from that branch's releases.
   branch: current boxes install whatever "latest" is. Test builds are CI
   artifacts or pre-releases.
 - Changes arrive by pull request into `next`, one issue at a time.
-- Each issue's "Done when" lines are written as tests under `scripts/` and run
-  by CI on every pull request.
+- Each issue's "Done when" lines are written as tests under `scripts/`, run
+  before every push (`sh scripts/ci.sh`) and by CI on `next` after each merge.
 
 ## Where things are
 

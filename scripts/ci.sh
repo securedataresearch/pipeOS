@@ -1,6 +1,6 @@
 #!/bin/sh
-# Run the checks in scripts/ that this change can reach. CI runs this on
-# each pull request into `next`; run it here before pushing. A check is any
+# Run the checks in scripts/ that this change can reach. Run it here before
+# pushing: GitHub runs it on `next` after a merge, not on a pull request. A check is any
 # executable scripts/check-*.
 #
 #   scripts/ci.sh [--all | --unchecked] [--only CHECK | --not CHECK]
@@ -40,7 +40,7 @@
 # `next` itself after a merge, where nothing differs from `next`.
 #
 # --all, or PIPEOS_CI_ALL=1, runs every check, remembered or not. GitHub
-# does that once a night: it is what finds an inputs line that leaves
+# does that when its workflow is started by hand: it is what finds an inputs line that leaves
 # something out. When in doubt, a check runs.
 set -eu
 cd "$(dirname "$0")/.."

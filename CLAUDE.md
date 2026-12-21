@@ -49,7 +49,10 @@ belongs to the whole repository, not to a branch.
   without that line runs on every change, and `sh scripts/ci.sh --all` runs
   every one (`scripts/check-ci` holds the rules). A push goes up only when that run
   passes here.
-- GitHub runs the same script on each pull request, shared between two
+- GitHub runs nothing on a pull request (since 2026-12-21: it was most of
+  what the runs cost). The run here before the push is the pull request's
+  check, and it is merged on that.
+- GitHub runs the same script on `next` after each merge, shared between two
   builders (`--only check-start` and `--not check-start`), with virtual machines
   emulated (`PIPEOS_NO_KVM=1`): KVM inside GitHub's own virtual machine
   twice left a machine's firmware stopped before GRUB (2026-12-12). Its
@@ -62,9 +65,9 @@ belongs to the whole repository, not to a branch.
   `TMPDIR=$PWD/target/tmp sh scripts/check-start` here before the push.
 - A check that passed is not run again while it and its inputs are the
   same, here or on GitHub: `scripts/ci.sh` remembers it by their content.
-- A merge into `next` runs what has not been checked: nothing, when the
-  pull request was up to date with `next` and had passed, since the files
-  are the same. Every night GitHub runs every check on `next`. A failed
+- A merge into `next` runs the checks the change reaches, once. Every
+  check is run on `next` by hand before a release (`gh workflow run ci-next`,
+  or `sh scripts/ci.sh --all` here), not every night. A failed
   run on `next` is put right before anything else is merged.
 - A branch that passed and is then rebased onto `next`, or merged with it,
   without a conflict needs no second run here.
