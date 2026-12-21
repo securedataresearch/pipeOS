@@ -707,6 +707,9 @@ pub struct BackupRun {
     pub at: u64,
     /// Why it failed, if it did.
     pub problem: Option<String>,
+    /// When the last one that worked was made, if one ever was.
+    #[serde(default)]
+    pub good: Option<u64>,
 }
 
 /// What `pipeosd` says back.

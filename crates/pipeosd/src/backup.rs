@@ -44,10 +44,17 @@ const HEAD: u64 = 4096;
 
 const FIRST_LINE: &str = "pipeOS backup 1";
 
-/// What of the data volume is backed up. The vault is not: its one key
-/// comes from the recovery code. The dashboard's certificate key is made
-/// again.
+/// What of the data volume is backed up. Of the vault only the keys an
+/// Owner typed in for jobs ([`typed_key`]): the key for backups comes from
+/// the recovery code. The dashboard's certificate key is made again.
 const OF_DATA: [&str; 4] = ["jobs", "results", "files", "bin"];
+
+/// Whether this path on the data volume is a key an Owner typed in for
+/// jobs (`door::KEYS`), which a box that is brought back has again.
+fn typed_key(path: &str) -> bool {
+    let name = path.strip_prefix("vault/key-");
+    name.is_some_and(|name| door::KEYS.iter().any(|key| key.0 == name))
+}
 
 /// One at a time.
 static ONE: Mutex<()> = Mutex::new(());
@@ -131,11 +138,23 @@ pub struct Last {
     pub at: u64,
     /// Why it failed, if it did.
     pub problem: Option<String>,
+    /// When the last one that worked was made, if one ever was.
+    #[serde(default)]
+    pub good: Option<u64>,
 }
 
-/// Writes down how a backup went, for the pages.
-pub fn note(data: &Path, last: &Last) {
-    let text = serde_json::to_string(last).unwrap_or_default();
+/// Writes down how a backup went just now, for the pages and for when the
+/// next is due.
+pub fn note(data: &Path, at: u64, done: &Result<(), String>) {
+    let last = Last {
+        at,
+        problem: done.clone().err(),
+        good: match done {
+            Ok(()) => Some(at),
+            Err(_) => last(data).and_then(|before| before.good),
+        },
+    };
+    let text = serde_json::to_string(&last).unwrap_or_default();
     if let Err(e) = fs::write(data.join("backup-last"), text) {
         eprintln!("pipeosd: how the backup went could not be written down: {e}");
     }
@@ -155,6 +174,20 @@ fn halves(size: u64) -> Result<([u64; 2], u64), String> {
         return Err("the drive is too small for a backup".into());
     }
     Ok(([MB, MB + half], half))
+}
+
+/// Whether the drive holds a backup of this box: one that its key marked.
+/// That is how the box knows its drive again, day after day.
+pub fn is_of_this_box(drive: &mut File, data: &Path) -> bool {
+    let Some((_, key)) = key(data) else {
+        return false;
+    };
+    let Ok((starts, _)) = drive.seek(SeekFrom::End(0)).map_err(|e| e.to_string()).and_then(halves) else {
+        return false;
+    };
+    starts
+        .into_iter()
+        .any(|at| head_at(drive, at).is_some_and(|(head, mark)| same_bytes(&marked(&key, &head), &mark)))
 }
 
 /// The head at `at`, if one is there. Whether it is a true one, only its
@@ -306,6 +339,12 @@ fn all(to: &mut impl Write, places: Places<'_>) -> io::Result<()> {
             put(to, 1, places.data, folder)?;
         }
     }
+    for key in door::KEYS {
+        let path = format!("vault/key-{}", key.0);
+        if places.data.join(&path).is_file() {
+            put(to, 1, places.data, &path)?;
+        }
+    }
     to.write_all(b"E")
 }
 
@@ -342,7 +381,7 @@ fn take(from: &mut impl Read, places: Option<Places<'_>>) -> io::Result<()> {
         let known = match (place, places) {
             (0, Some(places)) => kind == b'F' && places.parts.contains(&path.as_str()),
             (0, None) => kind == b'F' && !path.contains('/'),
-            (1, _) => OF_DATA.contains(&first),
+            (1, _) => OF_DATA.contains(&first) || (kind == b'F' && typed_key(&path)),
             _ => false,
         };
         if !plain || !known || !matches!(kind, b'D' | b'F') {
@@ -523,6 +562,11 @@ mod tests {
         fs::write(old.join("files/May hours.csv"), &large).unwrap();
         fs::write(old.join("jobs/hours/run"), "#!/bin/sh\n").unwrap();
         fs::set_permissions(old.join("jobs/hours/run"), fs::Permissions::from_mode(0o750)).unwrap();
+        // a key an Owner typed in is in it, and nothing else of the vault
+        fs::write(old.join("vault/key-GH_TOKEN"), "token").unwrap();
+        fs::set_permissions(old.join("vault/key-GH_TOKEN"), fs::Permissions::from_mode(0o600)).unwrap();
+        fs::write(old.join("vault/key"), "the vault's own").unwrap();
+        assert!(!is_of_this_box(&mut drive, &data));
         assert!(
             make(&mut drive, here, "front-desk", 100)
                 .unwrap_err()
@@ -530,6 +574,7 @@ mod tests {
         );
         keep_key(&data, "otter-12 plum-07", None).unwrap();
         make(&mut drive, here, "front-desk", 100).unwrap();
+        assert!(is_of_this_box(&mut drive, &data));
         // a second, with a change, lands in the other half
         fs::write(state.join("name"), "reception").unwrap();
         make(&mut drive, here, "reception", 200).unwrap();
@@ -553,6 +598,12 @@ mod tests {
         assert!(!new.join("files/left-over").exists());
         let run = fs::metadata(new.join("jobs/hours/run")).unwrap();
         assert_eq!(run.mode() & 0o7777, 0o750);
+        assert_eq!(fs::read_to_string(new.join("vault/key-GH_TOKEN")).unwrap(), "token");
+        assert_eq!(
+            fs::metadata(new.join("vault/key-GH_TOKEN")).unwrap().mode() & 0o7777,
+            0o600
+        );
+        assert!(!new.join("vault/key").exists());
         // and it can make its own backups from then on
         assert!(has_key(&data));
 

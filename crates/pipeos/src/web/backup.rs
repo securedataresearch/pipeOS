@@ -35,15 +35,25 @@ impl Web {
         let (ready, last, drives) = self.backups()?;
         let how = match &last {
             None => row(&icon("no", "bad"), "This box has never been backed up", "", ""),
-            Some(BackupRun { at, problem: None }) => {
+            Some(BackupRun { at, problem: None, .. }) => {
                 row(&icon("yes", "ok"), "The last backup worked", &moment(*at), "")
             }
-            Some(BackupRun { at, problem: Some(why) }) => row(
-                &icon("no", "bad"),
-                "The last backup did not work",
-                &format!("{}: {why}", moment(*at)),
-                "",
-            ),
+            Some(BackupRun {
+                at,
+                problem: Some(why),
+                good,
+            }) => {
+                let good = match good {
+                    Some(good) => format!(". The last that worked: {}", moment(*good)),
+                    None => String::new(),
+                };
+                row(
+                    &icon("no", "bad"),
+                    "The last backup did not work",
+                    &format!("{}: {why}{good}", moment(*at)),
+                    "",
+                )
+            }
         };
         let mut body = problem(why) + &group("", &how, "");
         if ready {
@@ -63,7 +73,7 @@ impl Web {
             body += &group(
                 "Back up to a USB drive",
                 &rows,
-                "The drive is used for backups only and keeps the last two. A new box is brought back from it with the recovery code.",
+                "The drive is used for backups only and keeps the last two. Leave it plugged in: after the first backup the box makes one every day by itself. A new box is brought back from it with the recovery code.",
             );
         } else {
             body += &group(

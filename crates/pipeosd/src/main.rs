@@ -56,6 +56,7 @@ struct Settings {
     release_keys: PathBuf,
     working: working::Working,
     write_out_every: Duration,
+    back_up_every: Duration,
     watchdog: Option<PathBuf>,
     egress_test: egress::TestOptions,
 }
@@ -90,6 +91,9 @@ const USAGE: &str = "usage: pipeosd --allow-uid UID [--socket PATH] [--sys-root 
   --write-out-every SECONDS
                     how often the working set is written to the data volume
                     (default 3600)
+  --back-up-every SECONDS
+                    how long after a backup the box makes the next by itself
+                    (default 86400)
   --watchdog FILE   hold off the machine's watchdog, FILE, while this program
                     answers. Once it has, the machine restarts when this
                     program ends";
@@ -107,6 +111,7 @@ fn parse_args(mut args: impl Iterator<Item = String>) -> Result<Option<Settings>
     let mut boot_dir = None;
     let mut working_dir = None;
     let mut write_out_every = Duration::from_secs(3600);
+    let mut back_up_every = Duration::from_secs(24 * 3600);
     let mut watchdog = None;
     let mut egress_test = egress::TestOptions::default();
     let mut release_keys = PathBuf::from(release::signature::Keys::IN_THE_IMAGE);
@@ -149,6 +154,9 @@ fn parse_args(mut args: impl Iterator<Item = String>) -> Result<Option<Settings>
             "--write-out-every" => {
                 write_out_every = seconds("--write-out-every", &value("--write-out-every")?)?;
             }
+            "--back-up-every" => {
+                back_up_every = seconds("--back-up-every", &value("--back-up-every")?)?;
+            }
             other => return Err(format!("unknown argument '{other}'")),
         }
     }
@@ -157,6 +165,7 @@ fn parse_args(mut args: impl Iterator<Item = String>) -> Result<Option<Settings>
     Ok(Some(Settings {
         working: working::Working::new(&memory, &data_volume.join("working")),
         write_out_every,
+        back_up_every,
         watchdog,
         egress_test,
         socket,
@@ -251,6 +260,15 @@ fn serve(settings: Settings) -> io::Result<()> {
                 if let Err(why) = write_out(&settings) {
                     eprintln!("pipeosd: working set: {why}");
                 }
+            }
+        });
+    }
+    {
+        let settings = Arc::clone(&settings);
+        thread::spawn(move || {
+            loop {
+                thread::sleep(settings.back_up_every.min(Duration::from_secs(60)));
+                back_up_when_due(&settings);
             }
         });
     }
@@ -408,6 +426,7 @@ fn carry_out(request: &Request, settings: &Settings) -> Response {
             last: backup::last(&settings.data_volume).map(|last| door::BackupRun {
                 at: last.at,
                 problem: last.problem,
+                good: last.good,
             }),
             // a box with no drive to offer still says how the last one went
             drives: updating::own_stick(settings)
@@ -416,13 +435,7 @@ fn carry_out(request: &Request, settings: &Settings) -> Response {
         },
         Request::BackUp { drive } => {
             let done = back_up(drive, settings);
-            backup::note(
-                &settings.data_volume,
-                &backup::Last {
-                    at: clock::now(),
-                    problem: done.clone().err(),
-                },
-            );
+            backup::note(&settings.data_volume, clock::now(), &done);
             match done {
                 Ok(()) => Response::BackedUp {},
                 Err(reason) => Response::Refused { reason },
@@ -690,6 +703,39 @@ fn back_up(drive: &str, settings: &Settings) -> Result<(), String> {
     Ok(())
 }
 
+/// The box backs itself up (#243): a day after the last backup, to the
+/// drive that holds its backups, which it knows by its own mark on it. It
+/// begins once an Owner has made the first by hand, which is what chooses
+/// the drive. A backup that is due with no such drive plugged in has
+/// failed, and one that failed is tried again every hour of that day.
+fn back_up_when_due(settings: &Settings) {
+    let Some(last) = backup::last(&settings.data_volume) else {
+        return;
+    };
+    let wait = if last.problem.is_some() {
+        settings.back_up_every / 24
+    } else {
+        settings.back_up_every
+    };
+    let now = clock::now();
+    if now < last.at.saturating_add(wait.as_secs()) {
+        return;
+    }
+    let drives = updating::own_stick(settings).and_then(|own| installer::sticks(&own, &settings.mounts));
+    let ours = drives.unwrap_or_default().into_iter().find(|drive| {
+        backup_drive(&drive.id, settings)
+            .is_ok_and(|mut drive| backup::is_of_this_box(&mut drive, &settings.data_volume))
+    });
+    let done = match ours {
+        Some(drive) => back_up(&drive.id, settings),
+        None => Err("the drive with this box's backups is not plugged in".into()),
+    };
+    if let Err(why) = &done {
+        eprintln!("pipeosd: the day's backup: {why}");
+    }
+    backup::note(&settings.data_volume, now, &done);
+}
+
 /// Only onto a box that nobody has claimed and that is in no cluster: it
 /// becomes the box the backup is of.
 fn bring_back(drive: &str, code: &str, settings: &Settings) -> Result<String, String> {
@@ -713,6 +759,8 @@ fn bring_back(drive: &str, code: &str, settings: &Settings) -> Result<String, St
         head.name, head.at
     );
     close_directories(settings)?;
+    // it goes on backing itself up, a day after the backup it came from
+    backup::note(&settings.data_volume, head.at, &Ok(()));
     Ok(head.name)
 }
 
