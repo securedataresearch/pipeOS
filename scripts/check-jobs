@@ -146,8 +146,16 @@ row "a script runs when its time comes, and what it leaves is seen by a Viewer o
 web sam /jobs/save -d new=yes -d job=rates --data-urlencode 'script=#!/bin/sh' -d time=06:00 -d zone=UTC >/dev/null
 as 800 "$t/pipeos" --socket "$t/run/door.sock" allow rates rates.example.org >/dev/null
 web Ada /leaving > "$t/leaving"
-grep -q '<b>rates</b><small>rates.example.org</small>' "$t/leaving" && ! grep -q '<b>hours</b>' "$t/leaving" && r=ok || r=no
+grep -q '<b>rates.example.org</b><small>rates may reach it, allowed by owner</small>' "$t/leaving" && ! grep -q 'hours may reach' "$t/leaving" \
+    && ! grep -q '/jobs/forget' "$t/leaving" && r=ok || r=no
 row "a Viewer sees each job that may reach sites, and which" "$r"
+
+web sam /leaving | grep -q 'action="/jobs/forget"' && r=ok || r=no
+[ "$(web sam /jobs/forget -d job=rates -d site=rates.example.org -d back=/leaving -o /dev/null -w '%{redirect_url}')" = "$site/leaving" ] || r=no
+web sam /leaving | grep -q 'rates.example.org' && r=no
+ask jobs; echo "$out" | grep -q 'rates.example.org' && r=no
+tail -n 1 "$t/data/results/decisions" | grep -q '"by":"Sam","did":"sites","job":"rates","run":null,"sites":\[\]' || r=no
+row "the page says who allowed a site, and an Owner takes it back there with one press" "$r"
 
 # ---- a key typed in once, and a job the box keeps running (#521, #578)
 web sam /secrets/keep -d name=GH_TOKEN --data-urlencode 'value=token "with" a quote' >/dev/null
