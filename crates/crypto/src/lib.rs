@@ -202,6 +202,36 @@ pub fn sha256(data: &[u8]) -> [u8; 32] {
     out
 }
 
+/// A SHA-256 worked out a piece at a time, for a file too large to hold.
+pub struct Sha256(digest::Context);
+
+impl Sha256 {
+    /// The start: nothing read yet.
+    #[must_use]
+    pub fn new() -> Self {
+        Self(digest::Context::new(&digest::SHA256))
+    }
+
+    /// The next piece of the data.
+    pub fn update(&mut self, data: &[u8]) {
+        self.0.update(data);
+    }
+
+    /// The SHA-256 of every piece given, in the order given.
+    #[must_use]
+    pub fn finish(self) -> [u8; 32] {
+        let mut out = [0; 32];
+        out.copy_from_slice(self.0.finish().as_ref());
+        out
+    }
+}
+
+impl Default for Sha256 {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 /// A SHA-512 worked out a piece at a time, so that a file as large as the
 /// system image is read once and never held whole.
 pub struct Sha512(digest::Context);

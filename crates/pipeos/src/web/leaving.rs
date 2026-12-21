@@ -123,11 +123,28 @@ impl Web {
             "Their servers choose how a connection is protected. The list of versions is public, and is accepted only with both of its signatures.",
             "",
         );
+        let ask = |request: &door::Request, limit| self.door.ask_within(request, limit);
+        let assistant = match crate::assistant::state(&ask) {
+            Ok((Some(version), _)) => group(
+                "The assistant",
+                &row(
+                    &icon("world", ""),
+                    crate::assistant::SITE,
+                    &format!(
+                        "Asked for the assistant's program, Claude Code {version}, when an Owner turns it on. Nothing about this box is sent."
+                    ),
+                    "",
+                ),
+                "A job that runs the assistant gives it what the job was given. It can send that to the sites the job may reach, listed below, and could be tricked into doing so.",
+            ),
+            _ => String::new(),
+        };
         let body = group(
             "This box",
             &own,
             "Nothing else that this box starts sends anything beyond the office's network.",
-        ) + &of_jobs
+        ) + &assistant
+            + &of_jobs
             + &group(
                 "Protected as things are today",
                 &today,

@@ -114,6 +114,7 @@ pub fn close_directories(data: &Path, state: &Path, dashboard: u32) -> Result<()
     let (vault, certificate, jobs) = (data.join("vault"), data.join("certificate"), data.join("jobs"));
     let results = results::folder(data);
     let (office, bin) = (data.join("files"), data.join("bin"));
+    let (assistant, fetched) = (crate::assistant::folder(data), crate::assistant::incoming(data));
     for (dir, owner, group, mode) in [
         (state, 0, 0, 0o700),
         (vault.as_path(), 0, 0, 0o700),
@@ -124,6 +125,10 @@ pub fn close_directories(data: &Path, state: &Path, dashboard: u32) -> Result<()
         // was deleted (#521)
         (office.as_path(), dashboard, dashboard, 0o755),
         (bin.as_path(), dashboard, dashboard, 0o700),
+        // the assistant's program: fetched by the dashboard's user, kept by
+        // root, run by any job (#578)
+        (assistant.as_path(), 0, 0, 0o755),
+        (fetched.as_path(), dashboard, dashboard, 0o700),
     ] {
         directory(dir, owner, group, mode).map_err(|e| format!("{} cannot be closed to others: {e}", dir.display()))?;
     }

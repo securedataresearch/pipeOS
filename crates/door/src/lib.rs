@@ -432,6 +432,18 @@ pub enum Request {
         /// One of [`KEYS`].
         name: String,
     },
+    /// Whether the box has the assistant's program, and which version.
+    Assistant {},
+    /// Take in the program that was fetched and left where
+    /// [`Response::Assistant`] says, if it has this checksum.
+    KeepAssistant {
+        /// Its version, as Anthropic names it.
+        version: String,
+        /// The SHA-256 Anthropic gives for it, in hexadecimal.
+        checksum: String,
+    },
+    /// Turn the assistant off: its program is removed.
+    RemoveAssistant {},
     /// Set the sites a job may reach, and how much it may send and receive in a run.
     SetEgress {
         /// The job.
@@ -755,6 +767,15 @@ pub enum Response {
     Keys {
         /// The names of the keys the box holds.
         held: Vec<String>,
+    },
+    /// The answer to [`Request::Assistant`], [`Request::KeepAssistant`] and
+    /// [`Request::RemoveAssistant`].
+    Assistant {
+        /// The version of the program the box has; none when the assistant
+        /// is off.
+        version: Option<String>,
+        /// The folder where a fetched program is left to be taken in.
+        incoming: String,
     },
     /// The answer to [`Request::Backup`].
     Backup {
@@ -1117,6 +1138,12 @@ mod tests {
                 keys: vec!["GH_TOKEN".into()],
                 by: "Sam".into(),
             },
+            Request::Assistant {},
+            Request::KeepAssistant {
+                version: "2.1.354".into(),
+                checksum: "00".into(),
+            },
+            Request::RemoveAssistant {},
             Request::Backup {},
             Request::BackUp { drive: "sdb-9".into() },
             Request::BringBack {

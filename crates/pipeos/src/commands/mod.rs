@@ -16,7 +16,7 @@ use door::{Request, Response};
 pub fn takes(command: &str) -> usize {
     match command {
         "schedule" => 4,
-        "set-job" | "dashboard" | "egress" | "egress-lan" | "egress-tls12" | "allow" => 2,
+        "set-job" | "dashboard" | "egress" | "egress-lan" | "egress-tls12" | "allow" | "assistant" => 2,
         "remove-job" | "name" | "update" | "run-job" | "set-clock" | "updates" | "look" | "make-stick" | "measure" => 1,
         _ => 0,
     }
@@ -76,6 +76,7 @@ pub fn run(command: &str, socket: &Path, given: Vec<String>, yes: bool) -> Resul
             };
             jobs::set(socket, job, &file)
         }
+        "assistant" => the_box::assistant(socket, first.as_deref(), given.next().as_deref()),
         "jobs" => jobs::list(socket),
         "schedule" => {
             let job = needs("the job's name")?;
