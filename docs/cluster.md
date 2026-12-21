@@ -324,3 +324,28 @@ The line names the version of the work. It is 0 until the limit is settled
 on the boxes pipeOS is shipped on, so that one box takes about a minute;
 results of version 0 are not compared. A change to the limit, the pieces or
 the method is a new version.
+
+## 16. A team: the boxes' roles (#578)
+
+A cluster becomes a team when each of four boxes has a role: one hands out
+the work (coordinator), one writes it (builder), one tests it (tester), one
+runs it (runner). What a role does is still to come; this is who has which.
+
+- **Where it is kept.** A role is part of a box's record in the member list
+  (section 4), with a count of how often it was set. Of two copies the one
+  set last wins, as with a name, so every box comes to the same answer and
+  nothing new is sent between boxes.
+- **One press.** "Make this cluster a team" on the Cluster page gives the
+  first four boxes, in the order they joined, the four roles. A cluster of
+  fewer than four is refused.
+- **By hand.** An Owner gives any box any role, or none. A role is one
+  box's: the box that had it has none after.
+- **Where it is seen.** On the Cluster page of every box, before how the
+  box is, and under the box's own name on each of its pages.
+- **Any member may set it**, as any member may rename or remove a box: the
+  boxes of a cluster trust each other (section 3).
+- A list written before there were roles is read, and has none.
+
+Tested in `scripts/check-cluster`, "one press makes the four boxes a team,
+an Owner gives a box another role, and every box's page says which box has
+which", and in `crates/cluster/src/members.rs`.

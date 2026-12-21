@@ -98,6 +98,8 @@ pub struct Shown {
     pub has_name: bool,
     pub version: String,
     pub well: Option<bool>,
+    /// What it does in the team, if it was given a role.
+    pub role: Option<cluster::Role>,
 }
 
 #[derive(Debug)]
@@ -286,6 +288,7 @@ impl Boxes {
                 } else {
                     peer.and_then(|peer| peer.well)
                 },
+                role: member.role,
             }
         };
         state.members.now().into_iter().map(show).collect()
@@ -457,6 +460,17 @@ impl Boxes {
             id: id.into(),
             name: name.into(),
         })
+    }
+
+    /// Gives a box a role in the team, or takes it away. The other boxes
+    /// hear of it with the list, within seconds.
+    pub fn give_role(&self, id: &str, role: Option<cluster::Role>) -> Result<(), String> {
+        self.change(&Request::GiveRole { id: id.into(), role })
+    }
+
+    /// Makes the cluster a team: its first four boxes get the four roles.
+    pub fn make_team(&self) -> Result<(), String> {
+        self.change(&Request::MakeTeam {})
     }
 
     // ---- every few seconds

@@ -155,6 +155,8 @@ const CLUSTER: &str = "/cluster";
 pub struct On<'a> {
     pub box_name: &'a str,
     pub in_a_cluster: bool,
+    /// What this box does in the team, if it was given a role.
+    pub role: Option<&'static str>,
     /// The box that answers to `pipeos.local` in the cluster, if one is known to.
     pub holder: Option<Holder>,
 }
@@ -180,13 +182,16 @@ pub fn page(on: &On<'_>, who: &Account, at: &str, title: &str, body: &str) -> St
         })
         .collect();
     let body = format!(
-        r#"<div class="frame"><div class="side" id="side"><p class="name">{name}<small>pipeOS {version}</small>{holder}</p><nav aria-label="Pages"><ul>{links}</ul><ul><li><a href="/me"{me}>{person}{who}</a></li></ul></nav></div><main><header class="bar"><button class="btn flat menu" aria-expanded="false" aria-controls="side" aria-label="Pages">{menu}</button><h1>{title}</h1></header><div class="column">{body}</div></main></div>"#,
+        r#"<div class="frame"><div class="side" id="side"><p class="name">{name}<small>pipeOS {version}</small>{role}{holder}</p><nav aria-label="Pages"><ul>{links}</ul><ul><li><a href="/me"{me}>{person}{who}</a></li></ul></nav></div><main><header class="bar"><button class="btn flat menu" aria-expanded="false" aria-controls="side" aria-label="Pages">{menu}</button><h1>{title}</h1></header><div class="column">{body}</div></main></div>"#,
         name = esc(on.box_name),
         holder = match &on.holder {
             Some(Holder::ThisBox) => "<small>Answers to pipeos.local</small>".to_string(),
             Some(Holder::Another(name)) => format!("<small>pipeos.local is {}</small>", esc(name)),
             None => String::new(),
         },
+        role = on
+            .role
+            .map_or_else(String::new, |role| format!("<small>{role}</small>")),
         version = release::Version::built_as_text(),
         me = if at == "/me" { r#" aria-current="page""# } else { "" },
         person = icon("person", ""),

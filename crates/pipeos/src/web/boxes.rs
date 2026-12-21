@@ -112,6 +112,42 @@ impl Web {
         let mut body = problem(why) + &self.live(who);
         let others: Vec<Shown> = self.boxes.members().into_iter().filter(|one| !one.is_this).collect();
         if is_owner(who) && !others.is_empty() {
+            let all = self.boxes.members();
+            let a_team = cluster::Role::ALL
+                .iter()
+                .all(|role| all.iter().any(|one| one.role == Some(*role)));
+            if !a_team && all.len() >= cluster::Role::ALL.len() {
+                body += &format!(
+                    r#"<form method="post" action="/cluster/team" class="form">{}<div class="go"><button class="btn main pill">Make this cluster a team</button></div></form>"#,
+                    group(
+                        "A team",
+                        "",
+                        "Four boxes that build something together: one hands out the work, one writes it, one tests it, and one runs it. The first four boxes get the four roles.",
+                    )
+                );
+            }
+            if all.iter().any(|one| one.role.is_some()) {
+                let boxes: String = all
+                    .iter()
+                    .map(|one| format!(r#"<option value="{}">{}</option>"#, esc(&one.id), esc(&one.name)))
+                    .collect();
+                let roles: String = cluster::Role::ALL
+                    .iter()
+                    .map(|role| format!(r#"<option value="{}">{}</option>"#, role.name(), role.called()))
+                    .collect();
+                let rows = format!(
+                    r#"<li><label class="entry"><span>Box</span><select name="id">{boxes}</select></label></li><li><label class="entry"><span>Role</span><select name="role">{roles}<option value="">No role</option></select></label></li>"#
+                );
+                body += &small_form(
+                    "/cluster/role",
+                    &group(
+                        "Give a box a role",
+                        &rows,
+                        "A role is one box's: the box that had it has none after.",
+                    ),
+                    "Give it",
+                );
+            }
             let choice = |boxes: &[Shown]| -> String {
                 let options: String = boxes
                     .iter()
@@ -221,6 +257,11 @@ fn member(one: &Shown) -> String {
         if one.has_name {
             second.push("answers to pipeos.local".into());
         }
+    }
+    if let Some(role) = one.role {
+        second.insert(0, role.called().to_string());
+    }
+    if one.up {
         if !one.version.is_empty() {
             second.push(format!("version {}", one.version));
         }

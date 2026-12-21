@@ -91,6 +91,12 @@ pub fn answer(request: &Request, state: State) -> Result<Response, String> {
                 certificates::renew(&cluster.0)
             })?;
         }
+        Request::GiveRole { id, role } => {
+            cluster.change(|_, members| members.give_role(id, *role).map_err(|e| e.to_string()))?;
+        }
+        Request::MakeTeam {} => {
+            cluster.change(|_, members| members.make_team().map_err(|e| e.to_string()))?;
+        }
         Request::MergeMembers { from, members } => merge(&cluster, from, members)?,
         Request::TakeAuthority { from, authority } => {
             if cluster.change(|_, _| Ok(()))?.members.get(from).is_none() {
