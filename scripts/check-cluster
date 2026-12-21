@@ -173,6 +173,18 @@ within 20 moved && get "$fourth" / >/dev/null && grep -q '<small>Tester</small>'
 [ "$r" = ok ] || { echo "$a $b $last"; get 1 /cluster >/dev/null; grep -o '<b>[a-z0-9-]*</b><small>[^<]*' "$t/page"; }
 row "one press makes the four boxes a team, an Owner gives a box another role, and every box's page says which box has which" "$r"
 
+# a key for the team (#578): typed in once, on one box
+key='sk-ant-team-"$(one)" two'
+a=$(get 1 /secrets/keep -X POST -d name=ANTHROPIC_API_KEY --data-urlencode "value=$key" -d everywhere=on)
+r=ok
+for number in 1 2 3 4; do [ "$(cat "$t/box$number/data/vault/key-ANTHROPIC_API_KEY" 2>/dev/null)" = "$key" ] || r=no; done
+get "$fourth" /secrets >/dev/null; grep -q 'The box has it. It is not shown again.' "$t/page" && ! grep -q 'sk-ant-team' "$t/page" || r=no
+! cat "$t"/wire? | grep -aq 'sk-ant-team' || r=no
+b=$(get 1 /secrets/forget -X POST -d name=ANTHROPIC_API_KEY)
+[ "$a$b" = 303303 ] && ! ls "$t"/box?/data/vault/key-ANTHROPIC_API_KEY >/dev/null 2>&1 || r=no
+[ "$r" = ok ] || { echo "$a $b"; sed -n 's/.*role="alert">\([^<]*\).*/\1/p' "$t/page"; ls "$t"/box?/data/vault/; tail -2 "$t"/box?/daemon.log; }
+row "an Owner types a key in once and every box holds it, unreadable on the way; forgotten on one, it is gone from all" "$r"
+
 # the measurement (#549): the record gaps between primes, by box 1 alone and
 # then by every box. From the command line first, then from the page
 measured() { get 1 /cluster >/dev/null; grep -q 'Right: it is what is published' "$t/page"; }

@@ -10,7 +10,7 @@ use super::sieve::{Found, Piece};
 use cluster::{Members, Said};
 use crypto::tls::{KnownBy, Link};
 use crypto::{password, sha256};
-use door::{AccountCopy, SharedAuthority};
+use door::{AccountCopy, Secret, SharedAuthority};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
@@ -33,6 +33,9 @@ pub enum Ask {
     /// An Owner here takes away the account that was copied to you. From a
     /// member.
     DropAccount { name: String },
+    /// An Owner here typed in a key for every box, or with none has it
+    /// forgotten on every box. From a member.
+    TakeKey { name: String, value: Option<Secret> },
     /// Let us work out six digits: this is the digest of my number. To a box
     /// that waits.
     Compare { commitment: String },

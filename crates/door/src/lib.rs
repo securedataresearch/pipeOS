@@ -432,6 +432,16 @@ pub enum Request {
         /// One of [`KEYS`].
         name: String,
     },
+    /// Keep a key that an Owner typed in on another member for every box,
+    /// or with none forget it.
+    TakeKey {
+        /// The id of the box it came from, which has to be a member.
+        from: String,
+        /// One of [`KEYS`].
+        name: String,
+        /// The key.
+        value: Option<Secret>,
+    },
     /// Whether the box has the assistant's program, and which version.
     Assistant {},
     /// Take in the program that was fetched and left where
@@ -772,8 +782,8 @@ pub enum Response {
     /// The answer to [`Request::MakeStick`]: it is finished, and was read
     /// back and checked.
     StickMade {},
-    /// The answer to [`Request::Keys`], [`Request::SetKey`] and
-    /// [`Request::RemoveKey`].
+    /// The answer to [`Request::Keys`], [`Request::SetKey`],
+    /// [`Request::RemoveKey`] and [`Request::TakeKey`].
     Keys {
         /// The names of the keys the box holds.
         held: Vec<String>,
@@ -1141,6 +1151,11 @@ mod tests {
             },
             Request::RemoveKey {
                 name: "GH_TOKEN".into(),
+            },
+            Request::TakeKey {
+                from: "x".into(),
+                name: "GH_TOKEN".into(),
+                value: Some(Secret::new("x".into())),
             },
             Request::SetKept {
                 job: "x".into(),

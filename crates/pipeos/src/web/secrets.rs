@@ -54,6 +54,12 @@ impl Web {
             &assistant,
             "Turning it on fetches Claude Code from Anthropic, about 300 MB. This page waits while it does. It needs the Claude key below.",
         );
+        let together = self.boxes.in_a_cluster();
+        let everywhere = if together {
+            r#"<label class="quiet"><input type="checkbox" name="everywhere" checked> On every box of the cluster</label>"#
+        } else {
+            ""
+        };
         for (name, called) in door::KEYS {
             let hidden = format!(r#"<input type="hidden" name="name" value="{name}">"#);
             let is_held = held.iter().any(|one| one == name);
@@ -64,13 +70,14 @@ impl Web {
             };
             let mut rows = row(&mark, &format!("The {called} key"), how, "");
             rows += &format!(
-                r#"<li><form class="row" method="post" action="/secrets/keep">{hidden}<span class="text"><input type="password" name="value" required autocomplete="off" aria-label="The {} key"></span><button class="btn main">{button}</button></form></li>"#,
+                r#"<li><form class="row" method="post" action="/secrets/keep">{hidden}<span class="text"><input type="password" name="value" required autocomplete="off" aria-label="The {} key">{everywhere}</span><button class="btn main">{button}</button></form></li>"#,
                 esc(called)
             );
             if is_held {
                 let forget = format!(
-                    r#"<form method="post" action="/secrets/forget" data-sure="Forget the {} key?" data-lost="Jobs that are handed it will be without.">{hidden}<button class="btn">Forget</button></form>"#,
-                    esc(called)
+                    r#"<form method="post" action="/secrets/forget" data-sure="Forget the {} key?" data-lost="Jobs that are handed it will be without{}.">{hidden}<button class="btn">Forget</button></form>"#,
+                    esc(called),
+                    if together { ", on every box of the cluster" } else { "" }
                 );
                 rows += &row(&icon("no", ""), "Forget it", "", &forget);
             }
@@ -96,17 +103,38 @@ impl Web {
 
     pub(super) fn keep_secret(&self, who: &Account, asked: &Asked) -> Result<Answer, String> {
         let name = asked.typed("name").to_string();
-        let request = if asked.path == "/secrets/forget" {
-            Request::RemoveKey { name }
+        let forget = asked.path == "/secrets/forget";
+        let value = Secret::new(asked.typed("value").into());
+        let request = if forget {
+            Request::RemoveKey { name: name.clone() }
         } else {
             Request::SetKey {
-                name,
-                value: Secret::new(asked.typed("value").into()),
+                name: name.clone(),
+                value: value.clone(),
             }
         };
-        match self.keys_held(&request) {
-            Ok(_) => Ok(Answer::go_to("/secrets")),
-            Err(why) => self.secrets(who, &why),
+        if let Err(why) = self.keys_held(&request) {
+            return self.secrets(who, &why);
         }
+        // a key is taken back from every box; it is given to every box when
+        // the Owner left that ticked
+        let others = if !self.boxes.in_a_cluster() {
+            Vec::new()
+        } else if forget {
+            self.boxes.share_key(&name, None)
+        } else if asked.form.contains_key("everywhere") {
+            self.boxes.share_key(&name, Some(&value))
+        } else {
+            Vec::new()
+        };
+        if others.is_empty() {
+            return Ok(Answer::go_to("/secrets"));
+        }
+        let what = if forget {
+            "It is forgotten here, and not on"
+        } else {
+            "This box has it, and these do not"
+        };
+        self.secrets(who, &format!("{what}: {}", others.join("; ")))
     }
 }

@@ -345,7 +345,18 @@ runs it (runner). What a role does is still to come; this is who has which.
 - **Any member may set it**, as any member may rename or remove a box: the
   boxes of a cluster trust each other (section 3).
 - A list written before there were roles is read, and has none.
+- **A key, typed once.** On the Secrets page of a box in a cluster, a key
+  an Owner types in goes to every other box that answers, unless the Owner
+  unticks "On every box of the cluster". It is the exception of section 6,
+  "sharing a secret": sent at the moment it is typed, over the link the
+  boxes prove themselves on, and written to the log of both boxes. No box
+  can ask another for a key, and the dashboard cannot read one back.
+  Forgetting a key forgets it on every box that answers. A box that did
+  not answer is named on the page, and the key is typed in again when it
+  is back.
 
 Tested in `scripts/check-cluster`, "one press makes the four boxes a team,
 an Owner gives a box another role, and every box's page says which box has
-which", and in `crates/cluster/src/members.rs`.
+which" and "an Owner types a key in once and every box holds it, unreadable
+on the way; forgotten on one, it is gone from all", and in
+`crates/cluster/src/members.rs`.
