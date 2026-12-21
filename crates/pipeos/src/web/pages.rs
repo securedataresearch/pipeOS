@@ -126,6 +126,8 @@ impl Web {
             ("POST", "/jobs/kept", Some(who)) => self.keep_job(who, asked),
             ("GET", "/secrets", Some(who)) => self.secrets(who, ""),
             ("POST", "/secrets/keep" | "/secrets/forget", Some(who)) => self.keep_secret(who, asked),
+            ("POST", "/secrets/assistant", Some(who)) => self.assistant(who, true),
+            ("POST", "/secrets/assistant/off", Some(who)) => self.assistant(who, false),
             ("GET", "/backup", Some(who)) => self.backup(who, ""),
             ("POST", "/backup/now", Some(who)) => self.back_up(who, asked.typed("drive")),
             ("GET", "/leaving", Some(who)) => self.leaving(who),

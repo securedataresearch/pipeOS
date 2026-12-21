@@ -5,6 +5,7 @@
 
 mod announce;
 mod asks;
+mod assistant;
 mod install;
 mod look;
 mod measure;
@@ -42,6 +43,12 @@ const USAGE: &str = "usage: pipeos [--socket PATH] COMMAND
               no longer
   remove-job NAME
               erase the job NAME, its files and what waits for approval
+  assistant   whether the assistant is on, and which Claude Code it has
+  assistant on [FROM]
+              fetch Claude Code from Anthropic, or from the address FROM,
+              and keep it if it is what Anthropic published
+  assistant off
+              remove it from this box
   asked       what jobs asked to reach when they last ran and were refused,
               a line each, such as: report wants to reach api.example.com
   allow NAME SITE

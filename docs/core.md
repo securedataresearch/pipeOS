@@ -322,7 +322,20 @@ Sam, by answering questions.
      never shown again, and handed to the jobs the Owner ticks, which hold
      it while they run and can still reach only their allowed sites. The
      box adding a key to a request, so that no job holds it, is still to
-     come (#521). Keys are not in a backup (`scripts/check-jobs`).
+     come (#521). The keys are in a backup (`scripts/check-jobs`,
+     `scripts/check-backup`).
+   - The assistant is off until an Owner turns it on, on the Secrets page
+     or with `pipeos assistant on`. pipeOS ships nothing of Anthropic's:
+     the box then fetches Claude Code from `downloads.claude.ai`, the
+     newest build for Alpine's C library, about 300 MB. The dashboard's
+     user fetches it, and `pipeosd` takes it in only if it has the
+     checksum Anthropic's list of builds gives, and keeps it where only
+     root can change it and any job can run it (`/data/assistant/claude`).
+     The one before is kept beside it. What vouches for the program is
+     Anthropic's site alone, over an encrypted connection: there is no
+     signature of theirs that the box checks. Nothing updates it by
+     itself; "Get the newest" does (`crates/pipeosd/src/assistant.rs`,
+     `scripts/check-jobs`).
    - A job runs on days and at a time in a time zone, read from the
      system's own zone files (`crates/pipeosd/src/when.rs`, #386). A run
      that was missed because the box was off is made up once, when it is on

@@ -5,6 +5,7 @@
 //! by itself.
 
 mod accounts;
+mod assistant;
 mod backup;
 mod boot;
 mod caller;
@@ -417,6 +418,22 @@ fn carry_out(request: &Request, settings: &Settings) -> Response {
             match done {
                 Ok(()) => Response::Keys {
                     held: jobs::keys(&settings.data_volume),
+                },
+                Err(reason) => Response::Refused { reason },
+            }
+        }
+        Request::Assistant {} | Request::KeepAssistant { .. } | Request::RemoveAssistant {} => {
+            let done = close_directories(settings).and_then(|()| match request {
+                Request::KeepAssistant { version, checksum } => {
+                    assistant::keep(&settings.data_volume, version, checksum)
+                }
+                Request::RemoveAssistant {} => assistant::remove(&settings.data_volume),
+                _ => Ok(()),
+            });
+            match done {
+                Ok(()) => Response::Assistant {
+                    version: assistant::version(&settings.data_volume),
+                    incoming: assistant::incoming(&settings.data_volume).display().to_string(),
                 },
                 Err(reason) => Response::Refused { reason },
             }
