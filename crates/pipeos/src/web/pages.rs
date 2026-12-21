@@ -388,14 +388,26 @@ impl Web {
                 r#"<a class="btn" href="/users">See users</a>"#,
             );
         }
-        if is_owner(who)
-            && let Ok((_, Some(door::BackupRun { at, problem: Some(why) }), _)) = self.backups()
+        let mut no_backup = false;
+        if let Ok((
+            _,
+            Some(door::BackupRun {
+                at, problem: Some(why), ..
+            }),
+            _,
+        )) = self.backups()
         {
+            no_backup = true;
+            let end = if is_owner(who) {
+                r#"<a class="btn" href="/backup">See backup</a>"#
+            } else {
+                ""
+            };
             needs += &row(
                 &icon("down", ""),
                 "The last backup did not work",
                 &format!("{}: {why}", moment(at)),
-                r#"<a class="btn" href="/backup">See backup</a>"#,
+                end,
             );
         }
         if is_owner(who)
@@ -415,10 +427,11 @@ impl Web {
         }
         let (title, text) = match &well {
             Ok(()) if needs.is_empty() => ("This box is working", "Nothing needs you."),
+            Ok(()) if no_backup => ("Backup failed", "Jobs keep running."),
             Ok(()) => ("This box is working", ""),
             Err(why) => ("This box needs you", why.as_str()),
         };
-        let mut body = verdict(&picture(well.is_ok()), title, text);
+        let mut body = verdict(&picture(well.is_ok() && !no_backup), title, text);
         if !needs.is_empty() {
             body += &group("Needs you", &needs, "");
         }

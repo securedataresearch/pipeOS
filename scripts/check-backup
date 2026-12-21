@@ -41,7 +41,8 @@ ln -s "$drive" "$t/sys/block/sdc"
 truncate -s 9G "$t/dev/sdc"
 echo "console=ttyS0 pipeos.disk=1111AAAA-01 pipeos.slot=a" > "$t/cmdline"
 a_box() { # a pipeosd and its pages, on what is in $t/data now
-    start "$(id -u)" --dev-root "$t/dev" --command-line "$t/cmdline"
+    # shellcheck disable=SC2086  # nothing, or one option and its value
+    start "$(id -u)" --dev-root "$t/dev" --command-line "$t/cmdline" ${every:-}
     "$bin/pipeos" --socket "$t/door.sock" dashboard "$secure" "$plain" 2>"$t/web.log" &
     web=$!
     i=0
@@ -52,7 +53,8 @@ a_box() { # a pipeosd and its pages, on what is in $t/data now
 }
 gone() { kill "$web"; wait "$web" 2>/dev/null || true; web=''; stop; }
 
-# ---- a box with a name, two people and a file
+# ---- a box with a name, two people, a file and a key; a day is two seconds
+every='--back-up-every 2'
 a_box
 post none /setup/name --data-urlencode name=desk >/dev/null
 post sam /setup/you --data-urlencode name=Sam --data-urlencode "password=four ordinary words" >/dev/null
@@ -60,6 +62,7 @@ code=$(sed -n 's/.*<p class="list code">\([^/]*\)<br>\([^/]*\)<\/p>.*/\1 \2/p' "
 post sam /users/add -d 'name=Ben&role=reviewer&password=four+ordinary+words' >/dev/null
 head -c 3000000 /dev/urandom > "$t/May hours.csv"
 post sam /files/put -F "file=@$t/May hours.csv" >/dev/null
+post sam /secrets/keep -d name=GH_TOKEN -d value=typed-in-once >/dev/null
 
 a=$(get sam /backup); grep -q 'never been backed up' "$t/page" && grep -q 'Kingston DataTraveler' "$t/page" || a=page
 b=$(post sam /backup/now -d drive=sdc-7)
@@ -72,8 +75,22 @@ mv "$t/dev/away" "$t/dev/sdc"
 [ "$a$b$c$d$e" = 200303200200200 ] && r=ok || { r=no; echo "$a $b $c $d $e"; cat "$t/daemon.log"; }
 row "an Owner backs the box up to a USB drive with one press, and the first page says when a backup did not work" "$r"
 
+# ---- by itself from then on, to the drive it knows as its own
+good() { sed -n 's/.*"good":\([0-9]*\).*/\1/p' "$t/data/backup-last"; }
+until_page() { i=0; until get sam "$1" >/dev/null; grep -q "$2" "$t/page"; do i=$((i + 1)); [ "$i" -lt 100 ] || return 1; sleep 0.2; done; }
+before=$(good)
+i=0; until [ "$(good)" -gt "$before" ]; do i=$((i + 1)); [ "$i" -lt 100 ] || break; sleep 0.2; done
+[ "$(good)" -gt "$before" ] && a=again || a=never
+mv "$t/dev/sdc" "$t/dev/away"
+until_page / 'Backup failed' && grep -q 'not plugged in' "$t/page" && b=said || b=quiet
+mv "$t/dev/away" "$t/dev/sdc"
+until_page / 'This box is working' && c=well || c=still
+[ "$a$b$c" = againsaidwell ] && r=ok || { r=no; echo "$a $b $c"; cat "$t/daemon.log"; }
+row "left plugged in, the drive gets a new backup when a day has passed; pulled out, the first page says Backup failed and why, until it is back" "$r"
+
 # ---- another machine, with nothing on it but the drive
 gone
+every=''
 mv "$t/data" "$t/was"; mkdir "$t/data"
 a_box
 a=$(get none /setup); grep -q 'href="/setup/back"' "$t/page" || a=hidden
@@ -91,9 +108,10 @@ e=$(post sam2 /sign-in -d 'name=Sam&password=four+ordinary+words')
 f=$(post ben /sign-in -d 'name=Ben&password=four+ordinary+words')
 g=$(get ben '/files/one?name=May%20hours.csv'); cmp -s "$t/page" "$t/May hours.csv" || g=changed
 h=$(get sam2 /); grep -q '<p class="name">desk<' "$t/page" || h=unnamed
+[ "$(cat "$t/data/vault/key-GH_TOKEN")" = typed-in-once ] || h=nokey
 i=$(post sam2 /backup/now -d drive=sdc-7)
 [ "$a$b$c$d$e$f$g$h$i" = 200200200200303303200200303 ] && r=ok || { r=no; echo "$a $b $c $d $e $f $g $h $i"; cat "$t/daemon.log"; }
-row "a new box is brought back from the drive with the recovery code, with the same name, people and files; another code changes nothing" "$r"
+row "a new box is brought back from the drive with the recovery code, with the same name, people, files and keys; another code changes nothing" "$r"
 
-echo "$n/2 rows run"
+echo "$n/3 rows run"
 exit "$fail"

@@ -434,9 +434,10 @@ Stated plainly, because the decision was made knowing some of it and not all:
   so one that fails half-way leaves the last good one alone
   (`crates/pipeosd/src/backup.rs`).
   - In it: the box's name, accounts, certificates and membership, and of
-    the data volume the jobs, what they left, the office's files and the
-    bin. Not in it: the rest of the saved state, which is this machine's
-    own, such as the newest version list it accepted.
+    the data volume the jobs, what they left, the office's files, the bin
+    and the keys an Owner typed in for jobs. Not in it: the rest of the
+    saved state, which is this machine's own, such as the newest version
+    list it accepted.
   - It is sealed with AES-256-GCM in pieces of 1 MB, under a key worked
     out from the recovery code when a code is made and kept in the vault
     (`crates/crypto/src/sealed.rs`). The code itself is not kept, so a box
@@ -446,10 +447,17 @@ Stated plainly, because the decision was made knowing some of it and not all:
     its first page: the drive and the recovery code. All of the backup is
     read and checked before anything on the box changes, and then the box
     restarts as the one the backup is of.
-  - Not yet: a schedule, the office's server and a second disk as places,
-    a drive the box can start from, and a restore tried on a stick made by
-    the installer. The page waits while a backup is made, which for much
-    data is long. A job that runs during a backup may be caught half-way.
+  - After the first backup, which chooses the drive, the box makes one by
+    itself a day after the last. It knows its drive by its own mark on it,
+    whichever socket it is in. A backup that is due with that drive not
+    plugged in has failed; one that failed is tried again every hour, and
+    until one works the first page's verdict is "Backup failed". The time
+    of day is the time of the first press; nobody chooses it yet.
+  - Not yet: the office's server and a second disk as places, a drive the
+    box can start from, and a restore tried on a stick made by the
+    installer. The page waits while a backup is made by hand, which for
+    much data is long. A job that runs during a backup may be caught
+    half-way.
 - **Anyone holding the stick can change it.** Nothing checks the image at
   start-up, because Secure Boot is off, as today. The signature protects the
   download and the install, not a stick someone has taken away and edited.
