@@ -336,6 +336,11 @@ Sam, by answering questions.
      signature of theirs that the box checks. Nothing updates it by
      itself; "Get the newest" does (`crates/pipeosd/src/assistant.rs`,
      `scripts/check-jobs`).
+   - While the assistant is on, a job runs it by its name, `claude`. It is
+     a job like any other: its own user, the keys it was handed, and no
+     site until an Owner said yes, so the first run asks for Anthropic's.
+     It is told to speak to no other site of Anthropic's (no usage
+     reports, no updates of itself).
    - A job runs on days and at a time in a time zone, read from the
      system's own zone files (`crates/pipeosd/src/when.rs`, #386). A run
      that was missed because the box was off is made up once, when it is on
