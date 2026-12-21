@@ -742,6 +742,18 @@ pub fn run(
     for (k, v) in proxy.env_vars() {
         command.env(k, v);
     }
+    // The assistant, when an Owner has turned it on: a job finds it by its
+    // name, `claude`. It is told to speak to Anthropic's own site and no
+    // other, so that the one site an Owner is asked about is that one, and
+    // to use the system's search program, as its own is not for Alpine.
+    if crate::assistant::version(data).is_some() {
+        let assistant = crate::assistant::folder(data);
+        command
+            .env("PATH", format!("/usr/local/bin:/usr/bin:/bin:{}", assistant.display()))
+            .env("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "1")
+            .env("DISABLE_AUTOUPDATER", "1")
+            .env("USE_BUILTIN_RIPGREP", "0");
+    }
     // its keys, which it holds for as long as it runs: it can still reach
     // only the sites that were allowed it
     for key in &plan.keys {
