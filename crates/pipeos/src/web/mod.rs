@@ -16,6 +16,7 @@ mod leaving;
 mod pages;
 mod routes;
 mod secrets;
+mod starting;
 mod trust;
 mod updates;
 
@@ -23,7 +24,7 @@ use std::collections::BTreeMap;
 use std::io::{self, Write as _};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, TcpListener, TcpStream};
 use std::path::Path;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -118,9 +119,27 @@ fn held<T>(lock: &Mutex<T>) -> MutexGuard<'_, T> {
 /// `secure`, and at `plain` only where to find them.
 pub fn serve(door: &Path, secure: SocketAddr, plain: SocketAddr) -> io::Result<()> {
     let (secure, plain) = (TcpListener::bind(secure)?, TcpListener::bind(plain)?);
+    let port = secure.local_addr()?.port();
     let (door_at, door) = (door, Asks::at(door));
+    // until the pages can be served, port 80 says why not and the other
+    // port closes at once: a box that waits is not a box that is silent
+    let starting = Arc::new(starting::Starting::new(door.clone()));
+    let ready: Arc<OnceLock<Arc<Web>>> = Arc::default();
+    let (waits, then) = (starting.clone(), ready.clone());
+    thread::spawn(move || {
+        early(
+            &plain,
+            &then,
+            move |stream| waits.answer(stream),
+            move |web, stream, _| {
+                web.send_to_secure(stream, port);
+            },
+        );
+    });
+    let then = ready.clone();
+    thread::spawn(move || early(&secure, &then, drop, Web::converse));
     let web = Arc::new(Web {
-        boxes: Boxes::start(door.clone())?,
+        boxes: Boxes::start(door.clone(), |why| starting.waits("its keys", why))?,
         door,
         browsers: Browsers::new().map_err(io::Error::other)?,
         sessions: Mutex::default(),
@@ -136,34 +155,47 @@ pub fn serve(door: &Path, secure: SocketAddr, plain: SocketAddr) -> io::Result<(
         not_now: Mutex::default(),
     });
     crate::measure::serve(web.boxes.clone(), door_at);
-    let mut said = String::new();
     while let Err(why) = web.show_certificates() {
-        if why != said {
-            eprintln!("pipeos: the dashboard waits for its certificates: {why}");
-            said = why;
-        }
+        starting.waits("its certificates", &why);
         thread::sleep(Duration::from_secs(1));
     }
-    let keeps = web.clone();
-    thread::spawn(move || {
-        let (mut shown, mut at) = (keeps.boxes.names_and_authority(), Instant::now());
-        loop {
-            thread::sleep(Duration::from_secs(1));
-            let now = keeps.boxes.names_and_authority();
-            if now == shown && at.elapsed() < CERTIFICATES_AGAIN {
-                continue;
-            }
-            match keeps.show_certificates() {
-                Ok(()) => (shown, at) = (now, Instant::now()),
-                Err(why) => eprintln!("pipeos: the dashboard keeps its old certificates: {why}"),
-            }
+    let _ = ready.set(web.clone());
+    let keeps = web;
+    let (mut shown, mut at) = (keeps.boxes.names_and_authority(), Instant::now());
+    loop {
+        thread::sleep(Duration::from_secs(1));
+        let now = keeps.boxes.names_and_authority();
+        if now == shown && at.elapsed() < CERTIFICATES_AGAIN {
+            continue;
         }
-    });
-    let port = secure.local_addr()?.port();
-    let sends = web.clone();
-    thread::spawn(move || sends.listen(&plain, move |web, stream, _| web.send_to_secure(stream, port)));
-    web.listen(&secure, Web::converse);
-    Ok(())
+        match keeps.show_certificates() {
+            Ok(()) => (shown, at) = (now, Instant::now()),
+            Err(why) => eprintln!("pipeos: the dashboard keeps its old certificates: {why}"),
+        }
+    }
+}
+
+/// Takes connections from the start: each is answered by `before` until the
+/// pages can be served, and from then on as `listen` does.
+fn early(
+    at: &TcpListener,
+    ready: &OnceLock<Arc<Web>>,
+    before: impl Fn(TcpStream) + Send + Sync + 'static,
+    serve: impl Fn(&Web, TcpStream, IpAddr) + Copy + Send + 'static,
+) {
+    let before = Arc::new(before);
+    loop {
+        let Ok((stream, from)) = at.accept() else {
+            thread::sleep(Duration::from_millis(100));
+            continue;
+        };
+        if let Some(web) = ready.get() {
+            web.take(stream, from.ip(), serve);
+            return web.clone().listen(at, serve);
+        }
+        let before = before.clone();
+        let _ = thread::Builder::new().spawn(move || before(stream));
+    }
 }
 
 impl Web {
@@ -176,18 +208,27 @@ impl Web {
                 thread::sleep(Duration::from_millis(100));
                 continue;
             };
-            let from = from.ip();
-            if !self.room_for(from) {
-                continue;
-            }
-            let web = self.clone();
-            let served = thread::Builder::new().spawn(move || {
-                serve(&web, stream, from);
-                web.closed(from);
-            });
-            if served.is_err() {
-                self.closed(from);
-            }
+            self.take(stream, from.ip(), serve);
+        }
+    }
+
+    /// Serves one connection on a thread of its own, if there is room.
+    fn take(
+        self: &Arc<Self>,
+        stream: TcpStream,
+        from: IpAddr,
+        serve: impl Fn(&Web, TcpStream, IpAddr) + Send + 'static,
+    ) {
+        if !self.room_for(from) {
+            return;
+        }
+        let web = self.clone();
+        let served = thread::Builder::new().spawn(move || {
+            serve(&web, stream, from);
+            web.closed(from);
+        });
+        if served.is_err() {
+            self.closed(from);
         }
     }
 
@@ -361,6 +402,9 @@ impl Web {
         }
         if !held(&self.asks).allows(from) {
             return pages::sorry(429, "That was a lot at once. Wait a minute and try again.");
+        }
+        if asked.method == "GET" && asked.path == starting::READY {
+            return starting::short(None);
         }
         // before there is anyone to sign in: a new box is warned about too
         if let Some(answer) = self.ours(host).and_then(|host| self.trust(asked, &host)) {

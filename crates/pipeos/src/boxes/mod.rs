@@ -173,13 +173,14 @@ struct Counts {
 
 impl Boxes {
     /// Starts finding and answering other boxes, on threads of its own.
-    pub fn start(door: Asks) -> io::Result<Arc<Self>> {
+    /// While `pipeosd` does not give this box's keys, `waits` is told why.
+    pub fn start(door: Asks, waits: impl Fn(&str)) -> io::Result<Arc<Self>> {
         let (listener, around) = (TcpListener::bind((Ipv4Addr::UNSPECIFIED, PORT))?, Around::new()?);
         let me = loop {
             match identity(&door) {
                 Ok(me) => break me,
                 Err(why) => {
-                    eprintln!("pipeos: waiting for this box's keys: {why}");
+                    waits(&why);
                     thread::sleep(Duration::from_secs(3));
                 }
             }

@@ -19,6 +19,7 @@ mod jobs;
 mod membership;
 mod offers;
 mod results;
+mod screen;
 mod slots;
 mod state;
 mod team;
@@ -578,6 +579,7 @@ fn carry_out(request: &Request, settings: &Settings) -> Response {
         Request::Certificates {} => {
             let made = health::data_volume_is_mounted(&places(settings))
                 .and_then(|()| certificates::all(&state::State::at(&settings.state_dir)));
+            screen::say(made.as_ref().err().map(String::as_str));
             match made {
                 Ok(certificates) => Response::Certificates { certificates },
                 Err(reason) => Response::Refused { reason },
@@ -594,6 +596,8 @@ fn carry_out(request: &Request, settings: &Settings) -> Response {
         | Request::SharedAuthority { .. }
         | Request::TakeAuthority { .. }
         | Request::Join { .. } => health::data_volume_is_mounted(&places(settings))
+            // the dashboard asks for its keys first, and waits here too
+            .inspect_err(|why| screen::say(Some(why)))
             .and_then(|()| membership::answer(request, state::State::at(&settings.state_dir)))
             .unwrap_or_else(|reason| Response::Refused { reason }),
         Request::ShowDigits { digits } => {

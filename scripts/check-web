@@ -217,5 +217,25 @@ curl -s -D "$t/head" -o /dev/null -H 'Host: desk.local' "http://$plain/users"
 grep -qi '^location: https://desk.local:18443/' "$t/head" && r=ok || r=no
 row "without encryption it says only where the pages are" "$r"
 
+# ---- a box that cannot serve its pages yet (#404)
+kill "$web"; wait "$web" 2>/dev/null || true
+mv "$t/mounts" "$t/mounts.kept"; : > "$t/mounts"
+"$bin/pipeos" --socket "$t/door.sock" dashboard "$secure" "$plain" 2>"$t/web.log" &
+web=$!
+r=no i=0
+until a=$(curl -s -m 2 "http://$plain/ready") && [ -n "$a" ]; do i=$((i + 1)); [ "$i" -lt 100 ] || break; sleep 0.05; done
+b=$(curl -s -m 2 -o "$t/page" -w '%{http_code}' "http://$plain/")
+c=$(curl -sk -m 2 -o /dev/null -w '%{http_code}' --resolve "pipeos.local:18443:127.0.0.1" "$site/") || true
+mv "$t/mounts.kept" "$t/mounts"
+i=0
+until d=$(curl -sk -m 2 --resolve "pipeos.local:18443:127.0.0.1" "$site/ready") && [ -n "$d" ]; do
+    i=$((i + 1)); [ "$i" -lt 200 ] || break; sleep 0.05
+done
+case "$a" in "not ready"*"the data volume is not mounted"*) [ "$b$c" = 503000 ] && grep -q 'This box is not ready' "$t/page" \
+    && grep -q 'the data volume is not mounted' "$t/page" && [ "${d%%version*}" = "ready
+" ] && r=ok ;; esac
+[ "$r" = ok ] || { echo "waiting: $a / $b $c / then: $d"; cat "$t/web.log"; }
+row "a box that cannot serve its pages yet says so and why without encryption, and serves them once it can" "$r"
+
 echo "$((n))/$n rows run"
 exit "$fail"
