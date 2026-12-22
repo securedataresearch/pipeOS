@@ -309,6 +309,12 @@ pub const KEYS: [(&str, &str); 3] = [
     ("PIPE_RELAY_TOKEN", "pipe"),
 ];
 
+/// The name under which a box hands the public key for ssh to the other
+/// boxes of its cluster, the way it hands them a key for jobs
+/// ([`Request::TakeKey`]). It is not a key for jobs, and is in no list of
+/// those.
+pub const REMOTE_SHARED_AS: &str = "REMOTE_SSH_KEY";
+
 /// How long one run of a job that is kept running may take. Then it is
 /// stopped, and started again.
 pub const KEPT_LIMIT: Duration = Duration::from_secs(60 * 60);
@@ -446,6 +452,15 @@ pub enum Request {
     /// Which version is running, which slot the box starts from, and what
     /// became of the versions that were tried.
     Versions {},
+    /// Whether this box can be managed from another computer over ssh, and
+    /// with which key.
+    Remote {},
+    /// Turn that on, for one public key, or off.
+    SetRemote {
+        /// The public key that may log in, as OpenSSH writes one; `None`
+        /// turns it off.
+        key: Option<String>,
+    },
     /// Give the box a name, and save it.
     SetName {
         /// The new name.
@@ -866,6 +881,12 @@ pub enum Response {
         /// Pass, or fail with the check that failed and why.
         verdict: Verdict,
     },
+    /// The answer to [`Request::Remote`] and [`Request::SetRemote`].
+    Remote {
+        /// The public key that may log in over ssh, or `None` if ssh is
+        /// off.
+        key: Option<String>,
+    },
     /// The answer to [`Request::Name`] and [`Request::SetName`]: the name
     /// that is saved now, or `None` if the box has never been named.
     Name {
@@ -1221,6 +1242,8 @@ mod tests {
             Request::HardwareFacts {},
             Request::Health {},
             Request::Name {},
+            Request::Remote {},
+            Request::SetRemote { key: None },
             Request::Versions {},
             Request::GoBackPlan {},
             Request::GoBack {},

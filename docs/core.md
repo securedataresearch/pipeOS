@@ -65,7 +65,7 @@ Built in, and off until the owner turns it on:
 | notices, review | core, new | |
 | `pipe-daemon` | built in, off | |
 | `pipeos-terminals` | built in, off | |
-| `sshd` | built in, off | The Owner turns it on behind the advanced switch. |
+| `sshd` | built in, off | The Owner turns it on with one public key, on the Secrets page; the service `pipeos-remote` runs it then, and port 22 is open only while it does. Whoever has the key logs in as the user `manage`: not root, no password, and answered by `pipeosd` what the command line asks, not what only the pages ask (accounts, passwords, the recovery code, the box's own keys). Built in #440's line; `crates/pipeosd/src/remote.rs`. |
 | `pipeos-hot` | core, rebuild | The in-memory working set stays because boxes still run from a stick. Rebuilt with #413 fixed. |
 | `pipeos-assistant` | drop | The assistant chat is not in the core. |
 | `pipebox-listener` | drop | An agent answering pipe messages is a lab tool. |
@@ -224,7 +224,10 @@ package Julia.
 Sam accepted these for now; any of them can be overturned in review.
 
 1. **ssh.** `sshd` is in the image and off. The Owner turns it on behind the
-   advanced switch.
+   advanced switch. Built on 2026-12-22: the switch is on the Secrets page
+   and takes one public key; the login is the user `manage`, never root and
+   never with a password; a box whose pages do not come up cannot have it
+   turned on (Sam chose the page only).
 2. **Where the system lives.** On a USB stick, as today. Both system slots
    (#374) and the data live on the stick; the internal drive is not used. The
    installer (#426) and the network install (#431) write to a stick in the

@@ -16,5 +16,6 @@ pipeos-firewall nothing
 pipeos-net nothing
 pipeos-dashboard nothing
 pipeos-installer nothing
+pipeos-remote nothing
 pipeos-clock pool.ntp.org Asked for the time, to keep the clock right. Nothing about this box is sent.
 pipeos-look raw.githubusercontent.com Asked once a day for the list of versions. Nothing about this box is sent, and nothing is installed.

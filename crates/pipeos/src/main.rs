@@ -74,6 +74,13 @@ const USAGE: &str = "usage: pipeos [--socket PATH] COMMAND
               let the job NAME reach sites on the local network, or not
   egress-tls12 NAME allow|block
               let the job NAME reach sites that speak only TLS 1.2, or not
+  remote      whether this box can be managed from another computer over
+              ssh, and with which key
+  remote on KEYFILE
+              turn that on for the one public key in KEYFILE; whoever has
+              its other half logs in as the user manage, who is not root
+  remote off  turn it off
+  log         the last of what the dashboard wrote about itself
   sticks      the USB sticks a new pipeOS stick could be made on
   make-stick STICK
               say what would be erased to make STICK, one of those, a

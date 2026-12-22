@@ -1,0 +1,37 @@
+# ssh on a box (crates/pipeosd/src/remote.rs, #440): off until an Owner
+# turns it on with one public key. Then one user logs in, with that key and
+# no other way, and gets a shell and nothing else: no forwarding, no files
+# of its own. The service pipeos-remote starts sshd with this file alone.
+
+Port 22
+AddressFamily inet
+# the box's own key, made once and kept on the data volume, so that the box
+# is the same box to ssh after an update
+HostKey /data/state/remote/host_key
+
+# both exchanges are safe against a computer that does not exist yet
+KexAlgorithms mlkem768x25519-sha256,sntrup761x25519-sha512,sntrup761x25519-sha512@openssh.com
+
+AllowUsers manage
+PermitRootLogin no
+AuthenticationMethods publickey
+PubkeyAuthentication yes
+PasswordAuthentication no
+KbdInteractiveAuthentication no
+PermitEmptyPasswords no
+# written by the service from the key the Owner gave, and root's
+AuthorizedKeysFile /run/pipeos/remote/authorized_keys
+
+AllowTcpForwarding no
+AllowAgentForwarding no
+AllowStreamLocalForwarding no
+X11Forwarding no
+PermitTunnel no
+PermitUserEnvironment no
+PermitUserRC no
+GatewayPorts no
+PrintMotd no
+LoginGraceTime 30
+MaxAuthTries 3
+MaxSessions 4
+PidFile /run/pipeos/remote/sshd.pid

@@ -97,7 +97,67 @@ impl Web {
         }
         body +=
             r#"<p class="hint">A key is handed to the jobs you choose, on each job's page, and to nothing else.</p>"#;
+        body += &self.remote(everywhere)?;
         Ok(Answer::page(200, self.page(who, "/secrets", "Secrets", &body)))
+    }
+
+    /// Managing the box over ssh: off, or on for one public key.
+    fn remote(&self, everywhere: &str) -> Result<String, String> {
+        let Response::Remote { key } = self.ask(&Request::Remote {})? else {
+            return Err(NOT_AN_ANSWER.into());
+        };
+        let name = self.name_or_default();
+        let hint = "For whoever looks after this box from another computer, or an assistant there. Whoever has the \
+                    other half of the key can do what the buttons of these pages do, and cannot see passwords, \
+                    the recovery code or the box's own keys. It is not the administrator of the system underneath.";
+        let rows = match key {
+            Some(key) => {
+                let off = r#"<form method="post" action="/secrets/remote/off" data-sure="Turn ssh off?" data-lost="Nobody can manage this box from another computer until it is on again. It is turned off on every box of the cluster."><button class="btn">Turn off</button></form>"#;
+                row(
+                    &icon("yes", "ok"),
+                    "It is on, for one key",
+                    &format!("ssh manage@{name}.local"),
+                    "",
+                ) + &format!(r#"<li><p class="quiet code">{}</p></li>"#, esc(&key))
+                    + &row(&icon("no", ""), "Turn it off", "", off)
+            }
+            None => {
+                row(&icon("no", ""), "It is off", "", "")
+                    + &format!(
+                        r#"<li><form class="row" method="post" action="/secrets/remote"><span class="text"><input type="text" name="key" required autocomplete="off" spellcheck="false" placeholder="ssh-ed25519 AAAA…" aria-label="A public key">{everywhere}</span><button class="btn main">Turn on</button></form></li>"#
+                    )
+            }
+        };
+        Ok(group("Managing this box from another computer (ssh)", &rows, hint))
+    }
+
+    pub(super) fn set_remote(&self, who: &Account, asked: &Asked) -> Result<Answer, String> {
+        let off = asked.path == "/secrets/remote/off";
+        let key = (!off).then(|| asked.typed("key").to_string());
+        if let Err(why) = self.ask(&Request::SetRemote { key: key.clone() }) {
+            return self.secrets(who, &why);
+        }
+        // turned off, it is off on every box; turned on, it is on where the
+        // Owner left that ticked
+        let others = if !self.boxes.in_a_cluster() {
+            Vec::new()
+        } else if off {
+            self.boxes.share_key(door::REMOTE_SHARED_AS, None)
+        } else if asked.form.contains_key("everywhere") {
+            self.boxes
+                .share_key(door::REMOTE_SHARED_AS, key.map(Secret::new).as_ref())
+        } else {
+            Vec::new()
+        };
+        if others.is_empty() {
+            return Ok(Answer::go_to("/secrets"));
+        }
+        let what = if off {
+            "It is off here, and not on"
+        } else {
+            "It is on here, and not on"
+        };
+        self.secrets(who, &format!("{what}: {}", others.join("; ")))
     }
 
     pub(super) fn fetch(&self, who: &Account, program: Program, on: bool) -> Result<Answer, String> {
