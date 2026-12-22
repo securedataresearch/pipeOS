@@ -359,8 +359,11 @@ runs it (runner). What a role does is still to come; this is who has which.
   named `team`, which pipeOS writes and the box keeps running
   (`crates/pipeosd/src/team.rs`, `roles/`). It is a job like any other: its
   own user, the keys the role needs if the box holds them, and no site
-  until an Owner said yes to it, so its first runs ask for pipe's site and
-  Anthropic's on the job's page. A change made to its script is put back,
+  until an Owner said yes to it. A role tries the sites it needs before
+  anything else, so the box's first page asks about all of them at once:
+  pipe's for every role, Anthropic's for all but the runner, and GitHub's
+  for all but the coordinator. They are then on "What leaves this box". A
+  change made to its script is put back,
   and it is removed when the role is taken away. A box that has its own
   job of that name keeps it, and says so in its log.
 - **The board.** The team talks on the board of the group its pipe key

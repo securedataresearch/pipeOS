@@ -57,6 +57,21 @@ threads() { ls "$t/board" | grep -c 'json$' || true; }
 # ---- the coordinator (#578)
 ask role coordinator; a=$out
 stand_in "$t/data/jobs/team" || echo "the role's job was not made"
+# its sites: it reaches none until an Owner said yes to each on the first page
+asks() { web sam / | grep -o 'team wants to reach [a-z.]*' | sort | tr '\n' ' '; }
+# (its first run found no board, a minute before the stand-in was there)
+both() { [ "$(asks)" = 'team wants to reach api.anthropic.com team wants to reach pipe.online ' ]; }
+within 200 both && a=ok || a="no: $(asks)"
+before=$(web sam /leaving | grep -c 'pipe\.online' || true)
+for name in pipe.online api.anthropic.com; do web sam /jobs/allow -d "job=team&site=$name&back=/" -o /dev/null; done
+hosts=$(python3 -I -c 'import json,sys; print(" ".join(sorted(json.load(open(sys.argv[1]))["egress"]["hosts"])))' "$t/data/jobs/team/plan")
+[ "$a" = ok ] && [ "$hosts" = 'api.anthropic.com pipe.online' ] && [ -z "$(asks)" ] \
+    && [ "$(web sam /leaving | grep -c 'pipe\.online' || true)" -gt "$before" ] && r=ok \
+    || { r=no; echo "$a|$hosts|$before"; cat "$t/data/jobs/team/output" 2>/dev/null; tail -3 "$t/run/log"; }
+row "a role's job reaches no site by itself: the first page asks for the two a coordinator needs, a yes to each allows those alone, and What leaves this box lists them" "$r"
+ask role coordinator; a=$out
+# the other roles need GitHub too; said here, as that question is tried above
+ask egress team pipe.online,api.anthropic.com,github.com,api.github.com
 b=$(web sam /team/ask -o /dev/null -w '%{http_code}' --data-urlencode 'text=We need a page that lists our opening hours' -d repository=acme/site)
 within 90 test "$(threads)" = 2 || true
 one=$t/board/1.json two=$t/board/2.json

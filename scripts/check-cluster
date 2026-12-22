@@ -203,7 +203,11 @@ for key in PIPE_RELAY_TOKEN=board-key ANTHROPIC_API_KEY=claude-key GH_TOKEN=gh-k
     get 1 /secrets/keep -X POST -d "name=${key%=*}" -d "value=${key#*=}" -d everywhere=on >/dev/null
 done
 r=ok
-for number in 1 2 3 4; do stand_in "$d/box$number/jobs/team" || { r=no; echo "box $number has no job for its role"; }; done
+for number in 1 2 3 4; do
+    stand_in "$d/box$number/jobs/team" || { r=no; echo "box $number has no job for its role"; }
+    # the sites of its role; the yes on the first page is tried in the team's own check
+    "$bin/pipeos" --socket "$t/box$number/door.sock" egress team pipe.online,api.anthropic.com,github.com,api.github.com >/dev/null || r=no
+done
 before=$(date +%s)
 a=$(get 1 /team/ask -X POST --data-urlencode 'text=We need a page that lists our opening hours' -d repository=acme/site)
 within 300 grep -q '"text": "running ' "$s/board/1.json" || r=no
