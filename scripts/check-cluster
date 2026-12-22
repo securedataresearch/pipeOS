@@ -1,21 +1,23 @@
 #!/bin/sh
-# inputs: @programs scripts/door-stand-ins
+# inputs: @programs scripts/door-stand-ins scripts/as-root scripts/team-stand-ins
 #
 # Four boxes on one network (#359, #400, #428): the two programs as built for
 # a box, four times, each in a network of its own with a cable to one switch.
 # No virtual machine is started. Needs curl, ip, nsenter and unshare, and
-# user namespaces or root.
+# root or a user namespace with users to spare (scripts/as-root): a job runs
+# as a user of its own.
 set -eu
 cd "$(dirname "$0")/.."
 if [ "${1:-}" != inside ]; then
     # built outside, where the user's own files are
     . scripts/door-stand-ins
-    export bin t
     # processes of its own too, so that nothing it starts outlives it
-    [ "$(id -u)" = 0 ] && root='' || root=-r
-    # shellcheck disable=SC2086  # nothing, or one option
-    unshare $root --net --pid --fork --kill-child --mount-proc sh "$0" inside; exit
+    scripts/as-root "$t" unshare --net --pid --fork --kill-child --mount-proc sh "$0" inside "$t" "$bin"; exit
 fi
+t=$2 bin=$3
+# the boxes' data, where the user of a job can reach it whatever TMPDIR says
+d=$(mktemp -d /tmp/check-cluster.XXXXXX)
+chmod 0755 "$d"
 
 n=0; fail=0
 row() { n=$((n + 1)); if [ "$2" = ok ]; then echo "PASS $n $1"; else echo "FAIL $n $1"; fail=1; fi; }
@@ -23,6 +25,7 @@ programs=''
 # shellcheck disable=SC2329  # run by the trap
 finish() {
     for p in $programs; do kill -KILL "$p" 2>/dev/null || true; done
+    rm -rf "$d"
     [ "$fail" = 0 ] || tail -n 12 "$t"/box?/daemon.log "$t"/box?/web.log
 }
 trap finish EXIT
@@ -39,17 +42,19 @@ make_box() {
     ip link set "cable$1" master switch
     in_box "$1" ip link set lo up; in_box "$1" ip link set port up
     in_box "$1" ip addr add "10.9.0.1$1/24" dev port
-    mkdir -p "$t/box$1/data"
-    echo "/dev/sda4 $t/box$1/data ext4 rw 0 0" > "$t/box$1/mounts"
+    mkdir -p "$t/box$1" "$d/box$1"
+    ln -s "$d/box$1" "$t/box$1/data"
+    echo "/dev/sda4 $d/box$1 ext4 rw 0 0" > "$t/box$1/mounts"
 }
 switch_on() {
     b=$t/box$1
     rm -f "$b/door.sock"
-    PATH="$t/bin:$PATH" "$bin/pipeosd" --allow-uid "$(id -u)" --socket "$b/door.sock" --sys-root "$t/sys" \
-        --data-volume "$b/data" --mounts "$b/mounts" 2>>"$b/daemon.log" &
+    eval "holder=\$holder$1"
+    # in the box's own network, as its jobs then are: each has its own ports
+    PATH="$t/bin:$PATH" nsenter -t "$holder" -n "$bin/pipeosd" --allow-uid "$(id -u)" --socket "$b/door.sock" --sys-root "$t/sys" \
+        --data-volume "$d/box$1" --mounts "$b/mounts" 2>>"$b/daemon.log" &
     eval "daemon$1=$!"; programs="$programs $!"
     until [ -S "$b/door.sock" ]; do sleep 0.05; done
-    eval "holder=\$holder$1"
     nsenter -t "$holder" -n "$bin/pipeos" --socket "$b/door.sock" dashboard 2>>"$b/web.log" &
     eval "web$1=$!"; programs="$programs $!"
     plug "$1"
@@ -184,6 +189,32 @@ b=$(get 1 /secrets/forget -X POST -d name=ANTHROPIC_API_KEY)
 [ "$a$b" = 303303 ] && ! ls "$t"/box?/data/vault/key-ANTHROPIC_API_KEY >/dev/null 2>&1 || r=no
 [ "$r" = ok ] || { echo "$a $b"; sed -n 's/.*role="alert">\([^<]*\).*/\1/p' "$t/page"; ls "$t"/box?/data/vault/; tail -2 "$t"/box?/daemon.log; }
 row "an Owner types a key in once and every box holds it, unreadable on the way; forgotten on one, it is gone from all" "$r"
+
+# the four boxes build something (#578). What is not ours stands in
+# (scripts/team-stand-ins); the boxes, their jobs and the pages are real.
+# Every pipeosd here is in one set of processes and gives its first job the
+# same user, so a job that ends takes the other boxes' with it for a moment.
+s=$d/team
+. scripts/team-stand-ins
+third=$(joined_as 3)
+runner=$(get 1 /cluster >/dev/null; sed -n 's/.*<option value="\([0-9a-f]*\)">box-3<.*/\1/p' "$t/page" | head -1)
+get 1 /cluster/role -X POST -d "id=$runner" -d role=runner >/dev/null
+for key in PIPE_RELAY_TOKEN=board-key ANTHROPIC_API_KEY=claude-key GH_TOKEN=gh-key; do
+    get 1 /secrets/keep -X POST -d "name=${key%=*}" -d "value=${key#*=}" -d everywhere=on >/dev/null
+done
+r=ok
+for number in 1 2 3 4; do stand_in "$d/box$number/jobs/team" || { r=no; echo "box $number has no job for its role"; }; done
+before=$(date +%s)
+a=$(get 1 /team/ask -X POST --data-urlencode 'text=We need a page that lists our opening hours' -d repository=acme/site)
+within 300 grep -q '"text": "running ' "$s/board/1.json" || r=no
+took=$(($(date +%s) - before))
+page=$(curl -s --max-time 5 "http://10.9.0.1$third:8080/hours.html") || true
+[ "$a" = 303 ] && [ "$(echo "$page" | head -n 1)" = '<title>Hours</title>' ] \
+    && grep -o '"nick": "[a-z]*"' "$s/board/1.json" | tr -d '\n' | grep -q 'coordinator.*builder.*tester.*builder.*tester.*runner' \
+    && grep -q '"text": "running http://box-3.local:8080' "$s/board/1.json" || r=no
+[ "$r" = ok ] || { echo "$a"; cat "$s/board/1.json" || true; for number in 1 2 3 4; do tail -n 4 "$d/box$number/jobs/team/output" || true; done; ls -la "$d/box1/jobs/team/" "$d/box1/jobs/team/asked" || true; grep -h 'team\|role' "$t"/box?/daemon.log | tail -12; }
+row "what is typed on the coordinator's page is planned, written, sent back, written again, merged and served by four boxes, with nobody at a terminal ($took seconds)" "$r"
+for key in PIPE_RELAY_TOKEN ANTHROPIC_API_KEY GH_TOKEN; do get 1 /secrets/forget -X POST -d "name=$key" >/dev/null; done
 
 # the measurement (#549): the record gaps between primes, by box 1 alone and
 # then by every box. From the command line first, then from the page
