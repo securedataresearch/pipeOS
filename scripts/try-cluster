@@ -4,7 +4,7 @@ found the record gaps between primes together: the whole of the demo (#545, #548
 It is for trying by hand, and is not a check: scripts/check-cluster goes
 through the same on every pull request with no virtual machine.
 
-usage: scripts/try-cluster [--look [--one] [--internet]] [IMAGE]
+usage: scripts/try-cluster [--look [--one] [--internet]] [--team KEYS] [IMAGE]
 
 Each machine starts from a stick of its own, as a box does, and is on one
 network with the others and with this script, which gives out the addresses
@@ -21,6 +21,14 @@ With --internet as well the boxes reach the internet, as they do in an
 office: the real pipe, Anthropic and GitHub, for a first real run of the team
 (#578). Their router is a QEMU with no machine in it, started outside the
 boxes' network, where the internet is. Firefox still reaches the boxes alone.
+
+With --team KEYS nobody opens a browser: the script claims the first box,
+makes the cluster and the team, turns the assistant and the board on, hands
+the boxes the keys in the file KEYS, allows the team's sites, and asks the
+team for something small. Then it prints what each box's role says, until
+it is stopped. KEYS is the user's own file, never this repository's: lines
+ANTHROPIC_API_KEY=, GH_TOKEN=, PIPE_RELAY_TOKEN= and REPOSITORY=owner/name.
+Nothing of it is printed. The boxes reach the internet, as with --internet.
 
 Needs what scripts/check-start needs, and user namespaces or root.
 """
@@ -48,7 +56,8 @@ BOXES = [1] if "--one" in sys.argv else [1, 2, 3, 4]
 US = "10.9.0.1"
 # with --internet: the router, and the name server it gives
 ROUTER, NAMES = "10.9.0.2", "10.9.0.3"
-INTERNET = "--internet" in sys.argv
+TEAM = os.path.abspath(os.path.expanduser(sys.argv[sys.argv.index("--team") + 1])) if "--team" in sys.argv[:-1] else None
+INTERNET = "--internet" in sys.argv or TEAM is not None
 PASSWORD = "four ordinary words"
 began = time.monotonic()
 
@@ -102,7 +111,10 @@ def prepare(image):
         for package in glob.glob(f"{os.path.dirname(image)}/tool-packages/*.apk"):
             subprocess.run(["tar", "-xzf", package, "-C", f"{work}/tools"], check=True, stderr=subprocess.DEVNULL)
         for number in BOXES:
-            subprocess.run([f"{HERE}/scripts/make-stick", "--serial", image, f"{work}/stick{number}"],
+            # room for what a box fetches when it reaches the internet: Claude
+            # Code alone is some 300 MB, and a stick's data is 64 MB otherwise
+            room = ["--data", "2048"] if INTERNET else []
+            subprocess.run([f"{HERE}/scripts/make-stick", "--serial", *room, image, f"{work}/stick{number}"],
                            check=True, stdout=subprocess.DEVNULL)
         if INTERNET:
             router = subprocess.Popen(
@@ -239,12 +251,12 @@ class Box:
         self.machine.wait()
         ip("link", "set", f"box{self.number}", "master", "switch", "up")
 
-    def page(self, path, **form):
+    def page(self, path, within=10, **form):
         site = f"https://{address(self.number)}"
         data = urllib.parse.urlencode(form).encode() if form else None
         request = urllib.request.Request(site + path, data, {"Origin": site})
         try:
-            return self.browser.open(request, timeout=10).read().decode()
+            return self.browser.open(request, timeout=within).read().decode()
         except (OSError, urllib.error.URLError):
             return ""
 
@@ -296,6 +308,64 @@ def demo(boxes):
     new = wait_for("another box answers to pipeos.local", 60, lambda: (found := who_is("pipeos")) and found != old and found)
     say(f"the box that answered to pipeos.local lost its power, and {', '.join(new)} does after {time.monotonic() - pulled:.0f} seconds")
     return ", right" in line
+
+
+SITES = ["pipe.online", "api.anthropic.com", "github.com", "api.github.com"]
+KEYS = ["ANTHROPIC_API_KEY", "GH_TOKEN", "PIPE_RELAY_TOKEN"]
+
+
+def alert(page):
+    """What a page says went wrong, if it does."""
+    found = re.search(r'role="alert">([^<]*)<', page)
+    return found.group(1) if found else ""
+
+
+def team(boxes, keys_file):
+    """The first real run of the team (#578): what an Owner does in a
+    browser, done here, and then what each box's role says."""
+    kept = dict(line.strip().split("=", 1) for line in open(keys_file) if "=" in line and not line.startswith("#"))
+    missing = [name for name in KEYS + ["REPOSITORY"] if not kept.get(name)]
+    if missing:
+        stop(f"{keys_file} has no line for " + ", ".join(missing))
+    first = boxes[0]
+    wait_for("a box answers to pipeos.local", 180, lambda: who_is("pipeos"))
+    wait_for("the first box shows its setup page", 60, lambda: "Name this box" in first.page("/"))
+    first.page("/setup/name", name="desk")
+    first.page("/setup/you", name="Sam", password=PASSWORD)
+    waiting = wait_for("three new boxes on its page", 180, lambda: (
+        found := re.findall(r'name="([0-9a-f]{32})" checked', first.page("/"))) and len(found) == 3 and found)
+    first.page("/cluster/accept", **{box: "on" for box in waiting})
+    wait_for("four boxes in the cluster", 60, lambda: len(re.findall("Working", first.page("/cluster"))) == 4)
+    say("the four are a cluster")
+    first.page("/cluster/team", go="on")
+    wait_for("each box has a role", 60, lambda: "Runs the app" in first.page("/cluster"))
+    say("and a team")
+    for box in boxes[1:]:
+        wait_for(f"the Owner's account on box {box.number}", 120, lambda box=box: (
+            box.page("/sign-in", name="Sam", password=PASSWORD), "Secrets" in box.page("/"))[1])
+    for name in KEYS:
+        wrong = alert(first.page("/secrets/keep", name=name, value=kept[name], everywhere="on"))
+        say(f"the key {name} is on every box" if not wrong else f"the key {name}: {wrong}")
+    for box in boxes:
+        for what in ("assistant", "board"):
+            wrong = alert(box.page(f"/secrets/{what}", within=1800, go="on"))
+            say(f"box {box.number}: the {what} is on" if not wrong else f"box {box.number}: the {what}: {wrong}")
+        for site in SITES:
+            box.page("/jobs/allow", job="team", site=site)
+    say("every box's role may reach " + ", ".join(SITES))
+    text = "Make a small website: one page, index.html, that shows the time in London, New York and Tokyo, and says so in a heading."
+    wrong = alert(first.page("/team/ask", text=text, repository=kept["REPOSITORY"]))
+    say("the team is asked: " + text if not wrong else "the team was not asked: " + wrong)
+    said = set()
+    while True:
+        for box in boxes:
+            page = box.page("/jobs/one?job=team")
+            lines = re.findall(r"[0-2][0-9]:[0-5][0-9]:[0-5][0-9] [^<\n]+", page) + re.findall(r"wants to reach [^<]+", box.page("/"))
+            for line in lines:
+                if (box.number, line) not in said:
+                    said.add((box.number, line))
+                    print(f"  box {box.number}: {line}", flush=True)
+        time.sleep(15)
 
 
 def carry(browser):
@@ -351,7 +421,7 @@ def inside(work, looks):
     for box in boxes:
         box.switch_on()
     say("four boxes are switched on" if len(boxes) > 1 else "the box is switched on")
-    done = look(work) if looks else demo(boxes)
+    done = team(boxes, TEAM) if TEAM else look(work) if looks else demo(boxes)
     for box in boxes:
         if box.machine.poll() is None:
             box.machine.terminate()
@@ -363,6 +433,8 @@ if __name__ == "__main__":
     given = sys.argv[1:]
     if given[:1] == ["inside"]:
         sys.exit(inside(given[1], "--look" in given))
+    if TEAM:
+        del given[given.index("--team"):given.index("--team") + 2]
     images = [word for word in given if word not in ("--look", "--one", "--internet")]
     if len(images) > 1 or any(word.startswith("-") for word in images):
         sys.exit(__doc__)
