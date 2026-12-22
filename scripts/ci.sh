@@ -71,7 +71,7 @@ fi
 # asks scripts/build-trial --once for it in this directory, new for this run
 PIPEOS_TRIAL=$(mktemp -d)
 export PIPEOS_TRIAL
-trap 'rm -rf "$PIPEOS_TRIAL"' EXIT
+trap 'rm -rf "$PIPEOS_TRIAL" "$PIPEOS_TRIAL.side" "$PIPEOS_TRIAL.building"' EXIT
 
 # how long each check took goes after it, and on GitHub into the run's
 # summary as well
@@ -159,6 +159,27 @@ ran=0
 failed=0
 skipped=0
 began=$(date +%s)
+# The checks are run side by side where there are processors for it: each
+# works in a folder of its own, and those that make users or networks do it
+# in namespaces of their own. One at a time on a small machine, such as
+# GitHub's builder, or with PIPEOS_CI_ONE_AT_A_TIME=1.
+side=$PIPEOS_TRIAL.side
+mkdir "$side"
+together=no
+[ "$(nproc 2>/dev/null || echo 1)" -lt 8 ] || [ "${PIPEOS_CI_ONE_AT_A_TIME:-}" = 1 ] || together=yes
+# tell CHECK: how it ended and how long it took, and that it passed is kept
+tell() {
+    read -r ended took < "$side/${1#scripts/}.ended"
+    record=$(cat "$side/${1#scripts/}.record")
+    if [ "$ended" = 0 ]; then
+        how=passed
+        [ -z "$record" ] || echo "$1 $(date -u +%Y-%m-%dT%H:%MZ) $(git rev-parse --short HEAD 2>/dev/null)" > "$record"
+    else
+        how=FAILED; failed=$((failed + 1))
+    fi
+    echo "-- $1: $took s"
+    echo "| \`$1\` | $took | $how |" >> "$times"
+}
 for c in scripts/check-*; do
     [ -x "$c" ] || continue
     # another machine's share of the run: not run here, and not counted
@@ -180,18 +201,32 @@ for c in scripts/check-*; do
         continue
     fi
     ran=$((ran + 1))
+    name=${c#scripts/}
+    echo "$record" > "$side/$name.record"
+    if [ "$together" = yes ]; then
+        # each beside the others; what it says is kept and shown in its turn
+        {
+            from=$(date +%s)
+            "$c" > "$side/$name.said" 2>&1 && ended=0 || ended=1
+            echo "$ended $(($(date +%s) - from))" > "$side/$name.ended"
+        } &
+        continue
+    fi
     echo "== $c"
     from=$(date +%s)
-    if "$c"; then
-        how=passed
-        [ -z "$record" ] || echo "$c $(date -u +%Y-%m-%dT%H:%MZ) $(git rev-parse --short HEAD 2>/dev/null)" > "$record"
-    else
-        how=FAILED; failed=$((failed + 1))
-    fi
-    took=$(($(date +%s) - from))
-    echo "-- $c: $took s"
-    echo "| \`$c\` | $took | $how |" >> "$times"
+    "$c" && ended=0 || ended=1
+    echo "$ended $(($(date +%s) - from))" > "$side/$name.ended"
+    tell "$c"
 done
+if [ "$together" = yes ]; then
+    wait
+    for c in scripts/check-*; do
+        [ -e "$side/${c#scripts/}.said" ] || continue
+        echo "== $c"
+        cat "$side/${c#scripts/}.said"
+        tell "$c"
+    done
+fi
 
 echo "$ran checks run, $failed failed, $skipped skipped, in $(($(date +%s) - began)) s"
 [ "$failed" -eq 0 ]
