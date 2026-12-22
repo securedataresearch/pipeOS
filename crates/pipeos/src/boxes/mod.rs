@@ -880,8 +880,8 @@ impl Boxes {
                 let model = self
                     .model
                     .get_or_init(|| match self.door.ask(&Request::HardwareFacts {}) {
-                        Ok(Response::HardwareFacts { model: Some(model), .. }) => model,
-                        _ => "A box".into(),
+                        Ok(Response::HardwareFacts { model, serial, .. }) => label(model.as_deref(), serial.as_deref()),
+                        _ => label(None, None),
                     });
                 let model = model.clone();
                 Ok(Told::Number { number, model })
@@ -943,4 +943,30 @@ fn identity(door: &Asks) -> Result<Identity, String> {
             .ok_or("the keys are damaged")
     };
     Identity::from_seeds(&seed(ed25519.text())?, &seed(ml_dsa_87.text())?).map_err(|e| e.to_string())
+}
+
+/// What a box that has no name yet is called in another box's list: what
+/// the machine is, and the end of the serial number on its sticker, which
+/// tells two of the same model apart.
+fn label(model: Option<&str>, serial: Option<&str>) -> String {
+    let model = model.unwrap_or("A box");
+    let all: Vec<char> = serial.unwrap_or_default().trim().chars().collect();
+    if all.is_empty() {
+        return model.into();
+    }
+    let end: String = all[all.len().saturating_sub(4)..].iter().collect();
+    format!("{model}, serial ends {end}")
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn two_boxes_of_one_model_are_told_apart_by_their_serial_numbers() {
+        assert_eq!(
+            super::label(Some("ThinkCentre M920q"), Some("MJ0ABCDE")),
+            "ThinkCentre M920q, serial ends BCDE"
+        );
+        assert_eq!(super::label(Some("ThinkCentre M920q"), None), "ThinkCentre M920q");
+        assert_eq!(super::label(None, Some("7")), "A box, serial ends 7");
+    }
 }
