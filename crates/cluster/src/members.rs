@@ -35,11 +35,38 @@ pub enum Role {
     Tester,
     /// Runs what was taken, for the office to open.
     Runner,
+    /// The tester's work and the runner's on one box: the third box of a
+    /// team of three. (Last, so that the lists boxes already hold read as
+    /// they did.)
+    TesterAndRunner,
 }
 
 impl Role {
-    /// Every role, in the order a team is given them.
+    /// The roles of a team of four boxes, in the order they are given.
     pub const ALL: [Role; 4] = [Role::Coordinator, Role::Builder, Role::Tester, Role::Runner];
+
+    /// The roles of a team of three boxes: the third tests and runs.
+    pub const OF_THREE: [Role; 3] = [Role::Coordinator, Role::Builder, Role::TesterAndRunner];
+
+    /// Every role a box can be given.
+    pub const EVERY: [Role; 5] = [
+        Role::Coordinator,
+        Role::Builder,
+        Role::Tester,
+        Role::Runner,
+        Role::TesterAndRunner,
+    ];
+
+    /// The fewest boxes that make a team.
+    pub const FEWEST: usize = Self::OF_THREE.len();
+
+    /// Whether boxes with these roles are a team: somebody hands out the
+    /// work, somebody writes it, and it is tested and run.
+    #[must_use]
+    pub fn are_a_team(held: &[Role]) -> bool {
+        let all = |roles: &[Role]| roles.iter().all(|role| held.contains(role));
+        all(&Self::ALL) || all(&Self::OF_THREE)
+    }
 
     /// As it is written in a form and in the list.
     #[must_use]
@@ -49,13 +76,14 @@ impl Role {
             Role::Builder => "builder",
             Role::Tester => "tester",
             Role::Runner => "runner",
+            Role::TesterAndRunner => "tester-and-runner",
         }
     }
 
     /// The role of that name.
     #[must_use]
     pub fn named(name: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|role| role.name() == name)
+        Self::EVERY.into_iter().find(|role| role.name() == name)
     }
 
     /// As a page says it.
@@ -66,6 +94,7 @@ impl Role {
             Role::Builder => "Builder",
             Role::Tester => "Tester",
             Role::Runner => "Runs the app",
+            Role::TesterAndRunner => "Tests and runs the app",
         }
     }
 }
@@ -134,7 +163,7 @@ pub enum NotDone {
     NotAMember,
     /// Another box in the cluster has that name.
     NameTaken,
-    /// A team is four boxes, and the cluster has fewer.
+    /// A team is three boxes or four, and the cluster has fewer.
     TooFew,
     /// The record has been changed as often as a record may be.
     TooOften,
@@ -146,7 +175,7 @@ impl fmt::Display for NotDone {
             Self::Already => "that box is in the cluster already",
             Self::NotAMember => "that box is not in the cluster",
             Self::NameTaken => "another box in the cluster has that name",
-            Self::TooFew => "a team is four boxes, and this cluster has fewer",
+            Self::TooFew => "a team is three boxes or four, and this cluster has fewer",
             Self::TooOften => "that box has been changed too often",
         })
     }
@@ -277,14 +306,20 @@ impl Members {
     }
 
     /// Makes the cluster a team: the first four boxes, in the order they
-    /// joined, are given the four roles.
+    /// joined, are given the four roles. A cluster of three is a team too,
+    /// and its third box tests and runs.
     pub fn make_team(&mut self) -> Result<(), NotDone> {
         let first: Vec<String> = self.now().iter().take(4).map(|(id, _)| (*id).to_string()).collect();
-        if first.len() < Role::ALL.len() {
+        let roles: &[Role] = if first.len() >= Role::ALL.len() {
+            &Role::ALL
+        } else {
+            &Role::OF_THREE
+        };
+        if first.len() < roles.len() {
             return Err(NotDone::TooFew);
         }
-        for (id, role) in first.iter().zip(Role::ALL) {
-            self.give_role(id, Some(role))?;
+        for (id, role) in first.iter().zip(roles) {
+            self.give_role(id, Some(*role))?;
         }
         Ok(())
     }
@@ -351,11 +386,19 @@ mod tests {
 
     #[test]
     fn a_team_is_four_roles_and_a_role_given_later_wins_on_every_box() {
-        let mut few = cluster(&["a", "b", "c"]);
+        let mut few = cluster(&["a", "b"]);
         assert_eq!(few.make_team(), Err(NotDone::TooFew));
+        let roles = |members: &Members| -> Vec<Option<Role>> { members.now().iter().map(|(_, m)| m.role).collect() };
+        // three are a team whose third box tests and runs; with a fourth,
+        // the next press gives the four roles
+        let mut three = cluster(&["a", "b", "c"]);
+        three.make_team().unwrap();
+        assert_eq!(roles(&three), Role::OF_THREE.map(Some));
+        assert!(
+            Role::are_a_team(&Role::OF_THREE) && !Role::are_a_team(&[Role::Coordinator, Role::Builder, Role::Tester])
+        );
         let mut one = cluster(&["a", "b", "c", "d", "e"]);
         one.make_team().unwrap();
-        let roles = |members: &Members| -> Vec<Option<Role>> { members.now().iter().map(|(_, m)| m.role).collect() };
         assert_eq!(
             roles(&one),
             [

@@ -343,7 +343,11 @@ runs it (runner). What a role does is still to come; this is who has which.
   nothing new is sent between boxes.
 - **One press.** "Make this cluster a team" on the Cluster page gives the
   first four boxes, in the order they joined, the four roles. A cluster of
-  fewer than four is refused.
+  three is a team too: its third box has the tester's work and the runner's
+  as one role (tester-and-runner), and when a fourth has joined the same
+  press gives the four roles. A cluster of fewer than three is refused.
+  Every box of a team of three must know that role, which boxes before
+  `2026.12.3` do not.
 - **By hand.** An Owner gives any box any role, or none. A role is one
   box's: the box that had it has none after.
 - **Where it is seen.** On the Cluster page of every box, before how the
