@@ -2,7 +2,7 @@
 //! version that is being tried, updating, and going back.
 
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 use std::time::Duration;
@@ -10,7 +10,7 @@ use std::time::Duration;
 use door::Response;
 
 use super::{Settings, WRONG_SLOT, places, restart};
-use crate::{boot, health, jobs, slots, state};
+use crate::{boot, health, jobs, offers, slots, state};
 
 /// The stick this box started from, or why that cannot be told.
 pub(super) fn own_stick(settings: &Settings) -> Result<slots::Stick, String> {
@@ -296,7 +296,34 @@ pub(super) fn update(file: &Path, settings: &Settings) -> Result<(release::grube
     if !file.is_absolute() {
         return Err("the image must be named by its whole path".into());
     }
-    try_other_slot(Some(file), settings)
+    try_other_slot(Some((file, None)), settings)
+}
+
+/// Where the dashboard's user leaves the image it fetched, and its
+/// signature file: `pipeos-VERSION.squashfs` and `.sig`.
+pub fn incoming(data: &Path) -> PathBuf {
+    data.join("updates/incoming")
+}
+
+/// An update to the newest version the accepted list offers (#376): as
+/// [`update`], from the image the dashboard's user fetched, and only if it
+/// is the one the list names. What was fetched is gone after, whatever came
+/// of it.
+pub(super) fn install(settings: &Settings) -> Result<(release::grubenv::Slot, String), String> {
+    let offer = offers::look(&settings.state_dir, release::Version::built_as());
+    if let Some(why) = offer.problem {
+        return Err(format!("whether there is a newer version is not known: {why}"));
+    }
+    let (Some(version), Some(listed)) = (offer.newer, offer.image) else {
+        return Err("there is no newer version on the list".into());
+    };
+    let file = incoming(&settings.data_volume).join(format!("pipeos-{version}.squashfs"));
+    let done = try_other_slot(Some((&file, Some(&listed))), settings);
+    let mut signature = file.clone().into_os_string();
+    signature.push(".sig");
+    let _ = fs::remove_file(&file);
+    let _ = fs::remove_file(signature);
+    done
 }
 
 /// Going back (`docs/boot-and-update.md` section 5, #377): the version in
@@ -384,7 +411,10 @@ fn previous_version(
 
 /// Sets the other slot to be tried once and restarts: after writing `file`
 /// to it, or, with no file, as it is.
-fn try_other_slot(file: Option<&Path>, settings: &Settings) -> Result<(release::grubenv::Slot, String), String> {
+fn try_other_slot(
+    file: Option<(&Path, Option<&(u64, String)>)>,
+    settings: &Settings,
+) -> Result<(release::grubenv::Slot, String), String> {
     let stick = own_stick(settings)?;
     health::data_volume_is_mounted(&places(settings))?;
     let path = boot::copy_path(&settings.data_volume);
@@ -400,7 +430,7 @@ fn try_other_slot(file: Option<&Path>, settings: &Settings) -> Result<(release::
     let (slot, version) = match file {
         // going back: only to the version this box ran before
         None => previous_version(settings, &stick, &words)?,
-        Some(file) => {
+        Some((file, listed)) => {
             // a box takes only what both release keys signed (#360): the
             // keys are the running image's own
             let keys = release::signature::Keys::read(&settings.release_keys)
@@ -410,7 +440,7 @@ fn try_other_slot(file: Option<&Path>, settings: &Settings) -> Result<(release::
             }
             // from the first byte written, the slot no longer holds a
             // version to go back to
-            let written = stick.write_idle(file, &keys, || {
+            let written = stick.write_idle(file, &keys, listed, || {
                 if words.previous.take().is_some() {
                     save(&words)?;
                 }

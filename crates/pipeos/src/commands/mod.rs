@@ -17,8 +17,8 @@ pub fn takes(command: &str) -> usize {
     match command {
         "schedule" => 4,
         "set-job" | "dashboard" | "egress" | "egress-lan" | "egress-tls12" | "allow" | "assistant" | "board" => 2,
-        "remove-job" | "name" | "role" | "update" | "run-job" | "set-clock" | "updates" | "look" | "make-stick"
-        | "measure" => 1,
+        "remove-job" | "name" | "role" | "update" | "upgrade" | "run-job" | "set-clock" | "updates" | "look"
+        | "make-stick" | "measure" => 1,
         _ => 0,
     }
 }
@@ -66,6 +66,7 @@ pub fn run(command: &str, socket: &Path, given: Vec<String>, yes: bool) -> Resul
         }
         "write-out" => the_box::write_out(socket),
         "update" => versions::update(socket, &needs("the image's file")?),
+        "upgrade" => versions::upgrade(socket, first.as_deref()),
         "go-back" if yes => versions::go_back(socket),
         "go-back" => versions::go_back_plan(socket),
         "versions" => versions::versions(socket),

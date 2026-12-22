@@ -153,6 +153,9 @@ impl Web {
             ("GET", "/updates/back", Some(who)) => self.before_going_back(who),
             ("POST", "/updates/back", Some(who)) => self.go_back(who, asked.typed("version")),
             ("POST", "/updates/clock", Some(who)) => self.set_clock(who, asked.typed("seconds")),
+            ("GET", "/updates/now", Some(_)) => Ok(Answer::page(200, self.installing_now().unwrap_or_default())),
+            ("POST", "/updates/look", Some(who)) => self.look_now(who),
+            ("POST", "/updates/install", Some(_)) => Ok(self.install()),
             ("GET", "/me", Some(who)) => Ok(self.me(who, "")),
             ("POST", "/me/password", Some(who)) => Ok(self.my_password(who, asked)),
             ("POST", "/sign-out", Some(_)) => {

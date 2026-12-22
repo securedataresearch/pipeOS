@@ -37,6 +37,9 @@ pub struct Offer {
     /// The newest version it may be offered, if there is one newer than
     /// the one that runs.
     pub newer: Option<Version>,
+    /// The length of that version's image and its SHA-512, as the list
+    /// gives them.
+    pub image: Option<(u64, String)>,
     /// The day the list was signed, if there is a list.
     pub signed: Option<Day>,
     /// Why nothing can be said: there is no list, or it is out of date.
@@ -72,6 +75,7 @@ pub fn look(state_dir: &Path, running: Option<Version>) -> Offer {
     let Some(kept) = kept(state_dir) else {
         return Offer {
             newer: None,
+            image: None,
             signed: None,
             problem: Some("this box has no version list yet".into()),
         };
@@ -82,13 +86,18 @@ pub fn look(state_dir: &Path, running: Option<Version>) -> Offer {
     });
     let signed = Day::parse(&kept.signed);
     match list {
-        Ok(list) => Offer {
-            newer: running.and_then(|running| list.newer_than(running).last().map(|entry| entry.version)),
-            signed,
-            problem: None,
-        },
+        Ok(list) => {
+            let newest = running.and_then(|running| list.newer_than(running).last());
+            Offer {
+                newer: newest.map(|entry| entry.version),
+                image: newest.map(|entry| (entry.size, entry.sha512.clone())),
+                signed,
+                problem: None,
+            }
+        }
         Err(why) => Offer {
             newer: None,
+            image: None,
             signed,
             problem: Some(why.to_string()),
         },

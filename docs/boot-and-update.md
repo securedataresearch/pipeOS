@@ -231,11 +231,16 @@ the list itself says how new it is.
 1. The Owner presses the button (#376). The box checks that the version is on
    the signed version list and not withdrawn (#382), and that the list is
    one it accepts (above).
-2. The image is downloaded straight onto the idle slot, never held in memory.
+2. The image and its signature file are fetched from the release, by the
+   dashboard's user and not by root, into a directory on the data volume
+   that is that user's alone (`updates/incoming`), never into memory.
+   `pipeosd` takes the image only if both release keys signed it and its
+   length and SHA-512 are the ones the list gives for that version: all of
+   it before the first byte is written to the idle slot. What was fetched is
+   removed after, whatever came of it. (`pipeos upgrade` is the same without
+   the button; `pipeos update FILE` takes a file that is on no list.)
 3. The slot is read back and checked against the signature (#360). A failure
    stops here; the idle slot is marked empty and the box carries on as it was.
-   (Built for an update from a file, which is also checked before the first
-   byte is written: `docs/releases.md`, "The signature file".)
 4. A copy of the saved state is taken (section 7).
 5. `try` is set to the idle slot, on the data volume first and then in GRUB's
    file, and the copy is marked handed over. The box restarts.

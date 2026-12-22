@@ -1,5 +1,5 @@
 #!/bin/sh
-# inputs: @image scripts/try-in-vm scripts/make-broken-image
+# inputs: @image scripts/try-in-vm scripts/make-broken-image scripts/next-version-list
 # (Not crates/: starting machines is the slowest thing here, so a change to
 # the programs alone starts none until it is merged, when every check runs.
 # A change to how pipeosd updates, goes back or meets its slots is tried
@@ -442,15 +442,38 @@ head -c '"$u_size"' "$from" > /run/new.img && chmod 0644 /run/new.img
 tail -c +'"$((u_size + 1))"' "$from" | head -c '"$(stat -c %s "$t/signed.sig")"' > /run/new.img.sig && chmod 0644 /run/new.img.sig
 su -s /bin/sh pipeos -c "pipeos health && pipeos update /run/new.img"' "$img" "$u_log" >/dev/null
 }
+# the same from the web (#376): the box is given a version list that names
+# the image, and fetches the image itself from where releases are, here a
+# directory of its own; the stick's data volume has room for it
+upgrade() { # upgrade STICK FILE LOG: as update, with nobody naming a file
+    u_stick=$1 u_file=$2 u_log=$3
+    cp "$u_file" "$t/signed"
+    mkdir -p "$t/list"
+    PIPEOS_RELEASE_KEY_ED25519=$(cat "$here/image/trial-keys/ed25519.seed") \
+        PIPEOS_RELEASE_KEY_ML_DSA_87=$(cat "$here/image/trial-keys/ml-dsa-87.seed") \
+        sh -c '"$1" sign image "$2" && KEYS=$3/image/trial-keys "$3/scripts/next-version-list" "$1" "$4" add 2027.04 "$2"' \
+        - "$trial/pipeos-sign" "$t/signed" "$here" "$t/list" >/dev/null || return 1
+    u_size=$(stat -c %s "$t/signed")
+    cat "$t/signed.sig" >> "$t/signed"
+    vm --on "$u_stick" --decoy "$t/signed" --run 'for d in /dev/sd?; do [ "$(head -c 4 "$d")" = hsqs ] && from=$d; done
+there=/run/releases/v2027.04/pipeos-2027.04.squashfs
+mkdir -p /run/releases/v2027.04
+head -c '"$u_size"' "$from" > $there
+tail -c +'"$((u_size + 1))"' "$from" | head -c '"$(stat -c %s "$t/signed.sig")"' > $there.sig
+echo '"$(base64 -w0 "$t/list/version-list")"' | base64 -d > /run/releases/version-list
+echo '"$(base64 -w0 "$t/list/version-list.sig")"' | base64 -d > /run/releases/version-list.sig
+chmod -R a+rX /run/releases
+su -s /bin/sh pipeos -c "pipeos health && pipeos look file:///run/releases/version-list && pipeos upgrade file:///run/releases"' "$img" "$u_log" >/dev/null
+}
 versions() { vm --on "$1" --run 'su -s /bin/sh pipeos -c "pipeos versions"' "$img" "$2" >/dev/null; }
 rm -f "$t/stick.firmware"
-if id=$(stick "$img" "$t/stick") && update "$t/stick" "$next" "$t/u-write.log" \
+if id=$(stick --data 512 "$img" "$t/stick") && upgrade "$t/stick" "$next" "$t/u-write.log" \
     && boot "$t/stick" "$t/u-try.log" --until 'pipeosd: update: version 2027.04 passed its health check; slot b is now' \
     && by_grub "$t/u-try.log" "$id" b 2027.04 \
     && grep -aq 'pipeosd: saved state: copied to /data/state/before-2027.04 before 2027.04 changed it' "$t/u-try.log" \
     && boot "$t/stick" "$t/u-after.log" --until 'pipeosd: slots: running slot b; Ordinary' \
     && [ "$(grep -ac '^pipeos-startup: disk ' "$t/u-after.log")" = 1 ]; then r=ok; else r=no; show "$t/u-write.log" "$t/u-try.log" "$t/u-after.log"; fi
-row "a box updated from a file restarts into the new version, which passes its health check and is the one it starts from after" "$r"
+row "a box that fetches the version its list offers restarts into it; the new version passes its health check and is the one it starts from after" "$r"
 
 # the same stick, whose slot b was written by an update and so has its
 # signature after it, makes another (#426): onto a blank one that is

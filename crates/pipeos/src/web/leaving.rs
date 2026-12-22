@@ -53,6 +53,10 @@ impl Web {
         let own: String = own_sites()
             .into_iter()
             .map(|(site, what)| row(&icon("world", ""), site, what, ""))
+            .chain(crate::update::SITES.iter().map(|site| {
+                let what = "Asked for a new version when an Owner presses Install on the Updates page. Nothing about this box is sent.";
+                row(&icon("world", ""), site, what, "")
+            }))
             .collect();
         let reaching: Vec<_> = jobs.iter().filter(|job| !job.egress.hosts.is_empty()).collect();
         let of_jobs: String = reaching

@@ -30,14 +30,20 @@ const HOUR: u64 = 3600;
 /// Fetches the list at `from`, or where it is published, and gives it to
 /// `pipeosd`.
 pub fn once(socket: &Path, from: Option<&str>) -> Result<(), String> {
-    let list = fetch(from.unwrap_or(HERE), from.is_none())?;
-    let signature = fetch(&format!("{}.sig", from.unwrap_or(HERE)), from.is_none())?;
-    match door::ask(socket, &Request::AcceptList { list, signature }) {
+    match door::ask(socket, &fetched(from)?) {
         Ok(Response::Offer { .. }) => Ok(()),
         Ok(Response::Refused { reason }) => Err(reason),
         Ok(other) => Err(format!("pipeosd gave an answer to a different question: {other:?}")),
         Err(e) => Err(format!("pipeosd not reached at {}: {e}", socket.display())),
     }
+}
+
+/// The list at `from`, or where it is published, with its signature file:
+/// as the request that gives them to `pipeosd`.
+pub fn fetched(from: Option<&str>) -> Result<Request, String> {
+    let list = fetch(from.unwrap_or(HERE), from.is_none())?;
+    let signature = fetch(&format!("{}.sig", from.unwrap_or(HERE)), from.is_none())?;
+    Ok(Request::AcceptList { list, signature })
 }
 
 /// Looks once a day until it is stopped: first within the hour after the
