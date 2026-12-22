@@ -227,6 +227,22 @@ pub struct Job {
     pub keys: Vec<String>,
 }
 
+/// Something a person asked the team for (#578).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TeamAsk {
+    /// What the coordinator knows it by.
+    pub id: String,
+    /// When, in seconds since 1970.
+    pub at: u64,
+    /// Who asked.
+    pub by: String,
+    /// What for, in their words.
+    pub text: String,
+    /// The repository at GitHub it is for, as `owner/name`.
+    pub repository: String,
+}
+
 /// A program the box fetches for itself when an Owner turns it on, since
 /// pipeOS ships neither (#578).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -647,6 +663,17 @@ pub enum Request {
     },
     /// Make the cluster a team: its first four boxes get the four roles.
     MakeTeam {},
+    /// This box's role in the team, and what the team was asked.
+    Team {},
+    /// Ask the team for something. Only on the coordinator's box.
+    AskTeam {
+        /// What for, in the person's words.
+        text: String,
+        /// The repository at GitHub, as `owner/name`.
+        repository: String,
+        /// Who asks.
+        by: String,
+    },
     /// Take in another member's copy of the list.
     MergeMembers {
         /// The id of the box it came from.
@@ -849,6 +876,13 @@ pub enum Response {
     Keys {
         /// The names of the keys the box holds.
         held: Vec<String>,
+    },
+    /// The answer to [`Request::Team`] and [`Request::AskTeam`].
+    Team {
+        /// This box's role, if it has one.
+        role: Option<cluster::Role>,
+        /// What the team was asked, the newest first.
+        asked: Vec<TeamAsk>,
     },
     /// The answer to [`Request::Fetched`], [`Request::KeepFetched`] and
     /// [`Request::RemoveFetched`].
@@ -1229,6 +1263,12 @@ mod tests {
                 role: Some(cluster::Role::Tester),
             },
             Request::MakeTeam {},
+            Request::Team {},
+            Request::AskTeam {
+                text: "x".into(),
+                repository: "x/y".into(),
+                by: "Sam".into(),
+            },
             Request::Fetched {
                 program: Program::Claude,
             },

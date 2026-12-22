@@ -162,6 +162,13 @@ impl Cluster {
         Ok(saved.members.get(id).is_some() && identity(&saved)?.known_by().id() != id)
     }
 
+    /// What this box does in the team, if it was given a role.
+    pub fn role_of_this_box(&self) -> Result<Option<cluster::Role>, String> {
+        let saved = self.change(|_, _| Ok(()))?;
+        let id = identity(&saved)?.known_by().id();
+        Ok(saved.members.get(&id).and_then(|member| member.role))
+    }
+
     /// The cluster of the box whose saved state this is.
     pub fn of(state: State) -> Self {
         Cluster(state)

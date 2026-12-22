@@ -1,0 +1,192 @@
+//! A box's role in a team (#578) is a job the box keeps running: `team`.
+//! pipeOS brings its script (`roles/`), and hands it the keys the role
+//! needs. Everything else is a job's: its own user, and no site until an
+//! Owner said yes to it.
+//!
+//! Which role a box has is in the member list (`docs/cluster.md` section
+//! 16), so it can change on any box. [`settle`] makes the job agree with
+//! it, and is called every few seconds.
+//!
+//! What a person asks the team for is typed on the coordinator's first
+//! page and kept in `asked`, a folder of root's beside the job's files that
+//! the job reads and cannot change.
+
+use std::fs;
+use std::io;
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use cluster::Role;
+use door::TeamAsk;
+
+use crate::jobs;
+use crate::working::Working;
+
+/// The job's name.
+pub const JOB: &str = "team";
+
+/// The longest request, and how many are kept.
+const LONGEST: usize = 4000;
+const MOST: usize = 50;
+
+/// What a box with this role runs.
+pub fn script(role: Role) -> String {
+    let part = match role {
+        Role::Coordinator => include_str!("roles/coordinator.sh"),
+        Role::Builder => include_str!("roles/builder.sh"),
+        Role::Tester => include_str!("roles/tester.sh"),
+        Role::Runner => include_str!("roles/runner.sh"),
+    };
+    format!("{}\n{part}", include_str!("roles/common.sh"))
+}
+
+/// The keys a role is handed, of those the box holds.
+fn keys(role: Role) -> Vec<String> {
+    let names: &[&str] = match role {
+        Role::Coordinator => &["ANTHROPIC_API_KEY", "PIPE_RELAY_TOKEN"],
+        Role::Builder | Role::Tester => &["ANTHROPIC_API_KEY", "GH_TOKEN", "PIPE_RELAY_TOKEN"],
+        Role::Runner => &["GH_TOKEN", "PIPE_RELAY_TOKEN"],
+    };
+    names.iter().map(|name| (*name).to_string()).collect()
+}
+
+fn asked_folder(data: &Path) -> PathBuf {
+    data.join("jobs").join(JOB).join("asked")
+}
+
+/// Makes the box's job agree with its role: there with that role's script
+/// and kept running, or gone.
+pub fn settle(data: &Path, role: Option<Role>, working: &Working) -> Result<(), String> {
+    let has = jobs::role_of(data, JOB);
+    match (role, has.clone()) {
+        (None, None | Some(None)) => Ok(()),
+        (Some(_), Some(None)) => {
+            Err("this box has a job named team that is not the team's: remove it, and the role's job is made".into())
+        }
+        (None, Some(Some(_))) => {
+            // its run ends first; until it has, this is tried again
+            jobs::set_role(data, JOB, has.flatten().as_deref(), false, &[])?;
+            jobs::stop(data, JOB)?;
+            jobs::remove(data, JOB, working)?;
+            eprintln!("pipeosd: this box has no role in the team any more, and its job is removed");
+            Ok(())
+        }
+        (Some(role), has) => {
+            let script = script(role);
+            let same = has.flatten().as_deref() == Some(role.name());
+            if same && jobs::script(data, JOB).is_ok_and(|kept| kept == script) {
+                return Ok(());
+            }
+            jobs::set(data, JOB, &script)?;
+            jobs::set_role(data, JOB, Some(role.name()), true, &keys(role))?;
+            let user = jobs::user(data, JOB)?;
+            jobs::directory(&asked_folder(data), 0, user, 0o750).map_err(|e| e.to_string())?;
+            eprintln!("pipeosd: this box is the team's {} now", role.name());
+            // what ran until now was another role's, or an older script
+            jobs::stop(data, JOB)
+        }
+    }
+}
+
+/// Whether it is `owner/name`, as GitHub has it.
+fn is_a_repository(text: &str) -> bool {
+    let part = |part: &str| {
+        (1..=100).contains(&part.len())
+            && !part.starts_with(['.', '-'])
+            && part.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b))
+    };
+    text.split_once('/')
+        .is_some_and(|(owner, name)| part(owner) && part(name))
+}
+
+/// Keeps what a person asks the team for, where the coordinator finds it.
+pub fn ask(data: &Path, text: &str, repository: &str, by: &str) -> Result<(), String> {
+    if jobs::role_of(data, JOB).flatten().as_deref() != Some(Role::Coordinator.name()) {
+        return Err("this box is not the team's coordinator".into());
+    }
+    let text = text.trim();
+    if text.is_empty() || text.len() > LONGEST {
+        return Err(format!("what the team is asked is 1 to {LONGEST} characters"));
+    }
+    if !is_a_repository(repository) {
+        return Err("a repository is written as GitHub has it: owner/name".into());
+    }
+    let folder = asked_folder(data);
+    let user = jobs::user(data, JOB)?;
+    let at = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |now| now.as_secs());
+    let before = asked(data);
+    let number = before.iter().filter(|one| one.at == at).count();
+    let one = TeamAsk {
+        id: format!("{at}-{number}"),
+        at,
+        by: by.into(),
+        text: text.into(),
+        repository: repository.into(),
+    };
+    let write = || -> io::Result<()> {
+        let beside = folder.join(".new");
+        fs::write(&beside, serde_json::to_string(&one).unwrap_or_default())?;
+        std::os::unix::fs::chown(&beside, Some(0), Some(user))?;
+        fs::set_permissions(&beside, fs::Permissions::from_mode(0o640))?;
+        fs::File::open(&beside)?.sync_all()?;
+        fs::rename(&beside, folder.join(format!("{}.json", one.id)))
+    };
+    write().map_err(|e| format!("what was asked was not kept: {e}"))?;
+    eprintln!("pipeosd: {by} asked the team for something in {repository}");
+    // the oldest go, so that the folder does not grow for ever
+    for old in before.iter().rev().skip(MOST - 1) {
+        let _ = fs::remove_file(folder.join(format!("{}.json", old.id)));
+    }
+    Ok(())
+}
+
+/// What the team was asked, the newest first.
+pub fn asked(data: &Path) -> Vec<TeamAsk> {
+    let Ok(entries) = fs::read_dir(asked_folder(data)) else {
+        return Vec::new();
+    };
+    let mut asked: Vec<TeamAsk> = entries
+        .flatten()
+        .filter(|entry| entry.path().extension().is_some_and(|end| end == "json"))
+        .filter_map(|entry| serde_json::from_slice(&fs::read(entry.path()).ok()?).ok())
+        .collect();
+    asked.sort_by(|a: &TeamAsk, b| (b.at, &b.id).cmp(&(a.at, &a.id)));
+    asked
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_repository_is_an_owner_and_a_name_and_nothing_a_shell_would_read() {
+        for good in ["sam/shop", "Acme-Co/web.site_2"] {
+            assert!(is_a_repository(good), "{good}");
+        }
+        for bad in [
+            "shop",
+            "sam/",
+            "/shop",
+            "sam/shop/x",
+            "sam/sh op",
+            "sam/$(id)",
+            "../x",
+            "sam/-rf",
+            "a/b;c",
+        ] {
+            assert!(!is_a_repository(bad), "{bad}");
+        }
+    }
+
+    #[test]
+    fn every_role_has_a_script_that_begins_as_a_script() {
+        for role in Role::ALL {
+            let script = script(role);
+            assert!(script.starts_with("#!/bin/sh\n"), "{}", role.name());
+            assert!(script.len() < 32 * 1024);
+        }
+    }
+}
