@@ -67,6 +67,10 @@ belongs to the whole repository, not to a branch.
   `TMPDIR=$PWD/target/tmp sh scripts/check-start` here before the push.
 - A check that passed is not run again while it and its inputs are the
   same, here or on GitHub: `scripts/ci.sh` remembers it by their content.
+- On a machine with eight processors or more `scripts/ci.sh` runs the
+  checks side by side and shows what each said when all are done: every
+  check in about 11 minutes here, where one at a time took 25. One at a
+  time: `PIPEOS_CI_ONE_AT_A_TIME=1`.
 - A merge into `next` runs the checks the change reaches, once. Every
   check is run on `next` by hand before a release (`gh workflow run ci-next`,
   or `sh scripts/ci.sh --all` here), not every night. A failed

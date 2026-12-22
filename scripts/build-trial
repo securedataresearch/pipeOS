@@ -31,6 +31,9 @@ if [ "${1:-}" = --once ]; then once=yes; shift; fi
 case $# in 1|2) ;; *) echo "usage: scripts/build-trial [--once] OUT [VERSION]" >&2; exit 2 ;; esac
 out=$1
 version=${2:-$(date +%Y.%m)}
+# two checks of one run may ask at the same moment: the second waits for the
+# first, and finds it built
+if [ "$once" = yes ]; then exec 9> "$out.building"; flock 9; fi
 if [ "$once" = yes ] && [ "$(cat "$out/trial-built" 2>/dev/null)" = "$version" ]; then exit 0; fi
 cd "$(dirname "$0")/.."
 here=$PWD
