@@ -855,7 +855,13 @@ fn run_jobs_on_time(settings: &Arc<Settings>) {
                 let _one = membership::one_at_a_time();
                 membership::Cluster::of(state::State::at(&settings.state_dir)).role_of_this_box()
             })
-            .and_then(|role| team::settle(&settings.data_volume, role, &settings.working));
+            .and_then(|role| {
+                let box_name = match name(settings) {
+                    Response::Name { name } => name,
+                    _ => None,
+                };
+                team::settle(&settings.data_volume, role, box_name.as_deref(), &settings.working)
+            });
         match settled {
             Ok(()) => role_said.clear(),
             Err(why) if why != role_said => {

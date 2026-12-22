@@ -173,5 +173,15 @@ replies 1 | grep -q '"nick": "tester", "text": "sent-back the page has no title.
     || { r=no; cat "$one"; cat "$t/prs/piece-1"; cat "$t/data/jobs/team/output" 2>/dev/null; tail -4 "$t/run/log"; }
 row "the tester tries what was offered: it sends it back with the reason, and merges what the builder then offers" "$r"
 
+# ---- the runner: what was merged is served, as the office would open it
+ask role runner; before=$(date +%s)
+within 60 grep -q '"text": "running ' "$one" || true
+took=$(($(date +%s) - before))
+page=$(curl -s --max-time 5 http://127.0.0.1:8080/hours.html) || true
+replies 1 | grep -q '"nick": "runner", "text": "running http://front-desk.local:8080\\n"' && [ "$(echo "$page" | head -n 1)" = '<title>Hours</title>' ] \
+    && [ "$(curl -s -o /dev/null -w '%{http_code}' --max-time 5 http://127.0.0.1:8080/.git/HEAD)" = 404 ] && r=ok \
+    || { r=no; echo "$page"; cat "$one"; cat "$t/data/jobs/team/output" "$t/data/jobs/team/files/app.log" 2>/dev/null; tail -4 "$t/run/log"; }
+row "what was merged is running on the runner's box within a minute, where the office can open it ($took seconds)" "$r"
+
 echo "$((n))/$n rows run"
 exit "$fail"

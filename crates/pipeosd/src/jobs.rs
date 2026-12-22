@@ -95,6 +95,8 @@ struct Plan {
     keys: Vec<String>,
     /// The role in a team whose job this is, if it is one (`team.rs`).
     role: Option<String>,
+    /// For a role's job: what the box is called, which is its address.
+    box_name: Option<String>,
 }
 
 /// How long after it last started a job that is kept running is started
@@ -287,10 +289,23 @@ pub fn role_of(data: &Path, name: &str) -> Option<Option<String>> {
     Some(plan_of(&folder).role)
 }
 
+/// The box's name as a role's job was last told it.
+pub fn box_name_of(data: &Path, name: &str) -> Option<String> {
+    plan_of(&folder_of(data, name).ok()?).box_name
+}
+
 /// Makes a job a role's, kept running with these keys, or no longer.
-pub fn set_role(data: &Path, name: &str, role: Option<&str>, kept: bool, keys: &[String]) -> Result<(), String> {
+pub fn set_role(
+    data: &Path,
+    name: &str,
+    role: Option<&str>,
+    box_name: Option<&str>,
+    kept: bool,
+    keys: &[String],
+) -> Result<(), String> {
     change_plan(data, name, |plan| {
         plan.role = role.map(Into::into);
+        plan.box_name = box_name.map(Into::into);
         plan.kept = kept;
         plan.keys = keys.to_vec();
     })
@@ -775,6 +790,7 @@ pub fn run(
     // a role's job is told which, and where what people asked for is
     if let Some(role) = &plan.role {
         command.env("ROLE", role).env("ASKED", folder.join("asked"));
+        command.env("BOX", plan.box_name.as_deref().unwrap_or("pipeos"));
     }
     // The assistant and the board, when an Owner has turned them on: a job
     // finds each by its name, `claude` and `pipe`.

@@ -390,14 +390,30 @@ runs it (runner). What a role does is still to come; this is who has which.
   a person. A person who replies `sent-back` and a reason sets it going
   again: the team goes by the first word of the last such reply, whoever
   wrote it.
-- The runner has its job, which says that its work is still to come.
+- **Running.** The runner takes a piece that is `merged`, lays out the
+  repository's files as they are now, without their history, and starts
+  them in place of what ran before: the executable file `run` at the top
+  if there is one, which serves on the port in `PORT`, and otherwise the
+  files as a plain website. It replies `running` with the address,
+  `http://NAME.local:8080`. What stops by itself is started again. The
+  builder is told of this, and that the box has Python 3, sqlite and the
+  shell's tools and nothing else. What the program wrote beside its files
+  is gone at the next piece.
+- **The one port.** Port 8080 is open to the office's network while the
+  box is the runner, and closed when it is not (`team.rs`). A job may
+  answer there a connection that somebody else began; it cannot begin one
+  from that port, so this is no way out for a job (`firewall.nft`, `chain
+  output`; tried by hand in network namespaces on 2026-12-21, not in a
+  check). It is plain HTTP: the box's certificate is the dashboard's.
 
 Tested in `scripts/check-team`, "what a person asks for on the coordinator's
 first page is on the board as pieces of work, each naming the repository",
 "the builder writes the first piece and offers it as a pull request, and
 leaves the next until that one is in" and "the tester tries what was
 offered: it sends it back with the reason, and merges what the builder then
-offers", against stand-ins for pipe, Claude Code and GitHub; and in
+offers" and "what was merged is running on the runner's box within a minute,
+where the office can open it", against stand-ins for pipe, Claude Code and
+GitHub; and in
 `scripts/check-cluster`, "one press makes the four boxes a team,
 an Owner gives a box another role, and every box's page says which box has
 which" and "an Owner types a key in once and every box holds it, unreadable

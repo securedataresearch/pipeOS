@@ -15,6 +15,8 @@ use std::fs;
 use std::io;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::sync::{Mutex, PoisonError};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use cluster::Role;
@@ -25,6 +27,9 @@ use crate::working::Working;
 
 /// The job's name.
 pub const JOB: &str = "team";
+
+/// Where the runner serves what the team built, to the office.
+pub const PORT: u16 = 8080;
 
 /// The longest request, and how many are kept.
 const LONGEST: usize = 4000;
@@ -57,7 +62,42 @@ fn asked_folder(data: &Path) -> PathBuf {
 
 /// Makes the box's job agree with its role: there with that role's script
 /// and kept running, or gone.
-pub fn settle(data: &Path, role: Option<Role>, working: &Working) -> Result<(), String> {
+pub fn settle(data: &Path, role: Option<Role>, box_name: Option<&str>, working: &Working) -> Result<(), String> {
+    job(data, role, box_name, working)?;
+    port(role == Some(Role::Runner))
+}
+
+/// Opens the runner's port to the office's network, or closes it: when it
+/// is not as it should be, or not known to be, as after a start.
+fn port(open: bool) -> Result<(), String> {
+    static IS: Mutex<Option<bool>> = Mutex::new(None);
+    let mut is = IS.lock().unwrap_or_else(PoisonError::into_inner);
+    if *is == Some(open) {
+        return Ok(());
+    }
+    let element = format!("{{ {PORT} }}");
+    let change = |word: &str| {
+        Command::new("nft")
+            .args([word, "element", "inet", "pipeos", "tcp_open", &element])
+            .stdin(Stdio::null())
+            .output()
+    };
+    // closing what is closed is not a failure, and nothing is open at a start
+    let done = match change(if open { "add" } else { "delete" }) {
+        Ok(said) if said.status.success() || !open => Ok(()),
+        Ok(said) => Err(String::from_utf8_lossy(&said.stderr).trim().to_string()),
+        Err(e) => Err(e.to_string()),
+    };
+    match done {
+        Ok(()) => {
+            *is = Some(open);
+            Ok(())
+        }
+        Err(why) => Err(format!("port {PORT} was not opened to the office: {why}")),
+    }
+}
+
+fn job(data: &Path, role: Option<Role>, box_name: Option<&str>, working: &Working) -> Result<(), String> {
     let has = jobs::role_of(data, JOB);
     match (role, has.clone()) {
         (None, None | Some(None)) => Ok(()),
@@ -66,7 +106,7 @@ pub fn settle(data: &Path, role: Option<Role>, working: &Working) -> Result<(), 
         }
         (None, Some(Some(_))) => {
             // its run ends first; until it has, this is tried again
-            jobs::set_role(data, JOB, has.flatten().as_deref(), false, &[])?;
+            jobs::set_role(data, JOB, has.flatten().as_deref(), None, false, &[])?;
             jobs::stop(data, JOB)?;
             jobs::remove(data, JOB, working)?;
             eprintln!("pipeosd: this box has no role in the team any more, and its job is removed");
@@ -74,12 +114,13 @@ pub fn settle(data: &Path, role: Option<Role>, working: &Working) -> Result<(), 
         }
         (Some(role), has) => {
             let script = script(role);
-            let same = has.flatten().as_deref() == Some(role.name());
+            let same =
+                has.flatten().as_deref() == Some(role.name()) && jobs::box_name_of(data, JOB).as_deref() == box_name;
             if same && jobs::script(data, JOB).is_ok_and(|kept| kept == script) {
                 return Ok(());
             }
             jobs::set(data, JOB, &script)?;
-            jobs::set_role(data, JOB, Some(role.name()), true, &keys(role))?;
+            jobs::set_role(data, JOB, Some(role.name()), box_name, true, &keys(role))?;
             let user = jobs::user(data, JOB)?;
             jobs::directory(&asked_folder(data), 0, user, 0o750).map_err(|e| e.to_string())?;
             eprintln!("pipeosd: this box is the team's {} now", role.name());

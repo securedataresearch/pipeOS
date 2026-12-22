@@ -63,6 +63,8 @@ $why"
     fi
     prompt="$prompt
 
+How it will be run: on a small machine that has Python 3 with its standard library, sqlite and the usual shell tools, where nothing else can be installed. If the repository has an executable file named run at its top, that is started, and has to serve HTTP on the port that the environment variable PORT names. If it has none, its files are served as a plain website. Keep to whichever is there, and for something new choose the simpler.
+
 Write the code and tests for it, and run them. Do not push, and do not open a pull request: that is done for you when you finish. End with a short paragraph, in plain words, that says what you did."
     said=$(claude -p "$prompt" --permission-mode bypassPermissions 2>&1) || {
         say "the assistant stopped: $(printf '%s\n' "$said" | tail -n 1)"
