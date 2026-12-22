@@ -18,6 +18,7 @@ mod installer;
 mod jobs;
 mod membership;
 mod offers;
+mod remote;
 mod results;
 mod screen;
 mod slots;
@@ -48,6 +49,8 @@ const MAX_CONNECTIONS: usize = 16;
 struct Settings {
     socket: PathBuf,
     allow_uid: u32,
+    /// The user who logs in over ssh, if the image has one (`remote.rs`).
+    manage_uid: Option<u32>,
     sys_root: PathBuf,
     health_limit: Duration,
     state_dir: PathBuf,
@@ -105,6 +108,7 @@ fn parse_args(mut args: impl Iterator<Item = String>) -> Result<Option<Settings>
     let mut socket = PathBuf::from(door::DEFAULT_SOCKET);
     let mut sys_root = PathBuf::from("/sys");
     let mut allow_uid = None;
+    let mut manage_uid = None;
     let mut health_limit = door::HEALTH_LIMIT;
     let mut state_dir = None;
     let mut data_volume = PathBuf::from("/data");
@@ -151,6 +155,13 @@ fn parse_args(mut args: impl Iterator<Item = String>) -> Result<Option<Settings>
                         .map_err(|_| format!("--allow-uid: '{text}' is not a user number"))?,
                 );
             }
+            "--manage-uid" => {
+                let text = value("--manage-uid")?;
+                manage_uid = Some(
+                    text.parse::<u32>()
+                        .map_err(|_| format!("--manage-uid: '{text}' is not a user number"))?,
+                );
+            }
             "--health-limit" => {
                 health_limit = seconds("--health-limit", &value("--health-limit")?)?;
             }
@@ -173,6 +184,7 @@ fn parse_args(mut args: impl Iterator<Item = String>) -> Result<Option<Settings>
         egress_test,
         socket,
         allow_uid,
+        manage_uid,
         sys_root,
         health_limit,
         state_dir: state_dir.unwrap_or_else(|| data_volume.join("state")),
@@ -323,11 +335,45 @@ fn listen(socket: &Path) -> io::Result<UnixListener> {
 }
 
 /// Handles one connection: checks who is asking, reads one request, answers.
+/// What the user who logs in over ssh is refused (`remote.rs`): the box's
+/// own keys and its authority, everything about accounts, passwords and the
+/// recovery code, and what boxes of a cluster say to each other. What is
+/// left is what the command line asks, each of which a button does too.
+fn only_the_pages_ask(request: &Request) -> bool {
+    matches!(
+        request,
+        Request::Identity {}
+            | Request::Certificates {}
+            | Request::SharedAuthority { .. }
+            | Request::TakeAuthority { .. }
+            | Request::MergeMembers { .. }
+            | Request::Join { .. }
+            | Request::TakeKey { .. }
+            | Request::Accounts {}
+            | Request::FirstOwner { .. }
+            | Request::SignIn { .. }
+            | Request::Recover { .. }
+            | Request::NewRecoveryCode {}
+            | Request::RecoveryCodeKept {}
+            | Request::AddAccount { .. }
+            | Request::SetRole { .. }
+            | Request::SetPassword { .. }
+            | Request::RemoveAccount { .. }
+            | Request::CopyOfAccount { .. }
+            | Request::SetCopies { .. }
+            | Request::TakeAccount { .. }
+            | Request::DropAccount { .. }
+            | Request::ShowDigits { .. }
+    )
+}
+
 fn answer(stream: &UnixStream, settings: &Settings) {
     let _ = stream.set_read_timeout(Some(door::TIMEOUT));
     let _ = stream.set_write_timeout(Some(door::TIMEOUT));
+    let mut managing = false;
     match caller::who(stream) {
         Ok((uid, _)) if uid == settings.allow_uid => {}
+        Ok((uid, _)) if settings.manage_uid == Some(uid) => managing = true,
         // pipeosd asking itself, for the health verdict's first check
         Ok((_, pid)) if pid == std::process::id() => {}
         Ok((uid, _)) => {
@@ -340,6 +386,9 @@ fn answer(stream: &UnixStream, settings: &Settings) {
         }
     }
     let response = match door::read_frame(stream).and_then(|line| door::parse_request(&line)) {
+        Ok(request) if managing && only_the_pages_ask(&request) => Response::Refused {
+            reason: "that is asked by the box's own pages only, not over ssh".into(),
+        },
         Ok(request) => carry_out(&request, settings),
         Err(DoorError::Malformed(_)) => Response::Refused {
             reason: "not a request on the list".into(),
@@ -394,6 +443,17 @@ fn carry_out(request: &Request, settings: &Settings) -> Response {
             Err(reason) => Response::Refused { reason },
         },
         Request::Versions {} => updating::versions(settings),
+        Request::Remote {} => Response::Remote {
+            key: remote::key(&settings.state_dir),
+        },
+        Request::SetRemote { key } => {
+            let set = health::data_volume_is_mounted(&places(settings))
+                .and_then(|()| remote::set(&settings.state_dir, key.as_deref()));
+            match set {
+                Ok(key) => Response::Remote { key },
+                Err(reason) => Response::Refused { reason },
+            }
+        }
         Request::Name {} => name(settings),
         Request::SetName { name: new } => {
             match membership::Cluster::of(state::State::at(&settings.state_dir)).name_this_box(new) {
@@ -427,6 +487,11 @@ fn carry_out(request: &Request, settings: &Settings) -> Response {
                     let _one = membership::one_at_a_time();
                     if !membership::Cluster::of(state::State::at(&settings.state_dir)).has_other(from)? {
                         return Err("that box is not in the cluster".into());
+                    }
+                    // the key for ssh comes the same way, and is not a job's
+                    if name == door::REMOTE_SHARED_AS {
+                        let key = value.as_ref().map(door::Secret::text);
+                        return remote::set(&settings.state_dir, key).map(drop);
                     }
                     jobs::set_key(&settings.data_volume, name, value.as_ref().map(door::Secret::text))?;
                     let what = if value.is_some() {
@@ -1046,6 +1111,26 @@ fn name(settings: &Settings) -> Response {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn over_ssh_the_boxs_keys_and_its_accounts_are_refused_and_what_a_button_does_is_not() {
+        for refused in [
+            Request::Identity {},
+            Request::Certificates {},
+            Request::Accounts {},
+            Request::NewRecoveryCode {},
+        ] {
+            assert!(super::only_the_pages_ask(&refused), "{refused:?}");
+        }
+        for done in [
+            Request::Health {},
+            Request::Install {},
+            Request::MakeTeam {},
+            Request::Remote {},
+        ] {
+            assert!(!super::only_the_pages_ask(&done), "{done:?}");
+        }
+    }
+
     use super::*;
 
     fn args(list: &[&str]) -> Result<Option<Settings>, String> {

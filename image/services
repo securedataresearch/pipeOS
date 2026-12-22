@@ -14,6 +14,8 @@ default pipeos-net
 default pipeos-dashboard
 default pipeos-clock
 default pipeos-look
+# does nothing until an Owner has turned ssh on with a key
+default pipeos-remote
 
 # the installer's own runlevel, started in place of default on its stick
 installer pipeosd

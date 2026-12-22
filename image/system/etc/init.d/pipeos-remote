@@ -1,0 +1,48 @@
+#!/sbin/openrc-run
+# ssh, for managing the box from another computer (#440). It runs only when
+# an Owner has turned it on, which keeps one public key in the saved state
+# (crates/pipeosd/src/remote.rs); pipeosd starts this again when that
+# changes. With no key it starts nothing and port 22 stays closed.
+
+description="ssh for the one key an Owner allowed, if there is one"
+
+key=/data/state/remote/key
+host=/data/state/remote/host_key
+pidfile=/run/pipeos/remote/sshd.pid
+
+depend() {
+	need pipeos-net
+	after pipeos-data pipeos-firewall pipeosd
+}
+
+start() {
+	if [ ! -s "$key" ]; then
+		einfo "ssh is off: no Owner has turned it on"
+		return 0
+	fi
+	ebegin "Starting ssh for the key an Owner allowed"
+	# the box's own key: made once, kept beside the Owner's
+	if [ ! -s "$host" ]; then
+		ssh-keygen -q -t ed25519 -N '' -C pipeos -f "$host" || { eend 1; return 1; }
+	fi
+	chmod 0600 "$host"
+	# what sshd reads is root's, and is a copy: nothing on the data volume
+	# is trusted as a file of the system's
+	install -d -m 0755 -o root -g root /run/pipeos/remote
+	install -m 0644 -o root -g root "$key" /run/pipeos/remote/authorized_keys
+	# sshd wants its own empty folder
+	install -d -m 0755 -o root -g root /var/empty
+	nft add element inet pipeos tcp_open '{ 22 }'
+	start-stop-daemon --start --quiet --pidfile "$pidfile" --exec /usr/sbin/sshd -- -f /etc/pipeos/sshd_config
+	eend $?
+}
+
+stop() {
+	[ -f "$pidfile" ] || return 0
+	ebegin "Stopping ssh"
+	start-stop-daemon --stop --quiet --pidfile "$pidfile" --exec /usr/sbin/sshd
+	rc=$?
+	nft delete element inet pipeos tcp_open '{ 22 }' 2>/dev/null
+	rm -f /run/pipeos/remote/authorized_keys
+	eend $rc
+}

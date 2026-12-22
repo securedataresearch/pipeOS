@@ -16,7 +16,8 @@ use door::{Request, Response};
 pub fn takes(command: &str) -> usize {
     match command {
         "schedule" => 4,
-        "set-job" | "dashboard" | "egress" | "egress-lan" | "egress-tls12" | "allow" | "assistant" | "board" => 2,
+        "set-job" | "dashboard" | "egress" | "egress-lan" | "egress-tls12" | "allow" | "assistant" | "board"
+        | "remote" => 2,
         "remove-job" | "name" | "role" | "update" | "upgrade" | "run-job" | "set-clock" | "updates" | "look"
         | "make-stick" | "measure" => 1,
         _ => 0,
@@ -34,6 +35,8 @@ pub fn run(command: &str, socket: &Path, given: Vec<String>, yes: bool) -> Resul
         "hardware" => the_box::hardware(socket),
         "health" => the_box::health(socket),
         "name" => the_box::name(socket, first),
+        "remote" => the_box::remote(socket, first.as_deref(), given.next().as_deref()),
+        "log" => the_box::log(),
         "role" => the_box::role(socket, first.as_deref()),
         "clock" => the_box::clock(socket, &Request::Clock {}),
         "set-clock" => {

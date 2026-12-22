@@ -268,6 +268,15 @@ print(\"page:\", page.status, page.url, \"Name this box\" in page.read().decode(
         ask pipeos.local 192.168.77.2 5353
         ask front-office.local 203.0.113.2 5353
         touch /run/heard-enough; wait "$listener"; cat /run/heard
+        port22() { if theirs nc -z -w 2 192.168.77.1 22 2>/dev/null; then echo open; else echo closed; fi; }
+        echo "ssh, new box: $(su -s /bin/sh pipeos -c "pipeos remote") $(port22)"
+        ssh-keygen -q -t ed25519 -N "" -C office -f /run/their-key
+        su -s /bin/sh pipeos -c "pipeos remote on /run/their-key.pub" | head -n 1 | cut -c1-30
+        over() { who=$1; shift; theirs ssh -i /run/their-key -o BatchMode=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR -o ConnectTimeout=5 "$who@192.168.77.1" "$@" 2>&1 | tr "\n" " "; }
+        echo "ssh, as manage: $(over manage "id -un; pipeos name; pipeos log >/dev/null && echo log")"
+        echo "ssh, as root: $(over root id -un)"
+        su -s /bin/sh pipeos -c "pipeos remote off"
+        echo "ssh, turned off: $(port22)"
         nft delete table inet pipeos
         try "outside, no rules" 203.0.113.1 4430
         card=$(basename "$(readlink -f /sys/class/net/eth0/device)"); driver=$(readlink -f /sys/class/net/eth0/device/driver)
@@ -296,6 +305,11 @@ grep -q '^pipeos.local from 192.168.77.2 port 5353: 192.168.77.1$' "$t/net" \
     && grep -q '^front-office.local from 203.0.113.2 port 5353: $' "$t/net" && r=ok || r=no
 [ "$r" = ok ] || grep '\.local from' "$t/net" || show "$t/net"
 row "the box answers to pipeos.local on the local network, and beside it to a new name without a restart" "$r"
+grep -q '^ssh, new box: off closed$' "$t/net" && grep -q '^on, for the key ssh-ed25519 ' "$t/net" \
+    && grep -q '^ssh, as manage: manage front-office log $' "$t/net" && grep -q '^ssh, as root: root@192.168.77.1: Permission denied' "$t/net" \
+    && grep -q '^ssh, turned off: closed$' "$t/net" && r=ok || r=no
+[ "$r" = ok ] || grep -E '^(ssh|on, for|off)' "$t/net" || show "$t/net"
+row "ssh is closed on a new box; an Owner turns it on with a key, and that key runs pipeos commands as a user who is not root; turned off, it is closed again" "$r"
 grep -q '^page: 200 https://192.168.77.1/setup True$' "$t/net" && grep -q '^the dashboard is: pipeos$' "$t/net" && r=ok || r=no
 [ "$r" = ok ] || grep -E '^(page|the dashboard)' "$t/net" || show "$t/net"
 row "another machine on the network opens the setup page of a new box, served without root" "$r"

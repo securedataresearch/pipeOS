@@ -169,3 +169,49 @@ pub fn fetched(socket: &Path, program: door::Program, word: Option<&str>, from: 
         }
     }
 }
+
+/// `pipeos remote`, `pipeos remote on KEYFILE` and `pipeos remote off`:
+/// whether this box can be managed over ssh, and turning that on for the
+/// one public key in KEYFILE, or off.
+pub fn remote(socket: &Path, word: Option<&str>, file: Option<&str>) -> Done {
+    let failed = |why: String| {
+        eprintln!("pipeos: {why}");
+        ExitCode::FAILURE
+    };
+    let request = match (word, file) {
+        (None, _) => Request::Remote {},
+        (Some("off"), None) => Request::SetRemote { key: None },
+        (Some("on"), Some(file)) => {
+            let key = std::fs::read_to_string(file).map_err(|e| failed(format!("{file}: {e}")))?;
+            Request::SetRemote { key: Some(key) }
+        }
+        _ => {
+            return Err(failed(
+                "remote is followed by nothing, by off, or by on and the file with one public key".into(),
+            ));
+        }
+    };
+    match ask(socket, &request)? {
+        Response::Remote { key: None } => println!("off"),
+        Response::Remote { key: Some(key) } => println!("on, for the key {key}\nlog in as the user manage"),
+        other => return Err(unexpected(other)),
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
+/// Where the dashboard writes what it has to say about itself.
+const DASHBOARD_LOG: &str = "/run/pipeos/dashboard.log";
+
+/// `pipeos log`: the last of what the dashboard wrote about itself. (What
+/// `pipeosd` writes goes to the box's screen.)
+pub fn log() -> Done {
+    let text = std::fs::read_to_string(DASHBOARD_LOG).map_err(|e| {
+        eprintln!("pipeos: {DASHBOARD_LOG}: {e}");
+        ExitCode::FAILURE
+    })?;
+    let lines: Vec<&str> = text.lines().collect();
+    for line in &lines[lines.len().saturating_sub(200)..] {
+        println!("{line}");
+    }
+    Ok(ExitCode::SUCCESS)
+}
