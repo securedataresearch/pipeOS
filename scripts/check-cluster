@@ -268,7 +268,9 @@ row "a box is taken out: the rest have a new authority, and it is by itself agai
 # a fifth box, new, beside the cluster (#428): it listens before it answers
 # to the name, and hears that boxes with an Owner are there
 make_box 5; switch_on 5; r=ok
-within 20 test "$(get 5 /setup)" = 200 || r=no
+# asked until it serves its pages: while it waits for its keys the port closes at once
+set_up() { [ "$(get 5 /setup)" = 200 ]; }
+within 20 set_up || r=no
 last=$(($(date +%s) + 20))
 while [ "$(date +%s)" -lt "$last" ]; do
     case " $(holders) " in *" 10.9.0.15 "*) r=no ;; esac
