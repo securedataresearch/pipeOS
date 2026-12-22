@@ -1,0 +1,24 @@
+#!/bin/sh
+# Every wired port asks the office's router for an address, and goes on
+# asking (#528). It looks again every few seconds and never ends: a card
+# whose port appears after the start (a Mellanox card's did, on an M920q,
+# 2026-12-22), and an adapter plugged in later, are switched on and ask as
+# the others do.
+
+while :; do
+	for port in /sys/class/net/*; do
+		# a real card, and wired
+		[ -e "$port/device" ] && [ ! -e "$port/wireless" ] && [ ! -e "$port/phy80211" ] || continue
+		is=$(cat "$port/ifindex"); port=${port##*/}
+		# a port that went and came back is a new one, switched off: the
+		# program that asked on the old one is still there, and asks nobody
+		if [ "$(cat "/run/port.$port" 2>/dev/null)" != "$is" ]; then
+			start-stop-daemon --stop --quiet --pidfile "/run/udhcpc.$port.pid" 2>/dev/null
+			ip link set "$port" up 2>/dev/null && echo "$is" > "/run/port.$port" || continue
+		fi
+		# (-V "": without it the router is told the program and its version)
+		start-stop-daemon --start --quiet --background --make-pidfile --pidfile "/run/udhcpc.$port.pid" \
+			--exec /sbin/udhcpc -- -f -S -V "" -i "$port" -t 3 -T 3 -A 10
+	done
+	sleep 3
+done

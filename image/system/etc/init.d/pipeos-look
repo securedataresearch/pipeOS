@@ -9,7 +9,7 @@ command=/bin/su
 command_args="-s /bin/sh pipeos -c 'exec /usr/bin/pipeos look --daily'"
 no_new_privs=yes
 supervisor=supervise-daemon
-respawn_delay=60
+respawn_delay=20
 respawn_max=0
 error_log=/dev/console
 
