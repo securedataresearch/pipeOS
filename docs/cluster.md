@@ -372,12 +372,32 @@ runs it (runner). What a role does is still to come; this is who has which.
   should build, and the repository at GitHub. The coordinator has the
   assistant split it into at most five pieces, each a pull request, and
   posts them. An answer of the assistant's that cannot be read as pieces
-  makes one piece of the whole. The builder, tester and runner have their
-  jobs, which say that their work is still to come.
+  makes one piece of the whole.
+- **Building.** The builder takes the oldest piece that is not in yet, and
+  no other until that one is: the next may need it. It fetches the
+  repository, has the assistant write the piece on a branch `piece-N`,
+  commits and sends it, opens a pull request, and replies `offered` with
+  its address. The assistant runs there with no questions asked of anyone
+  (`bypassPermissions`): what holds it is that it is a job, with its own
+  user and the sites an Owner allowed. It has the keys the job was handed,
+  as "What leaves this box" says.
+- **Testing.** The tester takes a piece that is `offered`, has the
+  assistant try it and end on `PASS` or `FAIL:` and a reason. What passes
+  is merged at GitHub, and the reply is `merged`. What fails is
+  `sent-back` with the reason, and the builder writes it again with that
+  in front of it. After three times, or when there is no verdict, or
+  GitHub will not merge, the reply is `could-not`, and the piece waits for
+  a person. A person who replies `sent-back` and a reason sets it going
+  again: the team goes by the first word of the last such reply, whoever
+  wrote it.
+- The runner has its job, which says that its work is still to come.
 
 Tested in `scripts/check-team`, "what a person asks for on the coordinator's
 first page is on the board as pieces of work, each naming the repository",
-against a stand-in for pipe and for Claude Code; and in
+"the builder writes the first piece and offers it as a pull request, and
+leaves the next until that one is in" and "the tester tries what was
+offered: it sends it back with the reason, and merges what the builder then
+offers", against stand-ins for pipe, Claude Code and GitHub; and in
 `scripts/check-cluster`, "one press makes the four boxes a team,
 an Owner gives a box another role, and every box's page says which box has
 which" and "an Owner types a key in once and every box holds it, unreadable

@@ -14,7 +14,7 @@ $asked
 
 Split it into the fewest pieces of work that still make sense, at most 5. Each piece is one pull request that a programmer can write and a tester can try by itself, and they are done in the order you give. A small request is one piece. Say everything a programmer needs who has not read the request. Answer with JSON and nothing else: a list of objects, each with \"title\" (a few words) and \"work\" (what to do, and how to tell that it is done)."
     answer=$(claude -p "$prompt" --bare --tools "" 2>&1) || {
-        say "the assistant did not answer: $(echo "$answer" | tail -n 1)"
+        say "the assistant did not answer: $(printf '%s\n' "$answer" | tail -n 1)"
         sleep 60
         return 1
     }
@@ -48,7 +48,7 @@ pass() {
             n=$((n + 1))
             mark="[$id $n/$many]"
             # there already, from a pass that was cut short
-            if echo "$list" | jq -e --arg mark "$mark" 'any(.threads[]?; .subject | endswith($mark))' >/dev/null; then
+            if printf '%s\n' "$list" | jq -e --arg mark "$mark" 'any(.threads[]?; .subject | endswith($mark))' >/dev/null; then
                 continue
             fi
             title=$(jq -r ".[$((n - 1))].title" "$HOME/plans/$id.json")
