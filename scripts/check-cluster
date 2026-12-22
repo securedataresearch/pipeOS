@@ -233,6 +233,9 @@ row "pipeos measure: one box and then four find the record gaps between the prim
 get 1 /cluster/count -X POST -d below=100000000000 >/dev/null
 halfway() { get 1 /cluster >/dev/null; grep -q 'Every box together' "$t/page" && grep -Eq '>(2[0-9]|3[0-9]|4[0-9]) percent, ' "$t/page"; }
 within 240 halfway && r=ok || r=no
+# the page of a measurement that is running: all four have sieved pieces
+[ "$(shares)" = 4 ] && a=ok || { a=no; grep -o '[^>]*: [0-9]* pieces' "$t/page"; }
+row "every box that is up takes a share of a measurement, and the page shows each box's share as it runs" "$a"
 nice=$(ps -eLo ni,pcpu,comm | awk '$3 == "pipeos" && $2 > 5 { print $1 }' | sort -u)
 [ "$nice" = 19 ] || { r=no; echo "priorities: $nice"; }
 switch_off "$fourth"
