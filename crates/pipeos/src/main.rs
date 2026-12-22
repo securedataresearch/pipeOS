@@ -81,6 +81,16 @@ const USAGE: &str = "usage: pipeos [--socket PATH] COMMAND
               its other half logs in as the user manage, who is not root
   remote off  turn it off
   log         the last of what the dashboard wrote about itself
+  show PATH   what a page of this box says, as words: show /cluster. For
+              whoever looks after the box over ssh, who is taken for an
+              Owner; `pipeos pages` lists the paths
+  press PATH [FIELD=VALUE ...]
+              press a button of a page, with what would be typed into
+              its form: press /team/ask 'text=A page that shows the
+              time' repository=office/site. FIELD=- reads the value from
+              what is piped in, so that a key is in no command line:
+              press /secrets/keep name=GH_TOKEN everywhere=on value=-.
+              Accounts, passwords and claiming a box stay in the browser
   sticks      the USB sticks a new pipeOS stick could be made on
   make-stick STICK
               say what would be erased to make STICK, one of those, a

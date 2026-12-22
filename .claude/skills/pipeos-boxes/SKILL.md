@@ -1,6 +1,6 @@
 ---
 name: pipeos-boxes
-description: Look after Sam's pipeOS W27 boxes from this workstation - see whether each box is up and on which version, read why one is not, and run the box's own commands over ssh once an Owner has turned ssh on. Use for "are the boxes up", "which version is box 3 on", "why is that box silent", "update the boxes", "make the team", "what did the job say". Not for the old version's boxes (that is the pipeos-fleet skill on main).
+description: Look after Sam's pipeOS W27 boxes from this workstation, so that nobody has to open their pages - see whether each box is up and on which version, read why one is not, and over ssh run the box's commands and press any button of its pages (accept boxes, make the team, hand over keys, ask the team). Use for "are the boxes up", "which version is box 3 on", "why is that box silent", "update the boxes", "make the team", "what did the job say". Not for the old version's boxes (that is the pipeos-fleet skill on main).
 ---
 
 # Looking after W27 boxes
@@ -59,15 +59,39 @@ What Sam asks for, and the command:
 | what a job asked to reach | `pipeos asked`, and `pipeos allow JOB SITE` only when Sam said yes to that site |
 | turn ssh off again | `pipeos remote off` |
 
+## Any page, any button
+
+Whatever has no command of its own is done as the pages do it:
+
+    pipeos show PATH                      the page, as words
+    pipeos press PATH FIELD=VALUE ...     one of its buttons
+
+`show` prints each form as `[press PATH`, its fields, `]`: that is what
+`press` takes. `pipeos pages` lists every path. Over ssh you are taken
+for an Owner. `press` ends with "done" when the button did its work, and
+otherwise prints the page, which says why not, and fails.
+
+| Asked | Command |
+|---|---|
+| how is the cluster | `pipeos show /cluster` |
+| accept the boxes that wait | `pipeos show /` gives each one's id and check digits; `pipeos press /cluster/accept ID=on ID=on` once Sam confirmed the digits are on those boxes' screens |
+| make the team | `pipeos press /cluster/team` (every box on the same version first) |
+| hand every box a key | `pipeos press /secrets/keep name=GH_TOKEN everywhere=on value=-` with the key piped in from Sam's file |
+| ask the team | `pipeos press /team/ask 'text=...' repository=owner/name` on the coordinator |
+| what the team's job says | `pipeos show '/jobs/one?job=team'` |
+
 ## Rules
 
 - Update one box at a time, and only to a version Sam shipped. Nothing is
   installed that the version list does not offer.
 - Change nothing by hand underneath the commands. The system is read-only
   and what is changed around it is gone at the next start.
-- Keys and passwords are typed by Sam into the pages. Do not ask for
-  them, and do not put one in a command line or a file.
-- Over ssh the box refuses what only its pages may ask: accounts,
-  passwords, the recovery code, and the box's own keys. That is meant.
+- Keys come from the file Sam named (`~/pipeos-team-keys`) and from
+  nowhere else. A key is piped in (`value=-`), never put in a command
+  line, never printed, never copied to another file. Passwords are Sam's
+  alone: do not ask for one.
+- Over ssh the box refuses what is a person's: claiming a box, signing
+  in, accounts, passwords and the recovery code. That is meant; those are
+  done in a browser.
 - A box whose pages never came up has no ssh either. Read its port 80 and
   ask Sam what its screen says.
