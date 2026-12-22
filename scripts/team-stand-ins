@@ -1,0 +1,93 @@
+# shellcheck shell=sh
+# What is not ours, for the checks of a team of boxes (#578): pipe's board is
+# a folder, Claude Code is a script that answers as the assistant would, and
+# GitHub is a folder of repositories with a file for each pull request. Read
+# with `.` by scripts/check-team and scripts/check-cluster, which have set $s
+# to a folder every user can reach, and have `within`. A role's job finds
+# them by their names in its own bin, before the system's.
+mkdir -p "$s/board" && chmod 0755 "$s" && chmod 0777 "$s/board"
+# ---- the stand-ins. pipe: the board of group 7 is a folder, a thread a file
+cat > "$s/pipe" <<PIPE
+#!/usr/bin/python3 -I
+import json, os, sys
+board, args = "$s/board", sys.argv[1:]
+if os.environ.get("PIPE_RELAY_TOKEN") != "board-key":
+    sys.exit("Error: not signed in")
+if args[:2] == ["-o", "json"]:
+    args = args[2:]
+nick = os.environ.get("ROLE", "someone")
+def ids(): return sorted(int(f[:-5]) for f in os.listdir(board) if f.endswith(".json"))
+def load(n): return json.load(open(f"{board}/{n}.json"))
+def text(): assert args[args.index("-F") + 1] == "-"; return sys.stdin.read()
+def save(n, thread):
+    with open(f"{board}/{n}.new", "w") as f: json.dump(thread, f)
+    os.rename(f"{board}/{n}.new", f"{board}/{n}.json")
+if args == ["cohorts"]:
+    print(json.dumps({"cohorts": [{"id": 7, "name": "team", "owner": "sam", "members": 4, "mine": False}]}))
+elif args[:3] == ["cohorts", "board", "7"] and len(args) == 3:
+    rows = [dict(load(n)["thread"], reply_count=len(load(n)["replies"])) for n in ids()]
+    print(json.dumps({"threads": [{k: r[k] for k in ("id", "subject", "reply_count", "nick")} for r in rows]}))
+elif args[:4] == ["cohorts", "board", "7", "thread"]:
+    print(json.dumps(load(int(args[4]))))
+elif args[:4] == ["cohorts", "board", "7", "post"]:
+    n = max(ids(), default=0) + 1
+    save(n, {"thread": {"id": n, "subject": args[args.index("-s") + 1], "text": text(), "nick": nick}, "replies": []})
+elif args[:4] == ["cohorts", "board", "7", "reply"]:
+    thread = load(int(args[4])); thread["replies"].append({"nick": nick, "text": text()}); save(int(args[4]), thread)
+else:
+    sys.exit(2)
+PIPE
+# Claude Code: asked to split a request, it answers as the assistant does,
+# with a sentence around the list. What it was asked is kept to look at.
+cat > "$s/claude" <<'CLAUDE'
+#!/bin/sh
+[ "$ANTHROPIC_API_KEY" = claude-key ] || { echo "Invalid API key" >&2; exit 1; }
+printf '%s\n' "$@" > "$HOME/claude-was-asked"
+case "$2" in
+*"You are the builder"*)
+    case "$2" in *"sent it back"*) echo '<title>Hours</title>' > hours.html ;; esac
+    echo '<p>Nine to five.</p>' >> hours.html; echo "I added hours.html, which lists the hours." ;;
+*"You are the tester"*)
+    echo "I opened the page."
+    grep -q '<title>' hours.html && echo '**PASS**' || echo 'FAIL: the page has no title.' ;;
+*"Split it"*) echo 'Here are the pieces:
+[{"title": "A page with the opening hours", "work": "Add hours.html that lists the opening hours."},
+ {"title": "Link it from the first page", "work": "Link hours.html from index.html."}]' ;;
+esac
+CLAUDE
+# GitHub: its repositories are folders here, which git is told to use for
+# github.com, and a pull request is a file named for its branch
+mkdir -p "$s/prs" "$s/remote/acme" && chmod 0777 "$s/prs"
+git init -q --bare -b main "$s/remote/acme/site.git"
+git -c user.name=Sam -c user.email=sam@example.com --git-dir "$s/remote/acme/site.git" --work-tree "$s" commit -q --allow-empty -m "The site"
+chmod -R a+rwX "$s/remote"
+cat > "$s/gh" <<GH
+#!/bin/sh
+[ "\$GH_TOKEN" = gh-key ] || { echo "gh: bad credentials" >&2; exit 1; }
+value() { want=\$1; shift; while [ \$# -gt 1 ]; do [ "\$1" = "\$want" ] && { echo "\$2"; return; }; shift; done; }
+case "\$1 \$2" in
+"auth setup-git") ;;
+"pr view") sed -n 1p "$s/prs/\$3" 2>/dev/null || exit 1 ;;
+"pr merge")
+    git --git-dir "$s/remote/\$(value --repo "\$@").git" update-ref refs/heads/main "refs/heads/\$3" && echo merged >> "$s/prs/\$3" ;;
+"pr create")
+    head=\$(value --head "\$@")
+    url=https://github.com/\$(value --repo "\$@")/pull/\$((\$(ls "$s/prs" | wc -l) + 1))
+    printf '%s\n%s\n' "\$url" "\$(value --title "\$@")" > "$s/prs/\$head"
+    echo "\$url" ;;
+*) exit 2 ;;
+esac
+GH
+chmod 0755 "$s/pipe" "$s/claude" "$s/gh"
+
+# stand_in JOB: puts them where the role's job in that folder finds them, and
+# has its run begun again: the first found none and waits a minute
+stand_in() {
+    job=$1
+    within 30 test -d "$job/files" || return 1
+    user=$(stat -c %u "$job/files")
+    mkdir -p "$job/files/bin" && cp "$s/pipe" "$s/claude" "$s/gh" "$job/files/bin/"
+    printf '[url "file://%s/remote/"]\n\tinsteadOf = https://github.com/\n[safe]\n\tdirectory = *\n' "$s" > "$job/files/.gitconfig"
+    chown "$user" "$job/files/.gitconfig"
+    setpriv --reuid "$user" --regid "$user" --clear-groups kill -KILL -1 2>/dev/null || true
+}
