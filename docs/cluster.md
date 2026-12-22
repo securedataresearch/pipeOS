@@ -178,6 +178,12 @@ and the member list itself.
   the browser shows no warning when it moves. Each box's certificate for its
   own name stays signed by its own authority, and that authority's key never
   leaves the box.
+- **How a device comes to trust it**: the page `/trust`, open to anyone and
+  linked from the sign-in and setup pages, gives the authority of the name
+  the browser opened as a file, with the steps for that kind of device. The
+  authority signs for its one name alone and is sent to every browser
+  anyway, so the file gives nothing away. The first visit of a device still
+  warns: only an outside authority could end that.
 - **The authority a device trusts is the cluster's**, made on the first box
   at setup. Its key is handed to each member at join, over the mutual-TLS
   link, and kept in that member's vault. Any member can then sign for a new

@@ -16,6 +16,7 @@ mod leaving;
 mod pages;
 mod routes;
 mod secrets;
+mod trust;
 mod updates;
 
 use std::collections::BTreeMap;
@@ -357,6 +358,10 @@ impl Web {
         }
         if !held(&self.asks).allows(from) {
             return pages::sorry(429, "That was a lot at once. Wait a minute and try again.");
+        }
+        // before there is anyone to sign in: a new box is warned about too
+        if let Some(answer) = self.ours(host).and_then(|host| self.trust(asked, &host)) {
+            return answer;
         }
         let accounts = match self.accounts() {
             Ok(accounts) => accounts,

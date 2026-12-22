@@ -256,7 +256,8 @@ impl Web {
             "People reach it by this name on your network.",
         ) + &self.digits_here()
             + &form("/setup/name", &inside, "Continue")
-            + r#"<p class="hint"><a href="/setup/back">Bring this box back from a backup instead</a></p>"#;
+            + r#"<p class="hint"><a href="/setup/back">Bring this box back from a backup instead</a></p>"#
+            + super::trust::LINK;
         Answer::page(200, alone("Set up this box", Some((1, STEPS)), &body))
     }
 
@@ -336,7 +337,8 @@ impl Web {
             );
         let body = hero(&icon("box", "big"), &self.name_or_default(), text)
             + &form("/sign-in", &(problem(why) + &group("", &fields, "")), "Sign in")
-            + r#"<div class="go"><a class="btn flat" href="/recover">Use the recovery code</a></div>"#;
+            + r#"<div class="go"><a class="btn flat" href="/recover">Use the recovery code</a></div>"#
+            + super::trust::LINK;
         Answer::page(200, alone("Sign in", None, &body))
     }
 

@@ -178,6 +178,18 @@ post sam /sign-in -d 'name=Sam&password=another+good+one' >/dev/null
 [ "$a" != missing ] && grep -qi '^set-cookie: __Host-.*Secure; HttpOnly; SameSite=Strict' "$t/head" && r=ok || r=no
 row "every page has the strict headers, and the cookie is for this address alone" "$r"
 
+# ---- the browser's warning (#428): the box's authority for a name, as a
+# file. A device that trusts it and nothing else opens the box by that name,
+# and not by the other, which has an authority of its own
+names='--resolve pipeos.local:18443:127.0.0.1 --resolve desk.local:18443:127.0.0.1'
+# shellcheck disable=SC2086  # two options
+for name in pipeos desk; do curl -sk $names -o "$t/authority.$name" "https://$name.local:18443/trust/pipeos-authority.crt"; done
+# shellcheck disable=SC2086
+trusting() { curl -s $names --cacert "$t/authority.$1" -o /dev/null -w '%{http_code}' "https://$2.local:18443/sign-in" || true; }
+[ "$(get none /trust)" = 200 ] && grep -q 'Get the file' "$t/page" && [ "$(get none /sign-in)" = 200 ] && grep -q 'href="/trust"' "$t/page" \
+    && [ "$(trusting pipeos pipeos)" = 200 ] && [ "$(trusting desk desk)" = 200 ] && [ "$(trusting pipeos desk)" = 000 ] && r=ok || r=no
+row "someone not signed in is given the file that ends the browser's warning: a device that trusts it opens the box by that name, and by no other" "$r"
+
 # a right password first: the name starts with no wrong ones
 again; i=0; post first /sign-in -d 'name=Sam&password=another+good+one' >/dev/null
 while [ "$i" -lt 6 ]; do post none /sign-in -d 'name=Sam&password=wrong' >/dev/null; i=$((i + 1)); done
