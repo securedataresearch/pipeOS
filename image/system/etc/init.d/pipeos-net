@@ -1,8 +1,8 @@
 #!/sbin/openrc-run
 # Puts the box on the network (#528): every wired port asks the office's
 # router for an address, and goes on asking, so a cable may be plugged in at
-# any time. Nothing waits for an answer: a box with no network starts and
-# works all the same.
+# any time, and so may a port (/usr/libexec/pipeos-ports). Nothing waits for
+# an answer: a box with no network starts and works all the same.
 
 description="Asks for an address on every wired port"
 
@@ -20,21 +20,15 @@ start() {
 		esac
 	done
 	ip link set lo up
-	for port in /sys/class/net/*; do
-		# a real card, and wired
-		[ -e "$port/device" ] && [ ! -e "$port/wireless" ] && [ ! -e "$port/phy80211" ] || continue
-		port=${port##*/}
-		ip link set "$port" up
-		# (-V "": without it the router is told the program and its version)
-		start-stop-daemon --start --background --make-pidfile --pidfile "/run/udhcpc.$port.pid" \
-			--exec /sbin/udhcpc -- -f -S -V "" -i "$port" -t 3 -T 3 -A 10
-	done
+	# the ports there are now, and the ones that appear later
+	start-stop-daemon --start --quiet --background --make-pidfile --pidfile /run/pipeos-ports.pid \
+		--exec /usr/libexec/pipeos-ports
 	eend 0
 }
 
 stop() {
 	ebegin "Leaving the network"
-	for file in /run/udhcpc.*.pid; do
+	for file in /run/pipeos-ports.pid /run/udhcpc.*.pid; do
 		[ -e "$file" ] && start-stop-daemon --stop --quiet --pidfile "$file"
 	done
 	eend 0

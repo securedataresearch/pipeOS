@@ -154,7 +154,7 @@ row "the working set may use 128 MB of memory and the system's memory layer 512 
 # DNS), before and after the box is given one, and writes down everything the
 # box says meanwhile.
 # The last question is asked with the rules gone: it shows that only they
-# kept the outside out.
+# kept the outside out. Last of all the port goes and comes back.
 # The network the cable leads to is as an office's is: a router that says it
 # leads out, and a name server. Neither answers, and all the box sends there
 # is kept (#397): the time server is asked for by itself within seconds, and
@@ -269,11 +269,20 @@ print(\"page:\", page.status, page.url, \"Name this box\" in page.read().decode(
         ask front-office.local 203.0.113.2 5353
         touch /run/heard-enough; wait "$listener"; cat /run/heard
         nft delete table inet pipeos
-        try "outside, no rules" 203.0.113.1 4430' "$img" "$t/net.log" >/dev/null || true
+        try "outside, no rules" 203.0.113.1 4430
+        card=$(basename "$(readlink -f /sys/class/net/eth0/device)"); driver=$(readlink -f /sys/class/net/eth0/device/driver)
+        echo "$card" > "$driver/unbind"; sleep 2; echo "$card" > "$driver/bind"
+        i=0; until [ -n "$(address)" ] || [ "$i" -ge 30 ]; do i=$((i + 1)); sleep 1; done
+        echo "port back, address: $(address)"' "$img" "$t/net.log" >/dev/null || true
 tr -d '\r' < "$t/net.log" > "$t/net"
 grep -q '^cable: out, address: $' "$t/net" && grep -q '^cable: in, address: 10\.0\.2\.' "$t/net" && r=ok || r=no
 [ "$r" = ok ] || show "$t/net"
 row "a wired port asks for an address by itself, and gets one when the cable is plugged in later" "$r"
+# the card is taken from its driver and given back: its port is then a new
+# one, switched off, as the port of a card that is slow to appear is
+grep -q '^port back, address: 10\.0\.2\.' "$t/net" && r=ok || r=no
+[ "$r" = ok ] || show "$t/net"
+row "a port that appears after the start is switched on and gets an address" "$r"
 sed '/^cable: out/q' "$t/net" | grep -q '^pass$' && r=ok || r=no
 row "a box with no network starts and passes its health check" "$r"
 grep -q '^inside, open: answered$' "$t/net" && grep -q '^inside, closed: $' "$t/net" && grep -q '^outside, open: $' "$t/net" \
