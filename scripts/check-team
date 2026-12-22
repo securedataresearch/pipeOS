@@ -89,7 +89,12 @@ cat > "$t/claude" <<'CLAUDE'
 [ "$ANTHROPIC_API_KEY" = claude-key ] || { echo "Invalid API key" >&2; exit 1; }
 printf '%s\n' "$@" > "$HOME/claude-was-asked"
 case "$2" in
-*"You are the builder"*) echo '<p>Nine to five.</p>' > hours.html; echo "I added hours.html, which lists the hours." ;;
+*"You are the builder"*)
+    case "$2" in *"sent it back"*) echo '<title>Hours</title>' > hours.html ;; esac
+    echo '<p>Nine to five.</p>' >> hours.html; echo "I added hours.html, which lists the hours." ;;
+*"You are the tester"*)
+    echo "I opened the page."
+    grep -q '<title>' hours.html && echo '**PASS**' || echo 'FAIL: the page has no title.' ;;
 *"Split it"*) echo 'Here are the pieces:
 [{"title": "A page with the opening hours", "work": "Add hours.html that lists the opening hours."},
  {"title": "Link it from the first page", "work": "Link hours.html from index.html."}]' ;;
@@ -108,6 +113,8 @@ value() { want=\$1; shift; while [ \$# -gt 1 ]; do [ "\$1" = "\$want" ] && { ech
 case "\$1 \$2" in
 "auth setup-git") ;;
 "pr view") sed -n 1p "$t/prs/\$3" 2>/dev/null || exit 1 ;;
+"pr merge")
+    git --git-dir "$t/remote/\$(value --repo "\$@").git" update-ref refs/heads/main "refs/heads/\$3" && echo merged >> "$t/prs/\$3" ;;
 "pr create")
     head=\$(value --head "\$@")
     url=https://github.com/\$(value --repo "\$@")/pull/\$((\$(ls "$t/prs" | wc -l) + 1))
@@ -154,6 +161,17 @@ remote="git --git-dir $t/remote/acme/site.git"
     && [ "$(sed -n 2p "$t/prs/piece-1")" = "A page with the opening hours" ] && [ "$(replies 2)" = '"replies": []}' ] && ! $remote rev-parse -q --verify piece-2 >/dev/null && r=ok \
     || { r=no; echo "$a"; cat "$one"; ls "$t/prs"; $remote branch; cat "$t/data/jobs/team/output" 2>/dev/null; tail -4 "$t/run/log"; }
 row "the builder writes the first piece and offers it as a pull request, and leaves the next until that one is in" "$r"
+
+# ---- the tester: it sends the piece back, the builder writes it again, and
+# then it is merged
+said() { within 90 grep -q "\"text\": \"$1" "$one" || true; }
+ask role tester; said 'sent-back the page has no title'
+ask role builder; said 'offered [^"]*", "nick": "builder", "text": "offered '
+ask role tester; said 'merged https://github.com/acme/site/pull/1\\n\\nI opened the page'
+replies 1 | grep -q '"nick": "tester", "text": "sent-back the page has no title.\\n\\nI opened the page.*"text": "merged https://github.com/acme/site/pull/1' \
+    && [ "$($remote show main:hours.html 2>&1 | head -n 1)" = '<title>Hours</title>' ] && [ "$(sed -n 3p "$t/prs/piece-1")" = merged ] && r=ok \
+    || { r=no; cat "$one"; cat "$t/prs/piece-1"; cat "$t/data/jobs/team/output" 2>/dev/null; tail -4 "$t/run/log"; }
+row "the tester tries what was offered: it sends it back with the reason, and merges what the builder then offers" "$r"
 
 echo "$((n))/$n rows run"
 exit "$fail"
