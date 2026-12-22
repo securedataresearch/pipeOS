@@ -43,6 +43,8 @@ const USAGE: &str = "usage: pipeos [--socket PATH] COMMAND
               no longer
   remove-job NAME
               erase the job NAME, its files and what waits for approval
+  role        what this box does in a team
+  role NAME   give it a role: coordinator, builder, tester, runner, or none
   assistant   whether the assistant is on, and which Claude Code it has
   assistant on [FROM]
               fetch Claude Code from Anthropic, or from the address FROM,

@@ -85,7 +85,18 @@ impl Web {
             ("POST", "/sign-in", _) => self.sign_in(asked),
             ("GET", "/recover", _) => Ok(recover_page("", "")),
             ("POST", "/recover", _) => Ok(self.recover(asked)),
-            ("GET", "/", Some(who)) => Ok(self.home(who, accounts)),
+            ("GET", "/", Some(who)) => Ok(self.home(who, accounts, "")),
+            ("POST", "/team/ask", Some(who)) => {
+                let ask = Request::AskTeam {
+                    text: asked.typed("text").into(),
+                    repository: asked.typed("repository").trim().into(),
+                    by: who.name.clone(),
+                };
+                Ok(match self.ask(&ask) {
+                    Ok(_) => Answer::go_to("/"),
+                    Err(why) => self.home(who, accounts, &why),
+                })
+            }
             ("GET", "/cluster", Some(who)) => Ok(self.cluster(who, "")),
             ("GET", "/cluster/now", Some(who)) => Ok(Answer::page(200, self.cluster_now(who))),
             ("POST", "/cluster/accept", Some(who)) => Ok(self.accept_boxes(who, asked)),
@@ -360,7 +371,46 @@ impl Web {
 
     // ---- the pages of someone signed in
 
-    fn home(&self, who: &Account, accounts: &Accounts) -> Answer {
+    /// On the coordinator's box: the one field a person hands the team its
+    /// work in, and what was asked before.
+    fn team(&self, who: &Account) -> String {
+        let Ok(Response::Team {
+            role: Some(cluster::Role::Coordinator),
+            asked,
+        }) = self.ask(&Request::Team {})
+        else {
+            return String::new();
+        };
+        let before: String = asked
+            .iter()
+            .take(5)
+            .map(|one| {
+                let second = format!("{}, for {}, on {}", one.by, one.repository, moment(one.at));
+                row(&icon("yes", "ok"), &one.text, &second, "")
+            })
+            .collect();
+        let mut body = String::new();
+        if is_owner(who) {
+            let last = asked.first().map_or("", |one| one.repository.as_str());
+            let fields = format!(
+                r#"<li><label class="entry"><span>What should the team build?</span><textarea name="text" rows="3" required maxlength="4000"></textarea></label></li><li><label class="entry"><span>Repository at GitHub</span><input type="text" name="repository" required placeholder="owner/name" value="{}" autocapitalize="none" autocomplete="off" spellcheck="false"></label></li>"#,
+                esc(last)
+            );
+            let hint = "Say it as you would to a colleague. This box splits it into pieces of work, and the other boxes write, test and run them. You can read along on the board.";
+            body += &small_form(
+                "/team/ask",
+                &group("Ask the team", &fields, hint),
+                "Hand it to the team",
+            )
+            .replace(r#"class="btn""#, r#"class="btn main pill""#);
+        }
+        if !before.is_empty() {
+            body += &group("Asked before", &before, "");
+        }
+        body
+    }
+
+    fn home(&self, who: &Account, accounts: &Accounts, why: &str) -> Answer {
         // why is said to an Owner only: it can name files and disks
         let well = self.health().map_err(|why| {
             if is_owner(who) {
@@ -447,7 +497,7 @@ impl Web {
             Ok(()) => ("This box is working", ""),
             Err(why) => ("This box needs you", why.as_str()),
         };
-        let mut body = verdict(&picture(well.is_ok() && !no_backup), title, text);
+        let mut body = problem(why) + &verdict(&picture(well.is_ok() && !no_backup), title, text) + &self.team(who);
         if !needs.is_empty() {
             body += &group("Needs you", &needs, "");
         }

@@ -17,7 +17,8 @@ pub fn takes(command: &str) -> usize {
     match command {
         "schedule" => 4,
         "set-job" | "dashboard" | "egress" | "egress-lan" | "egress-tls12" | "allow" | "assistant" | "board" => 2,
-        "remove-job" | "name" | "update" | "run-job" | "set-clock" | "updates" | "look" | "make-stick" | "measure" => 1,
+        "remove-job" | "name" | "role" | "update" | "run-job" | "set-clock" | "updates" | "look" | "make-stick"
+        | "measure" => 1,
         _ => 0,
     }
 }
@@ -33,6 +34,7 @@ pub fn run(command: &str, socket: &Path, given: Vec<String>, yes: bool) -> Resul
         "hardware" => the_box::hardware(socket),
         "health" => the_box::health(socket),
         "name" => the_box::name(socket, first),
+        "role" => the_box::role(socket, first.as_deref()),
         "clock" => the_box::clock(socket, &Request::Clock {}),
         "set-clock" => {
             let Some(seconds) = first.and_then(|text| text.parse().ok()) else {

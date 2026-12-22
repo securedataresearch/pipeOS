@@ -73,6 +73,29 @@ pub fn name(socket: &Path, new: Option<String>) -> Done {
     }
 }
 
+/// `pipeos role` and `pipeos role NAME`: what this box does in a team, and
+/// giving it a role, or `none`.
+pub fn role(socket: &Path, new: Option<&str>) -> Done {
+    let (id, members) = match ask(socket, &Request::Cluster {})? {
+        Response::Cluster { id, members, .. } => (id, members),
+        other => return Err(unexpected(other)),
+    };
+    let mut role = members.get(&id).and_then(|member| member.role);
+    if let Some(new) = new {
+        role = cluster::Role::named(new);
+        if role.is_none() && new != "none" {
+            eprintln!("pipeos: a role is coordinator, builder, tester, runner or none, not {new}");
+            return Err(ExitCode::FAILURE);
+        }
+        match ask(socket, &Request::GiveRole { id, role })? {
+            Response::Cluster { .. } => {}
+            other => return Err(unexpected(other)),
+        }
+    }
+    println!("{}", role.map_or("none", cluster::Role::name));
+    Ok(ExitCode::SUCCESS)
+}
+
 /// Asks about the clock, or sets it, and says what it says.
 pub fn clock(socket: &Path, request: &Request) -> Done {
     show_clock(ask(socket, request)?)

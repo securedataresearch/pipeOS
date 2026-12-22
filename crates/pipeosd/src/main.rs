@@ -21,6 +21,7 @@ mod offers;
 mod results;
 mod slots;
 mod state;
+mod team;
 mod updating;
 mod watchdog;
 mod when;
@@ -437,6 +438,20 @@ fn carry_out(request: &Request, settings: &Settings) -> Response {
                 Err(reason) => Response::Refused { reason },
             }
         }
+        Request::Team {} | Request::AskTeam { .. } => {
+            let done = close_directories(settings).and_then(|()| match request {
+                Request::AskTeam { text, repository, by } => team::ask(&settings.data_volume, text, repository, by),
+                _ => Ok(()),
+            });
+            let role = jobs::role_of(&settings.data_volume, team::JOB).flatten();
+            match done {
+                Ok(()) => Response::Team {
+                    role: role.and_then(|role| cluster::Role::named(&role)),
+                    asked: team::asked(&settings.data_volume),
+                },
+                Err(reason) => Response::Refused { reason },
+            }
+        }
         Request::Fetched { program } | Request::KeepFetched { program, .. } | Request::RemoveFetched { program } => {
             let done = close_directories(settings).and_then(|()| match request {
                 Request::KeepFetched { version, checksum, .. } => {
@@ -830,8 +845,25 @@ fn run_jobs_on_time(settings: &Arc<Settings>) {
     const AGAIN: Duration = Duration::from_secs(10 * 60);
     let mut said = String::new();
     let failed: Arc<std::sync::Mutex<std::collections::BTreeMap<String, std::time::Instant>>> = Arc::default();
+    let mut role_said = String::new();
     loop {
         thread::sleep(Duration::from_secs(5));
+        // the box's role in a team may have been given on another box
+        let settled = health::data_volume_is_mounted(&places(settings))
+            .and_then(|()| close_directories(settings))
+            .and_then(|()| {
+                let _one = membership::one_at_a_time();
+                membership::Cluster::of(state::State::at(&settings.state_dir)).role_of_this_box()
+            })
+            .and_then(|role| team::settle(&settings.data_volume, role, &settings.working));
+        match settled {
+            Ok(()) => role_said.clear(),
+            Err(why) if why != role_said => {
+                eprintln!("pipeosd: the team's job: {why}");
+                role_said = why;
+            }
+            Err(_) => {}
+        }
         let due = health::data_volume_is_mounted(&places(settings)).and_then(|()| {
             let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
             let (due, ahead) = jobs::due(&settings.data_volume, now.map_or(0, |now| now.as_secs()))?;

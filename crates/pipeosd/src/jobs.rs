@@ -93,6 +93,8 @@ struct Plan {
     kept: bool,
     /// The keys it is handed, by name.
     keys: Vec<String>,
+    /// The role in a team whose job this is, if it is one (`team.rs`).
+    role: Option<String>,
 }
 
 /// How long after it last started a job that is kept running is started
@@ -277,6 +279,31 @@ pub fn set_kept(data: &Path, name: &str, kept: bool, keys: &[String], by: &str) 
         plan.kept = kept;
         plan.keys = keys.to_vec();
     })
+}
+
+/// Whether there is such a job, and then which role's it is, if any.
+pub fn role_of(data: &Path, name: &str) -> Option<Option<String>> {
+    let folder = folder_of(data, name).ok()?;
+    Some(plan_of(&folder).role)
+}
+
+/// Makes a job a role's, kept running with these keys, or no longer.
+pub fn set_role(data: &Path, name: &str, role: Option<&str>, kept: bool, keys: &[String]) -> Result<(), String> {
+    change_plan(data, name, |plan| {
+        plan.role = role.map(Into::into);
+        plan.kept = kept;
+        plan.keys = keys.to_vec();
+    })
+}
+
+/// The user a job runs as.
+pub fn user(data: &Path, name: &str) -> Result<u32, String> {
+    user_of(&folder_of(data, name)?)
+}
+
+/// Ends a job's run, if it is running: every process of its user.
+pub fn stop(data: &Path, name: &str) -> Result<(), String> {
+    stop_all_of(user(data, name)?)
 }
 
 fn key_file(data: &Path, name: &str) -> PathBuf {
@@ -744,6 +771,10 @@ pub fn run(
         .gid(user);
     for (k, v) in proxy.env_vars() {
         command.env(k, v);
+    }
+    // a role's job is told which, and where what people asked for is
+    if let Some(role) = &plan.role {
+        command.env("ROLE", role).env("ASKED", folder.join("asked"));
     }
     // The assistant and the board, when an Owner has turned them on: a job
     // finds each by its name, `claude` and `pipe`.

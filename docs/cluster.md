@@ -355,7 +355,30 @@ runs it (runner). What a role does is still to come; this is who has which.
   not answer is named on the page, and the key is typed in again when it
   is back.
 
-Tested in `scripts/check-cluster`, "one press makes the four boxes a team,
+- **What a role is on its box: a job.** A box that has a role has a job
+  named `team`, which pipeOS writes and the box keeps running
+  (`crates/pipeosd/src/team.rs`, `roles/`). It is a job like any other: its
+  own user, the keys the role needs if the box holds them, and no site
+  until an Owner said yes to it, so its first runs ask for pipe's site and
+  Anthropic's on the job's page. A change made to its script is put back,
+  and it is removed when the role is taken away. A box that has its own
+  job of that name keeps it, and says so in its log.
+- **The board.** The team talks on the board of the group its pipe key
+  belongs to. A piece of work is a thread: its subject ends in a mark,
+  `[REQUEST N/OF]`, its first line names the repository, and each box says
+  in a reply what it did. Nothing else is shared between the boxes for
+  this, so a person reads the whole of it on pipe's site.
+- **Asking.** On the coordinator's first page an Owner types what the team
+  should build, and the repository at GitHub. The coordinator has the
+  assistant split it into at most five pieces, each a pull request, and
+  posts them. An answer of the assistant's that cannot be read as pieces
+  makes one piece of the whole. The builder, tester and runner have their
+  jobs, which say that their work is still to come.
+
+Tested in `scripts/check-team`, "what a person asks for on the coordinator's
+first page is on the board as pieces of work, each naming the repository",
+against a stand-in for pipe and for Claude Code; and in
+`scripts/check-cluster`, "one press makes the four boxes a team,
 an Owner gives a box another role, and every box's page says which box has
 which" and "an Owner types a key in once and every box holds it, unreadable
 on the way; forgotten on one, it is gone from all", and in
