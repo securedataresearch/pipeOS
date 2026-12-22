@@ -52,13 +52,15 @@ belongs to the whole repository, not to a branch.
 - GitHub runs nothing on a pull request (since 2026-12-21: it was most of
   what the runs cost). The run here before the push is the pull request's
   check, and it is merged on that.
-- GitHub runs the same script on `next` after each merge, shared between two
-  builders (`--only check-start` and `--not check-start`), with virtual machines
-  emulated (`PIPEOS_NO_KVM=1`): KVM inside GitHub's own virtual machine
-  twice left a machine's firmware stopped before GRUB (2026-12-12). Its
-  builder is a small machine, and a race only a slow machine loses has
-  failed there after passing here (2026-12-11); to try for one here:
-  `PIPEOS_NO_KVM=1 taskset -c 0 sh scripts/ci.sh --all`.
+- GitHub runs the same script on `next` after each merge, without
+  `scripts/check-start` (`--not check-start`; since 2026-12-21): the run of
+  it here before the push, with KVM, is the one that counts. Started by
+  hand, GitHub runs it too (`--only check-start`, on a second builder), with
+  virtual machines emulated (`PIPEOS_NO_KVM=1`): KVM inside GitHub's own
+  virtual machine twice left a machine's firmware stopped before GRUB
+  (2026-12-12). Its builder is a small machine, about a third as fast as
+  this one, and a limit of a few seconds that only a slow machine reaches
+  has failed there after passing here (2026-12-11, 2026-12-21).
 - `scripts/check-image` and `scripts/check-start` are the slow ones, and a
   change to the programs alone (`crates/`) does not reach them. After a
   change to how `pipeosd` updates, goes back or meets its slots, run

@@ -25,6 +25,11 @@ pub const MAX_FRAME: usize = 256 * 1024;
 /// How long either side waits for the other before giving up.
 pub const TIMEOUT: Duration = Duration::from_secs(5);
 
+/// How long working on a password may take. It is made slow to work out on
+/// purpose, and a slow or busy box needs more than [`TIMEOUT`] for it: one
+/// that did could not be given its first Owner (2026-12-21).
+pub const PASSWORD_LIMIT: Duration = Duration::from_secs(60);
+
 /// How long the health verdict may take. A check that has not finished by
 /// then has failed. Whoever asks for the verdict waits this long and
 /// [`TIMEOUT`] more.
