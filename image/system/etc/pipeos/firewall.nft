@@ -42,6 +42,12 @@ table inet pipeos {
 		# run through to the sites an Owner allowed for its job (#571,
 		# crates/pipeosd/src/egress.rs). The assistant's user the same.
 		meta skuid { 801, 10000-59999 } oif lo ip daddr 127.0.0.1 tcp dport 38000-38099 accept
+		# The one more thing: what the team's runner serves to the office
+		# (#578, crates/pipeosd/src/team.rs). A job may answer on port
+		# 8080 a connection that somebody else began, and cannot begin one
+		# from there. Who may begin one is the rule above, in `input`: the
+		# local network, and only while this box is the runner.
+		meta skuid 10000-59999 tcp sport 8080 ct direction reply accept
 		meta skuid { 801, 10000-59999 } drop
 	}
 }
