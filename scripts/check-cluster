@@ -265,5 +265,16 @@ within 30 alone && [ "$(get "$fourth" /sign-in -X POST -d 'name=Sam&password=fou
     && [ "$(get "$fourth" /users)" = 200 ] && ! grep -q 'Copied here' "$t/page" || { r=no; list "$fourth"; }
 row "a box is taken out: the rest have a new authority, and it is by itself again when it is back, with its Owner" "$r"
 
+# a fifth box, new, beside the cluster (#428): it listens before it answers
+# to the name, and hears that boxes with an Owner are there
+make_box 5; switch_on 5; r=ok
+within 20 test "$(get 5 /setup)" = 200 || r=no
+last=$(($(date +%s) + 20))
+while [ "$(date +%s)" -lt "$last" ]; do
+    case " $(holders) " in *" 10.9.0.15 "*) r=no ;; esac
+done
+[ -n "$(holders)" ] || r=no
+row "a new box that nobody has accepted never answers to pipeos.local while a cluster on the same network does" "$r"
+
 echo "$((n))/$n rows run"
 exit "$fail"
