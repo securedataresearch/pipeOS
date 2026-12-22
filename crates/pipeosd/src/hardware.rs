@@ -13,8 +13,16 @@ const MAX_FACT: usize = 128;
 /// tables under `sys_root` (normally `/sys`).
 pub fn facts(sys_root: &Path) -> Response {
     let dmi = sys_root.join("class/dmi/id");
+    // Lenovo writes its order code ("10RRS0B400") where others write the
+    // name, and the name ("ThinkCentre M920q") where others write a version
+    let lenovo = fact(&dmi.join("sys_vendor")).is_some_and(|maker| maker.eq_ignore_ascii_case("LENOVO"));
+    let name = if lenovo {
+        fact(&dmi.join("product_version"))
+    } else {
+        None
+    };
     Response::HardwareFacts {
-        model: fact(&dmi.join("product_name")),
+        model: name.or_else(|| fact(&dmi.join("product_name"))),
         serial: fact(&dmi.join("product_serial")),
         firmware: fact(&dmi.join("bios_version")),
     }
@@ -105,6 +113,20 @@ mod tests {
         };
         assert!(model.starts_with("A[31mB"));
         assert_eq!(model.len(), MAX_FACT);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_lenovo_is_called_by_its_name_and_not_by_its_order_code() {
+        let root = tree(&[
+            ("sys_vendor", b"LENOVO\n"),
+            ("product_name", b"10RRS0B400\n"),
+            ("product_version", b"ThinkCentre M920q\n"),
+        ]);
+        let Response::HardwareFacts { model, .. } = facts(&root) else {
+            panic!("not the facts");
+        };
+        assert_eq!(model.as_deref(), Some("ThinkCentre M920q"));
         fs::remove_dir_all(root).unwrap();
     }
 }
