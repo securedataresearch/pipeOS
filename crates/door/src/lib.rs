@@ -432,6 +432,10 @@ pub enum Request {
         /// The file, as a whole path.
         file: String,
     },
+    /// Update to the newest version the box's version list offers, from the
+    /// image the asker fetched and left where [`Response::Offer`] says: as
+    /// [`Request::Update`], and only if it is the image the list names.
+    Install {},
     /// What going back would do, for the Owner to see before saying yes:
     /// the version this box ran before, and what would be lost. Nothing is
     /// changed.
@@ -922,6 +926,10 @@ pub enum Response {
         running: String,
         /// The newest version the box may be offered, if one is newer.
         newer: Option<String>,
+        /// How long that version's image is, in bytes.
+        size: Option<u64>,
+        /// The directory a fetched image is left in for [`Request::Install`].
+        incoming: String,
         /// The day the list was signed, such as 2027-03-02.
         signed: Option<String>,
         /// Why nothing can be said about newer versions: there is no list,
@@ -938,7 +946,7 @@ pub enum Response {
         /// Why it cannot be right, if it cannot.
         wrong: Option<String>,
     },
-    /// The answer to [`Request::Update`]: the image is in the slot, the
+    /// The answer to [`Request::Update`] and [`Request::Install`]: the image is in the slot, the
     /// slot will be tried at the next start, and the box is restarting.
     Written {
         /// The slot that now holds it, `a` or `b`.
@@ -1217,6 +1225,7 @@ mod tests {
             Request::GoBackPlan {},
             Request::GoBack {},
             Request::Update { file: "/x".into() },
+            Request::Install {},
             named,
             Request::SetJob {
                 job: "x".into(),

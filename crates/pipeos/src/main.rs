@@ -9,6 +9,7 @@ mod fetched;
 mod install;
 mod look;
 mod measure;
+mod update;
 mod wanted;
 
 use std::path::PathBuf;
@@ -24,6 +25,9 @@ const USAGE: &str = "usage: pipeos [--socket PATH] COMMAND
               signature file, FILE.sig, beside it: check it, write it to
               the slot this box is not running from, read it back, check
               it again, and restart to try it once
+  upgrade [FROM]
+              fetch the newest version the version list offers, from its
+              release or from the address FROM, and update to it
   go-back     say which version this box ran before, and what going back
               to it would lose; nothing is changed
   go-back --yes

@@ -113,6 +113,7 @@ impl Stick {
         &self,
         file: &Path,
         keys: &Keys,
+        listed: Option<&(u64, String)>,
         before_writing: impl FnOnce() -> Result<(), String>,
     ) -> Result<Slot, String> {
         let idle = self.started.slot.other();
@@ -133,6 +134,12 @@ impl Stick {
         signature
             .check(keys, size, &sha512)
             .map_err(|refused| format!("{} is not a signed release: {refused}", file.display()))?;
+        // a version that was withdrawn is still well signed (#382)
+        if listed.is_some_and(|(listed_size, listed_sha512)| {
+            *listed_size != size || !listed_sha512.eq_ignore_ascii_case(&crypto::password::hex(&sha512))
+        }) {
+            return Err(format!("{} is not the image the version list names", file.display()));
+        }
 
         let at = |e: io::Error| format!("slot {} ({}): {e}", idle.letter(), device.display());
         let mut slot = OpenOptions::new().write(true).open(&device).map_err(at)?;
@@ -325,7 +332,7 @@ mod tests {
         let (sys, dev) = machine("idle", &[("sda", "aaaa")], 3 * CHUNK);
         let file = image(&dev, 2 * CHUNK + 777);
         let on_a = stick(&sys, &dev, "aaaa", Slot::A);
-        assert_eq!(on_a.write_idle(&file, &keys(), || Ok(())).unwrap(), Slot::B);
+        assert_eq!(on_a.write_idle(&file, &keys(), None, || Ok(())).unwrap(), Slot::B);
         let written = fs::read(dev.join("sda3")).unwrap();
         let (image, after) = written.split_at(2 * CHUNK + 777);
         assert_eq!(image, fs::read(&file).unwrap());
@@ -339,7 +346,7 @@ mod tests {
         assert_eq!(fs::read(dev.join("sda2")).unwrap(), vec![2; 3 * CHUNK]);
 
         let on_b = stick(&sys, &dev, "aaaa", Slot::B);
-        assert_eq!(on_b.write_idle(&file, &keys(), || Ok(())).unwrap(), Slot::A);
+        assert_eq!(on_b.write_idle(&file, &keys(), None, || Ok(())).unwrap(), Slot::A);
         assert_eq!(
             fs::read(dev.join("sda3")).unwrap(),
             written,
@@ -354,7 +361,7 @@ mod tests {
         let file = image(&dev, 4096);
         let ours = stick(&sys, &dev, "ours", Slot::A);
         assert_eq!(ours.partition(4).unwrap(), dev.join("sdb4"));
-        ours.write_idle(&file, &keys(), || Ok(())).unwrap();
+        ours.write_idle(&file, &keys(), None, || Ok(())).unwrap();
         for number in 1..=4u8 {
             let theirs = fs::read(dev.join(format!("sda{number}"))).unwrap();
             assert_eq!(theirs, vec![number; CHUNK]);
@@ -371,12 +378,17 @@ mod tests {
         fs::write(&not_one, b"some text, not an image").unwrap();
         // and what is done before the first byte is written is not done
         let never = || -> Result<(), String> { panic!("a refused file got as far as being written") };
-        let refused = |file: &Path| on_a.write_idle(file, &keys(), never).unwrap_err();
+        let refused = |file: &Path| on_a.write_idle(file, &keys(), None, never).unwrap_err();
         assert!(refused(&not_one).contains("is not a system image"));
         assert!(refused(&image(&dev, CHUNK + 1)).contains("slot b holds"));
         // an image and its signature that fit only without the signature
         assert!(refused(&image(&dev, CHUNK - 100)).contains("slot b holds"));
         assert!(refused(&dev.join("missing")).contains("cannot be read"));
+
+        // well signed, and not the image the version list names (#376)
+        let other = (4096, "00".repeat(64));
+        let listed = |file: &Path| on_a.write_idle(file, &keys(), Some(&other), never).unwrap_err();
+        assert!(listed(&image(&dev, 4096)).contains("is not the image the version list names"));
 
         // signed by other keys, changed after it was signed, and not signed
         assert!(refused(&image_signed_with(&dev, 4096, 2)).contains("rule 4: the ed25519 signature"));
@@ -389,7 +401,7 @@ mod tests {
 
         let gone = stick(&sys, &dev, "bbbb", Slot::A);
         assert!(
-            gone.write_idle(&image(&dev, 4096), &keys(), || Ok(()))
+            gone.write_idle(&image(&dev, 4096), &keys(), None, || Ok(()))
                 .unwrap_err()
                 .contains("no disk with the ID")
         );

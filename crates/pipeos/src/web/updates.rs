@@ -2,15 +2,104 @@
 //! what became of those that were tried, the way back, and the clock, which
 //! is what makes the version list look out of date when it is wrong.
 
+use std::thread;
+
 use door::{Account, Request, Response, Tried};
 
-use super::Web;
 use super::html::{alone, esc, group, icon, is_owner, picture, problem, row};
 use super::http::Answer;
 use super::pages::{hero, moment, verdict};
+use super::{Web, held};
 use crate::asks::NOT_AN_ANSWER;
+use crate::update::Offered;
+
+/// How far the fetching and writing of a newer version is.
+#[derive(Debug, Default, Clone)]
+pub enum Installing {
+    #[default]
+    Not,
+    /// Asked for; what is fetched is not known yet.
+    Begun,
+    Fetching(Offered),
+    /// Written, and the box restarts into it.
+    Restarting(String),
+    /// Why it did not work, until the page has said so.
+    Failed(String),
+}
+
+const INSTALLS: &str = "The box fetches it and restarts into it, which takes a few minutes. If the new version is not healthy the box goes back to this one by itself.";
 
 impl Web {
+    /// One press: the newest version the box is offered is fetched, checked
+    /// and written by `pipeosd`, and the box restarts into it. It goes on
+    /// when the page is closed.
+    pub(super) fn install(&self) -> Answer {
+        {
+            let mut now = held(&self.installing);
+            if !matches!(*now, Installing::Not | Installing::Failed(_)) {
+                return Answer::go_to("/updates");
+            }
+            *now = Installing::Begun;
+        }
+        let (door, state) = (self.door.clone(), self.installing.clone());
+        let began = thread::Builder::new().spawn(move || {
+            let ask = |request: &Request, limit| door.ask_within(request, limit);
+            let done = crate::update::once(&ask, None, |offered| {
+                *held(&state) = Installing::Fetching(offered.clone());
+            });
+            *held(&state) = match done {
+                Ok(version) => Installing::Restarting(version),
+                Err(why) => Installing::Failed(why),
+            };
+        });
+        if began.is_err() {
+            *held(&self.installing) = Installing::Failed("the box is busy, try again in a moment".into());
+        }
+        Answer::go_to("/updates")
+    }
+
+    /// What the page says while a version is being installed, which it asks
+    /// for again every two seconds.
+    pub(super) fn installing_now(&self) -> Option<String> {
+        let (title, text) = match held(&self.installing).clone() {
+            Installing::Not => return None,
+            Installing::Begun => ("Getting ready".to_string(), INSTALLS.to_string()),
+            Installing::Fetching(offered) => {
+                let have = std::fs::metadata(&offered.file).map_or(0, |about| about.len());
+                if have < offered.size {
+                    let part = have.saturating_mul(100) / offered.size.max(1);
+                    (
+                        format!("Fetching {}", offered.version),
+                        format!("{part} of 100 parts are here. {INSTALLS}"),
+                    )
+                } else {
+                    (
+                        format!("Writing {}", offered.version),
+                        "It is checked, written to the box and read back. Leave the box switched on.".into(),
+                    )
+                }
+            }
+            Installing::Restarting(version) => (
+                format!("Restarting into {version}"),
+                "This page goes on by itself when the box is back, and you sign in again.".into(),
+            ),
+            Installing::Failed(why) => {
+                return Some(
+                    problem(&why) + r#"<div class="go"><a class="btn" href="/updates">Back to Updates</a></div>"#,
+                );
+            }
+        };
+        Some(verdict(&picture(true), &title, &text))
+    }
+
+    /// Fetches the version list now, and not at the daily look.
+    pub(super) fn look_now(&self, who: &Account) -> Result<Answer, String> {
+        match crate::look::fetched(None).and_then(|list| self.ask(&list)) {
+            Ok(_) => Ok(Answer::go_to("/updates")),
+            Err(why) => self.updates(who, &why),
+        }
+    }
+
     pub(super) fn updates(&self, who: &Account, why: &str) -> Result<Answer, String> {
         let Response::Versions {
             running,
@@ -33,6 +122,25 @@ impl Web {
         let Response::Clock { now, wrong, .. } = self.ask(&Request::Clock {})? else {
             return Err(NOT_AN_ANSWER.into());
         };
+        // one that did not work is said once, here
+        let failed = {
+            let mut installing = held(&self.installing);
+            match &*installing {
+                Installing::Failed(why) => {
+                    let why = why.clone();
+                    *installing = Installing::Not;
+                    Some(why)
+                }
+                _ => None,
+            }
+        };
+        let why = failed.as_deref().unwrap_or(why);
+        if let Some(now) = self.installing_now() {
+            let body = format!(
+                r#"<div data-restarts><div class="live" data-live="/updates/now" aria-live="polite">{now}</div></div>"#
+            );
+            return Ok(Answer::page(200, self.page(who, "/updates", "Updates", &body)));
+        }
 
         let rejected = tried.last().filter(|last| !last.kept);
         let (well, title, text) = match (&waiting, rejected, &newer, &unknown) {
@@ -53,8 +161,11 @@ impl Web {
             (None, None, Some(newer), _) => (
                 true,
                 format!("{newer} is ready"),
-                "Nothing is installed by itself. For now an update is installed from a file, with pipeos update."
-                    .into(),
+                if is_owner(who) {
+                    INSTALLS.into()
+                } else {
+                    "Nothing is installed by itself: an Owner installs it here.".into()
+                },
             ),
             (None, None, None, Some(why)) => (
                 true,
@@ -66,11 +177,17 @@ impl Web {
                 "Up to date".into(),
                 format!(
                     "{running} is the newest version, by the list of {}.",
-                    signed.unwrap_or_default()
+                    signed.clone().unwrap_or_default()
                 ),
             ),
         };
         let mut body = problem(why) + &verdict(&picture(well), &title, &text);
+        if let (None, None, Some(newer), true) = (&waiting, rejected, &newer, is_owner(who)) {
+            body += &format!(
+                r#"<form method="post" action="/updates/install" class="form"><div class="go"><button class="btn main pill">Install {}</button></div></form>"#,
+                esc(newer)
+            );
+        }
 
         let mut versions = row(&icon("yes", "ok"), &running, "", r#"<span class="ok">Running</span>"#);
         // what there is to go back to; that there is nothing is no problem
@@ -105,6 +222,21 @@ impl Web {
             icon("clock", "")
         };
         body += &group("The clock", &row(&mark, "The box’s clock", &second, end), "");
+
+        let look = r#"<form method="post" action="/updates/look"><button class="btn">Look now</button></form>"#;
+        let listed = signed.map_or("The box has no list yet".into(), |day| {
+            format!("The box has the list of {day}")
+        });
+        body += &group(
+            "The list of versions",
+            &row(
+                &icon("down", ""),
+                "Looked for once a day",
+                &listed,
+                if is_owner(who) { look } else { "" },
+            ),
+            "",
+        );
         Ok(Answer::page(200, self.page(who, "/updates", "Updates", &body)))
     }
 

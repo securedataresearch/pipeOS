@@ -19,6 +19,23 @@ pub fn update(socket: &Path, file: &str) -> Done {
     }
 }
 
+/// Fetches the newest version the box is offered and updates to it.
+pub fn upgrade(socket: &Path, from: Option<&str>) -> Done {
+    let door = crate::asks::Asks::at(socket);
+    let ask = |request: &Request, limit| door.ask_within(request, limit);
+    let fetching = |offered: &crate::update::Offered| println!("fetching version {}", offered.version);
+    match crate::update::once(&ask, from, fetching) {
+        Ok(version) => {
+            println!("version {version} written and read back; restarting to try it");
+            Ok(ExitCode::SUCCESS)
+        }
+        Err(why) => {
+            eprintln!("pipeos: {why}");
+            Err(ExitCode::FAILURE)
+        }
+    }
+}
+
 /// Only says what going back would do.
 pub fn go_back_plan(socket: &Path) -> Done {
     match ask(socket, &Request::GoBackPlan {})? {
@@ -110,6 +127,7 @@ pub fn updates(socket: &Path, file: Option<String>) -> Done {
             newer,
             signed,
             problem,
+            ..
         } => (running, newer, signed, problem),
         other => return Err(unexpected(other)),
     };

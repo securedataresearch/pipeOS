@@ -123,6 +123,7 @@ pub fn close_directories(data: &Path, state: &Path, dashboard: u32) -> Result<()
     let (office, bin) = (data.join("files"), data.join("bin"));
     let kept = door::Program::ALL.map(|program| crate::fetched::folder(data, program));
     let fetched = door::Program::ALL.map(|program| crate::fetched::incoming(data, program));
+    let image = crate::updating::incoming(data);
     for (dir, owner, group, mode) in [
         (state, 0, 0, 0o700),
         (vault.as_path(), 0, 0, 0o700),
@@ -139,6 +140,10 @@ pub fn close_directories(data: &Path, state: &Path, dashboard: u32) -> Result<()
         (fetched[0].as_path(), dashboard, dashboard, 0o700),
         (kept[1].as_path(), 0, 0, 0o755),
         (fetched[1].as_path(), dashboard, dashboard, 0o700),
+        // a new version's image, fetched by the dashboard's user and read
+        // by root, which checks it (#376)
+        (image.parent().unwrap_or(data), 0, 0, 0o755),
+        (image.as_path(), dashboard, dashboard, 0o700),
     ] {
         directory(dir, owner, group, mode).map_err(|e| format!("{} cannot be closed to others: {e}", dir.display()))?;
     }
@@ -696,10 +701,15 @@ pub struct Ran {
 /// what it leaves behind is found.
 static RUNNING: Mutex<BTreeSet<PathBuf>> = Mutex::new(BTreeSet::new());
 
-/// A job that is running now, if one is.
+/// A job that is running now and that a restart would cut off, if there is
+/// one. A job that is kept running is not one: it is started again when the
+/// box is, and a box with such a job could otherwise never be updated.
 pub fn running() -> Option<String> {
-    let running = RUNNING.lock().unwrap_or_else(PoisonError::into_inner);
-    let name = running.first()?.file_name()?;
+    held_by(&RUNNING.lock().unwrap_or_else(PoisonError::into_inner))
+}
+
+fn held_by(running: &BTreeSet<PathBuf>) -> Option<String> {
+    let name = running.iter().find(|folder| !plan_of(folder).kept)?.file_name()?;
     Some(name.to_string_lossy().into_owned())
 }
 
@@ -1023,6 +1033,24 @@ mod tests {
         assert!(Running::begin(folder).is_none());
         drop(first);
         assert!(Running::begin(folder).is_some());
+    }
+
+    #[test]
+    fn a_job_that_is_kept_running_does_not_hold_a_restart_and_another_does() {
+        let dir = std::env::temp_dir().join(format!("pipeosd-holds-{}", std::process::id()));
+        let (kept, other) = (dir.join("team"), dir.join("report"));
+        fs::create_dir_all(&kept).unwrap();
+        fs::create_dir_all(&other).unwrap();
+        let plan = Plan {
+            kept: true,
+            ..Plan::default()
+        };
+        fs::write(kept.join("plan"), serde_json::to_vec(&plan).unwrap()).unwrap();
+        let mut running = BTreeSet::from([kept]);
+        assert_eq!(held_by(&running), None);
+        running.insert(other);
+        assert_eq!(held_by(&running), Some("report".into()));
+        fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

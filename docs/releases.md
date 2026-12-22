@@ -286,7 +286,8 @@ no root, and uses only tools the build locked
   restarts.
 - `scripts/try-in-vm --stick STICK LOG` starts such a stick under UEFI
   firmware, as a box does. `scripts/check-start` does so for: a settings file
-  of noise; a box updated from a file, which is on the new slot after; and
+  of noise; a box that fetched the version its list offers, which is on the
+  new slot after; and
   a box updated to a version made to panic, which ends on the old slot by
   itself.
 - The stick is not a release file. The bootable installer is (#426):
@@ -329,6 +330,11 @@ list, and `pipeos updates` says whether there is a newer version.
 `version-list.sig`. Each list is a commit, so every one there has been can be
 seen. A box fetches the two files once a day (`pipeos look --daily`, with the
 image's `curl`) and installs nothing.
+
+**Who publishes.** A release is tagged, and put on the list, when Sam says
+"ship it": one tag and one change of the list for each time it is said
+(2026-12-22). Every box that carries the release keys is offered what is on
+the list; a list of its own for the lab's boxes is not built.
 
 **How it is made.** `.github/workflows/version-list.yml` signs the next one
 with `scripts/next-version-list`: on the 1st of each month with the same

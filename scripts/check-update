@@ -204,6 +204,30 @@ updates   none newer, by the list of $today
 " ] && [ "$added" = no ] && grep -q "^{\"format\":1,\"number\":3,\"signed\":\"$today\",\"stale-after\":\"$(day '+90 days')\",\"versions\":\\[\\]}\$" "$t/published/version-list" \
     && r=ok || { r=no; echo "$said"; cat "$t/published/version-list"; }
 row "a release put on the published list is offered to a box that fetches it, one taken off is not, and one that is not well signed cannot be put on" "$r"
+
+# the same from the web (#376): the box fetches the version its list offers
+# and its signature file from where releases are, here a directory. First
+# there is another image there, as long and as well signed: a version that
+# was withdrawn and put back under the same name would be such a one
+next_list add 2027.04 "$t/image"
+# (the place for what is fetched is made by pipeosd, as root)
+mkdir -p "$t/releases/v2027.04" "$t/data/updates/incoming"
+there=$t/releases/v2027.04/pipeos-2027.04.squashfs
+cp "$t/image" "$there"; printf x | dd of="$there" bs=1 seek=1000000 conv=notrunc status=none
+sign "$there" "$ed" "$ml"
+pipeosd=$t/pipeosd-2027.03 fresh a; look
+before=$(sums none)
+ask upgrade "file://$t/releases"
+[ "$rc" != 0 ] && echo "$out" | grep -q 'is not the image the version list names' && [ "$(sums none)" = "$before" ] \
+    && [ ! -e "$t/restarts" ] && a=ok || { a=no; echo "$out"; }
+cp "$t/image" "$there"; cp "$t/image.sig" "$there.sig"
+before=$(sums sdb3)
+ask upgrade "file://$t/releases"
+[ "$a" = ok ] && [ "$rc" = 0 ] && echo "$out" | grep -q '^version 2027.04 written and read back; restarting to try it$' \
+    && cmp -s -n 1000004 "$t/image" "$t/dev/sdb3" && [ "$(sums sdb3)" = "$before" ] && restarted \
+    && [ -z "$(ls "$t/data/updates/incoming")" ] && r=ok || { r=no; echo "$out"; }
+row "upgrade: the version the list offers is fetched and written to the other slot, and the box restarts to try it; an image the list does not name is refused and nothing is written" "$r"
+stop
 unset pipeosd
 
 # the new version has started (#375): the copy says slot b is being tried,

@@ -104,6 +104,8 @@ struct Web {
     sending_each: Mutex<BTreeMap<String, Arc<()>>>,
     /// Held by each file that is on its way here from a browser.
     putting: Arc<()>,
+    /// The newer version that is being fetched and written, if one is.
+    installing: Arc<Mutex<updates::Installing>>,
     /// The questions about jobs' sites that were answered "Not now".
     not_now: Mutex<std::collections::BTreeSet<crate::wanted::Wanted>>,
 }
@@ -130,6 +132,7 @@ pub fn serve(door: &Path, secure: SocketAddr, plain: SocketAddr) -> io::Result<(
         sending: Arc::default(),
         sending_each: Mutex::default(),
         putting: Arc::default(),
+        installing: Arc::default(),
         not_now: Mutex::default(),
     });
     crate::measure::serve(web.boxes.clone(), door_at);

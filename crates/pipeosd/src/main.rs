@@ -370,6 +370,13 @@ fn carry_out(request: &Request, settings: &Settings) -> Response {
             },
             Err(reason) => Response::Refused { reason },
         },
+        Request::Install {} => match updating::install(settings) {
+            Ok((slot, version)) => Response::Written {
+                slot: slot.letter().into(),
+                version,
+            },
+            Err(reason) => Response::Refused { reason },
+        },
         Request::GoBackPlan {} => match updating::go_back_plan(settings) {
             Ok((slot, version, lost)) => Response::GoBackPlan {
                 slot: slot.letter().into(),
@@ -815,9 +822,14 @@ fn bring_back(drive: &str, code: &str, settings: &Settings) -> Result<String, St
 
 fn the_offer(settings: &Settings) -> Response {
     let offer = offers::look(&settings.state_dir, release::Version::built_as());
+    // so that the place for a fetched image is there; a data volume that is
+    // not mounted is the health check's to say
+    let _ = close_directories(settings);
     Response::Offer {
         running: release::Version::built_as_text(),
         newer: offer.newer.map(|version| version.to_string()),
+        size: offer.image.map(|(size, _)| size),
+        incoming: updating::incoming(&settings.data_volume).display().to_string(),
         signed: offer.signed.map(|day| day.to_string()),
         problem: offer.problem,
     }
