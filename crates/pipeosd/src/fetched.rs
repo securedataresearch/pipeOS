@@ -54,14 +54,14 @@ fn is_a_version(text: &str) -> bool {
 /// a BLAKE3.
 enum Sum {
     Sha256(crypto::Sha256),
-    Blake3(crypto::Blake3),
+    Blake3(Box<crypto::Blake3>),
 }
 
 impl Sum {
     fn of(program: Program) -> Self {
         match program {
             Program::Claude => Sum::Sha256(crypto::Sha256::new()),
-            Program::Pipe => Sum::Blake3(crypto::Blake3::new()),
+            Program::Pipe => Sum::Blake3(Box::new(crypto::Blake3::new())),
         }
     }
 
