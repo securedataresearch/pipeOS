@@ -17,10 +17,14 @@ name: ci-next
 # should not have been, and it is done before a release. It ran every night
 # until 2026-12-21, also after days on which nothing was merged.
 #
-# The run is shared between two builders, side by side: one has
-# scripts/check-start, which starts virtual machines and takes longer than
-# every other check together, and one has the rest. Each builds the image
-# for itself. Nothing is checked less.
+# scripts/check-start, which starts the image in virtual machines, is not
+# run after a merge (since 2026-12-21). It is run with KVM, before the push,
+# on the machine a change to the image was written on (CLAUDE.md). Here the
+# machines are emulated at about a third of that speed, each run of it took
+# 20 to 25 minutes, and the one that failed (2026-12-21) had lost to limits
+# of a few seconds, not to a broken image. Started by hand it runs here too,
+# on a builder of its own beside the one with the rest: before a release
+# the image is started on a second machine, and a slow one.
 on:
   push:
     branches: ["next"]
@@ -43,11 +47,7 @@ jobs:
       # one failing does not stop the other: both results are wanted
       fail-fast: false
       matrix:
-        include:
-          - share: start
-            which: --only check-start
-          - share: rest
-            which: --not check-start
+        share: ${{ fromJSON(github.event_name == 'push' && '["rest"]' || '["start", "rest"]') }}
     name: checks (${{ matrix.share }})
     runs-on: ubuntu-latest
     steps:
@@ -86,7 +86,7 @@ jobs:
       # itself a virtual machine, and with KVM inside it the machine's
       # firmware twice stopped before it reached GRUB (#465, #468). Emulated
       # is what the one-CPU run before every push does too (CLAUDE.md).
-      - run: sh scripts/ci.sh ${{ github.event_name == 'push' && '--unchecked' || '--all' }} ${{ matrix.which }}
+      - run: sh scripts/ci.sh ${{ github.event_name == 'push' && '--unchecked' || '--all' }} ${{ matrix.share == 'start' && '--only check-start' || '--not check-start' }}
         env:
           PIPEOS_NO_KVM: "1"
       # kept also when a check failed: those that passed are not run again

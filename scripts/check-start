@@ -249,7 +249,9 @@ else:
     print(f"{name} from {mine} port {port}: {found}")
 END
         ask() { theirs python3 -I /run/ask.py ask "$@"; }
-        sleep 5 # the box looks at its addresses every few seconds
+        # the box looks at its addresses every few seconds: until it has
+        answers() { i=0; until ask "$1" 192.168.77.2 0 | grep -q ": 192.168.77.1\$" || [ "$i" -ge 20 ]; do i=$((i + 1)); sleep 1; done; }
+        answers pipeos.local
         theirs python3 -I -c "
 import ssl, urllib.request
 trusting = ssl._create_unverified_context()
@@ -260,7 +262,7 @@ print(\"page:\", page.status, page.url, \"Name this box\" in page.read().decode(
         until grep -q listening /run/heard; do sleep 1; done
         ask pipeos.local 192.168.77.2 5353
         su -s /bin/sh pipeos -c "pipeos name front-office"
-        sleep 5
+        answers front-office.local
         ask front-office.local 192.168.77.2 5353
         ask front-office.local 192.168.77.2 0
         ask pipeos.local 192.168.77.2 5353
@@ -503,8 +505,9 @@ row "a machine started from the bootable installer makes the stick a running box
 if vm --on "$t/stick" --slot b --run 'site=https://127.0.0.1
         ask() { path=$1; shift; curl -sk -b /run/jar -c /run/jar -H "Origin: $site" "$@" "$site$path"; }
         i=0; until ask /setup | grep -q "Name this box" || [ "$i" -ge 60 ]; do i=$((i + 1)); sleep 1; done
-        ask /setup/name -d name=desk-two; ask /setup/you -d "name=Sam&password=four ordinary words" > /dev/null
+        ask /setup/name -d name=desk-two; ask /setup/you -d "name=Sam&password=four ordinary words" | sed -n "s/.*role=\"alert\">\([^<]*\).*/refused: \1/p"
         echo "clock set: $(ask /updates/clock -o /dev/null -w "%{http_code}" -d "seconds=$(date +%s)")"
+        i=0; until ask /updates | grep -q 2027.03 || [ "$i" -ge 30 ]; do i=$((i + 1)); sleep 2; done
         ask /updates | grep -q 2027.03 && ask /updates/back | grep "Go back to 2027.03?" && ask /updates/back -d version=2027.03 | grep "Going back to 2027.03"' "$next" "$t/b-ask.log" >/dev/null \
     && grep -aq 'Going back to 2027.03' "$t/b-ask.log" && grep -aq '^clock set: 303' "$t/b-ask.log" \
     && boot "$t/stick" "$t/b-try.log" --until 'pipeosd: update: version 2027.03 passed its health check; slot a is now' \

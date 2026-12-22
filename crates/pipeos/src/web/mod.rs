@@ -223,7 +223,14 @@ impl Web {
     }
 
     fn ask(&self, request: &Request) -> Result<Response, String> {
-        self.door.ask(request)
+        let limit = match request {
+            Request::FirstOwner { .. }
+            | Request::AddAccount { .. }
+            | Request::SetPassword { .. }
+            | Request::SignIn { .. } => door::PASSWORD_LIMIT,
+            _ => door::TIMEOUT,
+        };
+        self.door.ask_within(request, limit)
     }
 
     fn accounts(&self) -> Result<Accounts, String> {
