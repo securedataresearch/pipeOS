@@ -114,7 +114,8 @@ pub fn close_directories(data: &Path, state: &Path, dashboard: u32) -> Result<()
     let (vault, certificate, jobs) = (data.join("vault"), data.join("certificate"), data.join("jobs"));
     let results = results::folder(data);
     let (office, bin) = (data.join("files"), data.join("bin"));
-    let (assistant, fetched) = (crate::assistant::folder(data), crate::assistant::incoming(data));
+    let kept = door::Program::ALL.map(|program| crate::fetched::folder(data, program));
+    let fetched = door::Program::ALL.map(|program| crate::fetched::incoming(data, program));
     for (dir, owner, group, mode) in [
         (state, 0, 0, 0o700),
         (vault.as_path(), 0, 0, 0o700),
@@ -125,10 +126,12 @@ pub fn close_directories(data: &Path, state: &Path, dashboard: u32) -> Result<()
         // was deleted (#521)
         (office.as_path(), dashboard, dashboard, 0o755),
         (bin.as_path(), dashboard, dashboard, 0o700),
-        // the assistant's program: fetched by the dashboard's user, kept by
-        // root, run by any job (#578)
-        (assistant.as_path(), 0, 0, 0o755),
-        (fetched.as_path(), dashboard, dashboard, 0o700),
+        // the assistant's program and the board's: fetched by the
+        // dashboard's user, kept by root, run by any job (#578)
+        (kept[0].as_path(), 0, 0, 0o755),
+        (fetched[0].as_path(), dashboard, dashboard, 0o700),
+        (kept[1].as_path(), 0, 0, 0o755),
+        (fetched[1].as_path(), dashboard, dashboard, 0o700),
     ] {
         directory(dir, owner, group, mode).map_err(|e| format!("{} cannot be closed to others: {e}", dir.display()))?;
     }
@@ -742,14 +745,21 @@ pub fn run(
     for (k, v) in proxy.env_vars() {
         command.env(k, v);
     }
-    // The assistant, when an Owner has turned it on: a job finds it by its
-    // name, `claude`. It is told to speak to Anthropic's own site and no
-    // other, so that the one site an Owner is asked about is that one, and
-    // to use the system's search program, as its own is not for Alpine.
-    if crate::assistant::version(data).is_some() {
-        let assistant = crate::assistant::folder(data);
+    // The assistant and the board, when an Owner has turned them on: a job
+    // finds each by its name, `claude` and `pipe`.
+    let on = door::Program::ALL.map(|program| crate::fetched::version(data, program).is_some());
+    if on.contains(&true) {
+        let mut path = String::from("/usr/local/bin:/usr/bin:/bin");
+        for (program, _) in door::Program::ALL.into_iter().zip(on).filter(|(_, on)| *on) {
+            path += &format!(":{}", crate::fetched::folder(data, program).display());
+        }
+        command.env("PATH", path);
+    }
+    // The assistant is told to speak to Anthropic's own site and no other,
+    // so that the one site an Owner is asked about is that one, and to use
+    // the system's search program, as its own is not for Alpine.
+    if on[0] {
         command
-            .env("PATH", format!("/usr/local/bin:/usr/bin:/bin:{}", assistant.display()))
             .env("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "1")
             .env("DISABLE_AUTOUPDATER", "1")
             .env("USE_BUILTIN_RIPGREP", "0");

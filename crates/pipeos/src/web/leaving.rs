@@ -124,21 +124,36 @@ impl Web {
             "",
         );
         let ask = |request: &door::Request, limit| self.door.ask_within(request, limit);
-        let assistant = match crate::assistant::state(&ask) {
-            Ok((Some(version), _)) => group(
-                "The assistant",
-                &row(
-                    &icon("world", ""),
-                    crate::assistant::SITE,
-                    &format!(
-                        "Asked for the assistant's program, Claude Code {version}, when an Owner turns it on. Nothing about this box is sent."
-                    ),
-                    "",
-                ),
-                "A job that runs the assistant gives it what the job was given. It can send that to the sites the job may reach, listed below, and could be tricked into doing so.",
-            ),
+        let fetched = |program: door::Program, title: &str, hint: &str| match crate::fetched::state(&ask, program) {
+            Ok((Some(version), _)) => {
+                let rows: String = crate::fetched::sites(program)
+                    .iter()
+                    .map(|site| {
+                        row(
+                            &icon("world", ""),
+                            site,
+                            &format!(
+                                "Asked for the {}'s program, {} {version}, when an Owner turns it on. Nothing about this box is sent.",
+                                program.folder(),
+                                program.called()
+                            ),
+                            "",
+                        )
+                    })
+                    .collect();
+                group(title, &rows, hint)
+            }
             _ => String::new(),
         };
+        let assistant = fetched(
+            door::Program::Claude,
+            "The assistant",
+            "A job that runs the assistant gives it what the job was given. It can send that to the sites the job may reach, listed below, and could be tricked into doing so.",
+        ) + &fetched(
+            door::Program::Pipe,
+            "The board",
+            "What a job posts on the board goes to pipe's servers, and only if an Owner allowed the job to reach them: they are among the job's sites below.",
+        );
         let body = group(
             "This box",
             &own,

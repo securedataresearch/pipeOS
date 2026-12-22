@@ -5,7 +5,7 @@
 
 mod announce;
 mod asks;
-mod assistant;
+mod fetched;
 mod install;
 mod look;
 mod measure;
@@ -48,6 +48,12 @@ const USAGE: &str = "usage: pipeos [--socket PATH] COMMAND
               fetch Claude Code from Anthropic, or from the address FROM,
               and keep it if it is what Anthropic published
   assistant off
+              remove it from this box
+  board       whether the board is on, and which pipe it has
+  board on [FROM]
+              fetch pipe from its own site, or from the address FROM, and
+              keep it if it is what pipe published
+  board off
               remove it from this box
   asked       what jobs asked to reach when they last ran and were refused,
               a line each, such as: report wants to reach api.example.com

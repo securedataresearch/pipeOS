@@ -1,7 +1,7 @@
 //! The keys the box holds for jobs (#521, #578): an Owner types one in, and
 //! it is never shown again. It can be replaced and forgotten.
 
-use door::{Account, Request, Response, Secret};
+use door::{Account, Program, Request, Response, Secret};
 
 use super::Web;
 use super::html::{esc, group, icon, problem, row};
@@ -20,40 +20,52 @@ impl Web {
         let held = self.keys_held(&Request::Keys {})?;
         let mut body = problem(why);
         let ask = |request: &Request, limit| self.door.ask_within(request, limit);
-        let (version, _) = crate::assistant::state(&ask)?;
         let press = |to: &str, more: &str, button: &str| {
             format!(r#"<form method="post" action="{to}"{more}><button class="btn main">{button}</button></form>"#)
         };
-        let assistant = match &version {
-            Some(version) => {
-                row(
-                    &icon("yes", "ok"),
-                    "The assistant is on",
-                    &format!("Claude Code {version}, fetched from Anthropic"),
-                    &press("/secrets/assistant", "", "Get the newest"),
-                ) + &row(
+        for program in Program::ALL {
+            let (version, _) = crate::fetched::state(&ask, program)?;
+            let (what, called) = (program.folder(), program.called());
+            let to = format!("/secrets/{what}");
+            let rows = match &version {
+                Some(version) => {
+                    row(
+                        &icon("yes", "ok"),
+                        &format!("The {what} is on"),
+                        &format!("{called} {version}, fetched from {}", program.by()),
+                        &press(&to, "", "Get the newest"),
+                    ) + &row(
+                        &icon("no", ""),
+                        "Turn it off",
+                        "",
+                        &press(
+                            &format!("{to}/off"),
+                            &format!(
+                                r#" data-sure="Turn the {what} off?" data-lost="Its program is removed from this box. Jobs that use it stop working until it is on again.""#
+                            ),
+                            "Turn off",
+                        ),
+                    )
+                }
+                None => row(
                     &icon("no", ""),
-                    "Turn it off",
+                    &format!("The {what} is off"),
                     "",
-                    &press(
-                        "/secrets/assistant/off",
-                        r#" data-sure="Turn the assistant off?" data-lost="Its program is removed from this box. Jobs that use it stop working until it is on again.""#,
-                        "Turn off",
-                    ),
-                )
-            }
-            None => row(
-                &icon("no", ""),
-                "The assistant is off",
-                "",
-                &press("/secrets/assistant", "", "Turn the assistant on"),
-            ),
-        };
-        body += &group(
-            "The assistant",
-            &assistant,
-            "Turning it on fetches Claude Code from Anthropic, about 300 MB. This page waits while it does. It needs the Claude key below.",
-        );
+                    &press(&to, "", &format!("Turn the {what} on")),
+                ),
+            };
+            let (title, hint) = match program {
+                Program::Claude => (
+                    "The assistant",
+                    "Turning it on fetches Claude Code from Anthropic, about 300 MB. This page waits while it does. It needs the Claude key below.",
+                ),
+                Program::Pipe => (
+                    "The board",
+                    "Where the boxes of a team talk to each other, and you can read along. Turning it on fetches pipe from pipe.online, about 20 MB. It needs the pipe key below.",
+                ),
+            };
+            body += &group(title, &rows, hint);
+        }
         let together = self.boxes.in_a_cluster();
         let everywhere = if together {
             r#"<label class="quiet"><input type="checkbox" name="everywhere" checked> On every box of the cluster</label>"#
@@ -88,12 +100,12 @@ impl Web {
         Ok(Answer::page(200, self.page(who, "/secrets", "Secrets", &body)))
     }
 
-    pub(super) fn assistant(&self, who: &Account, on: bool) -> Result<Answer, String> {
+    pub(super) fn fetch(&self, who: &Account, program: Program, on: bool) -> Result<Answer, String> {
         let ask = |request: &Request, limit| self.door.ask_within(request, limit);
         let done = if on {
-            crate::assistant::turn_on(&ask, None).map(|_| ())
+            crate::fetched::turn_on(&ask, program, None).map(|_| ())
         } else {
-            crate::assistant::turn_off(&ask)
+            crate::fetched::turn_off(&ask, program)
         };
         match done {
             Ok(()) => Ok(Answer::go_to("/secrets")),

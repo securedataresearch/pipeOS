@@ -118,21 +118,22 @@ pub fn write_out(socket: &Path) -> Done {
 }
 
 /// `pipeos assistant`, `pipeos assistant on [FROM]` and `pipeos assistant
-/// off`: whether the box has the assistant's program, fetching it, and
-/// removing it.
-pub fn assistant(socket: &Path, word: Option<&str>, from: Option<&str>) -> Done {
+/// off`, and the same for `pipeos board`: whether the box has the program,
+/// fetching it, and removing it.
+pub fn fetched(socket: &Path, program: door::Program, word: Option<&str>, from: Option<&str>) -> Done {
     let door = crate::asks::Asks::at(socket);
     let ask = |request: &door::Request, limit| door.ask_within(request, limit);
+    let (what, called) = (program.folder(), program.called());
     let done = match word {
-        None => crate::assistant::state(&ask).map(|(version, _)| match version {
-            Some(version) => format!("the assistant is on: Claude Code {version}"),
-            None => "the assistant is off".into(),
+        None => crate::fetched::state(&ask, program).map(|(version, _)| match version {
+            Some(version) => format!("the {what} is on: {called} {version}"),
+            None => format!("the {what} is off"),
         }),
         Some("on") => {
-            crate::assistant::turn_on(&ask, from).map(|version| format!("the assistant is on: Claude Code {version}"))
+            crate::fetched::turn_on(&ask, program, from).map(|version| format!("the {what} is on: {called} {version}"))
         }
-        Some("off") => crate::assistant::turn_off(&ask).map(|()| "the assistant is off".into()),
-        Some(other) => Err(format!("assistant is followed by on or off, not {other}")),
+        Some("off") => crate::fetched::turn_off(&ask, program).map(|()| format!("the {what} is off")),
+        Some(other) => Err(format!("{what} is followed by on or off, not {other}")),
     };
     match done {
         Ok(said) => {

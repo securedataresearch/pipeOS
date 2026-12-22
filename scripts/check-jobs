@@ -213,5 +213,24 @@ ask assistant; f=$out
     && [ -z "$(ls "$kept/incoming")" ] && web Ada /leaving | grep -q 'downloads.claude.ai' && r=ok || { r=no; echo "$a|$b|$c|$d|$e|$f"; ls -la "$kept"; }
 row "an Owner turns the assistant on: the box fetches its program, a job runs it by name with the key it was handed, and one that is not what Anthropic published is refused and changes nothing" "$r"
 
+# ---- the board's program, pipe, fetched the same way (#578). pipe's site
+# says which version is the newest and gives its BLAKE3; this is the one of
+# the stand-in below, worked out with pipe's own published digests as the
+# measure of the code that checks it
+printf '%s\n' '#!/bin/sh' 'echo "pipe 0.9.1, token $PIPE_RELAY_TOKEN"' > "$there/pipe-linux-x86_64-musl"
+echo '{"latest":"0.9.1","blake3":{"linux-x86_64-musl":"8ef0e70fc2a78a0a1ab28fe639e0dd66f4ba06e6a8f2730b0b30314267821def"}}' > "$there/version"
+ask board; a=$out
+ask board on http://127.0.0.1:18099; b=$out
+web sam /secrets/keep -d name=PIPE_RELAY_TOKEN -d value=for-the-board >/dev/null
+web sam /jobs/save -d new=yes -d job=posts --data-urlencode 'script=#!/bin/sh
+pipe
+claude' -d time=06:00 -d zone=UTC >/dev/null
+web sam /jobs/kept -d job=posts -d PIPE_RELAY_TOKEN=on >/dev/null
+ask run-job posts; c=$(echo "$out" | grep '^pipe\|^claude' | tr '\n' '|')
+d=$(stat -c %U:%a "$t/data/board/pipe-0.9.1")
+[ "$a" = "the board is off" ] && [ "$b" = "the board is on: pipe 0.9.1" ] && [ "$c" = "pipe 0.9.1, token for-the-board|claude 1.2.3, key , others 1|" ] && [ "$d" = root:755 ] \
+    && web Ada /leaving | grep -q 'release.pipeterminal.com' && web sam /secrets | grep -q 'The board is on' && r=ok || { r=no; echo "$a|$b|$c|$d"; ls -la "$t/data/board"; }
+row "an Owner turns the board on: the box fetches pipe, keeps it if it is what pipe published, and a job runs it by name beside the assistant" "$r"
+
 echo "$((n))/$n rows run"
 exit "$fail"

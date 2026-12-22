@@ -227,6 +227,58 @@ pub struct Job {
     pub keys: Vec<String>,
 }
 
+/// A program the box fetches for itself when an Owner turns it on, since
+/// pipeOS ships neither (#578).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Program {
+    /// The assistant: Claude Code, from Anthropic.
+    Claude,
+    /// The board the boxes of a team talk on: pipe.
+    Pipe,
+}
+
+impl Program {
+    /// Both.
+    pub const ALL: [Program; 2] = [Program::Claude, Program::Pipe];
+
+    /// The name a job runs it by.
+    #[must_use]
+    pub fn file(self) -> &'static str {
+        match self {
+            Program::Claude => "claude",
+            Program::Pipe => "pipe",
+        }
+    }
+
+    /// Its folder on the data volume, and what a person turns on.
+    #[must_use]
+    pub fn folder(self) -> &'static str {
+        match self {
+            Program::Claude => "assistant",
+            Program::Pipe => "board",
+        }
+    }
+
+    /// The program's own name.
+    #[must_use]
+    pub fn called(self) -> &'static str {
+        match self {
+            Program::Claude => "Claude Code",
+            Program::Pipe => "pipe",
+        }
+    }
+
+    /// Who publishes it.
+    #[must_use]
+    pub fn by(self) -> &'static str {
+        match self {
+            Program::Claude => "Anthropic",
+            Program::Pipe => "pipe",
+        }
+    }
+}
+
 /// The keys a box can hold for jobs: the name a program looks for, and what
 /// people call it. A fixed list, so that no name can be one that changes
 /// how a program runs, such as `PATH` (#521).
@@ -442,18 +494,28 @@ pub enum Request {
         /// The key.
         value: Option<Secret>,
     },
-    /// Whether the box has the assistant's program, and which version.
-    Assistant {},
+    /// Whether the box has a program it fetches for itself, and which
+    /// version.
+    Fetched {
+        /// Which program.
+        program: Program,
+    },
     /// Take in the program that was fetched and left where
-    /// [`Response::Assistant`] says, if it has this checksum.
-    KeepAssistant {
-        /// Its version, as Anthropic names it.
+    /// [`Response::Fetched`] says, if it has this checksum.
+    KeepFetched {
+        /// Which program.
+        program: Program,
+        /// Its version, as its publisher names it.
         version: String,
-        /// The SHA-256 Anthropic gives for it, in hexadecimal.
+        /// The digest its publisher gives for it, in hexadecimal: SHA-256
+        /// for Claude Code, BLAKE3 for pipe.
         checksum: String,
     },
-    /// Turn the assistant off: its program is removed.
-    RemoveAssistant {},
+    /// Turn it off: the program is removed.
+    RemoveFetched {
+        /// Which program.
+        program: Program,
+    },
     /// Set the sites a job may reach, and how much it may send and receive in a run.
     SetEgress {
         /// The job.
@@ -788,11 +850,10 @@ pub enum Response {
         /// The names of the keys the box holds.
         held: Vec<String>,
     },
-    /// The answer to [`Request::Assistant`], [`Request::KeepAssistant`] and
-    /// [`Request::RemoveAssistant`].
-    Assistant {
-        /// The version of the program the box has; none when the assistant
-        /// is off.
+    /// The answer to [`Request::Fetched`], [`Request::KeepFetched`] and
+    /// [`Request::RemoveFetched`].
+    Fetched {
+        /// The version of the program the box has; none when it is off.
         version: Option<String>,
         /// The folder where a fetched program is left to be taken in.
         incoming: String,
@@ -1168,12 +1229,15 @@ mod tests {
                 role: Some(cluster::Role::Tester),
             },
             Request::MakeTeam {},
-            Request::Assistant {},
-            Request::KeepAssistant {
-                version: "2.1.354".into(),
+            Request::Fetched {
+                program: Program::Claude,
+            },
+            Request::KeepFetched {
+                program: Program::Pipe,
+                version: "1.2.3".into(),
                 checksum: "00".into(),
             },
-            Request::RemoveAssistant {},
+            Request::RemoveFetched { program: Program::Pipe },
             Request::Backup {},
             Request::BackUp { drive: "sdb-9".into() },
             Request::BringBack {
