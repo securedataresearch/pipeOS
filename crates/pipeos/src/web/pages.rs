@@ -260,7 +260,8 @@ impl Web {
         ) + &self.digits_here()
             + &form("/setup/name", &inside, "Continue")
             + r#"<p class="hint"><a href="/setup/back">Bring this box back from a backup instead</a></p>"#
-            + super::trust::LINK;
+            + super::trust::LINK
+            + &super::starting::which(super::starting::serial(&self.door).as_deref());
         Answer::page(200, alone("Set up this box", Some((1, STEPS)), &body))
     }
 

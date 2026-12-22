@@ -34,6 +34,7 @@ pub const TABLE: &[(&str, &str, Who)] = &[
     ("GET", "/setup/back", Anyone),
     ("POST", "/setup/back", Anyone),
     // the authority every browser is sent anyway, as a file (#428)
+    ("GET", "/ready", Anyone),
     ("GET", "/trust", Anyone),
     ("GET", "/trust/pipeos-authority.crt", Anyone),
     ("GET", "/sign-in", Anyone),

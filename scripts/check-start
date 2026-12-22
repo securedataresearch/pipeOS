@@ -374,7 +374,9 @@ END
         i=0; until [ "$(date +%s)" -ge 1930000000 ] || [ "$i" -ge 60 ]; do i=$((i + 1)); sleep 1; done
         sleep 1; echo "by the server:"; as pipeos clock
         rc-service pipeosd stop >/dev/null 2>&1; echo "saved: $(cat /data/state/clock-set)"' "$img" "$t/clock.log" >/dev/null || true
-tr -d '\r' < "$t/clock.log" | grep -v '^\[' > "$t/clock"
+# without what the kernel says, and what pipeosd says on the screen when the
+# dashboard has its certificates, which is whenever that is
+tr -d '\r' < "$t/clock.log" | grep -v -e '^\[' -e '^pipeos: this box is ' > "$t/clock"
 after() { grep -F -x -A "$2" "$1" "$t/clock" | tail -n +2; } # the N lines after this one
 sed '/^by hand:/q' "$t/clock" | grep -q '^pass$' && sed '/^by hand:/q' "$t/clock" | grep -q '^clock     2020-01-01 00:0. UTC, never set$' \
     && sed '/^by hand:/q' "$t/clock" | grep -q '^clock     wrong: it is before this version' && r=ok || r=no
