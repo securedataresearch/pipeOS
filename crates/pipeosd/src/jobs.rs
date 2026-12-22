@@ -67,10 +67,13 @@ const MOST_HOSTS: usize = 20;
 const LONGEST_SITES: usize = 1000;
 
 /// How much of what a run did on the network is in the list of jobs: the
-/// site it sent most to, by name, and the first of its refusals. All of it
-/// is in the job's history, and beside its results.
+/// site it sent most to, by name, and the first of its refusals. Of the
+/// last run it is the first four: the first page asks an Owner about each,
+/// and a role in a team needs that many sites before it can do anything
+/// (#578). All of it is in the job's history, and beside its results.
 const SITES_SHOWN: usize = 1;
 const REFUSALS_SHOWN: usize = 1;
+const LAST_REFUSALS_SHOWN: usize = 4;
 const NAME_SHOWN: usize = 40;
 const MIN_EGRESS_BYTES: u64 = 1024;
 const MAX_EGRESS_BYTES: u64 = 500 * 1024 * 1024;
@@ -463,7 +466,11 @@ pub fn list(data: &Path, working: &Working) -> Result<Vec<Job>, String> {
             _ => None,
         };
         let runs = working.last_of_history(&name, RUNS_SHOWN);
-        let runs = runs.iter().filter_map(|line| run_of(line, zone.as_ref())).collect();
+        let refusals = |at| if at == 0 { LAST_REFUSALS_SHOWN } else { REFUSALS_SHOWN };
+        let runs = runs.iter().enumerate();
+        let runs = runs
+            .filter_map(|(at, line)| run_of(line, zone.as_ref(), refusals(at)))
+            .collect();
         let running = RUNNING.lock().unwrap_or_else(PoisonError::into_inner).contains(&folder);
         Job {
             name,
@@ -496,7 +503,7 @@ struct Kept {
 }
 
 /// One line of a history.
-fn run_of(line: &str, zone: Option<&when::Zone>) -> Option<JobRun> {
+fn run_of(line: &str, zone: Option<&when::Zone>, refusals: usize) -> Option<JobRun> {
     let line: Kept = serde_json::from_str(line).ok()?;
     let started = line.started;
     let at = match zone {
@@ -520,13 +527,13 @@ fn run_of(line: &str, zone: Option<&when::Zone>) -> Option<JobRun> {
         at,
         seconds: line.seconds,
         problem,
-        network: shown(line.network),
+        network: shown(line.network, refusals),
     })
 }
 
 /// What a run did on the network, short enough for the list of jobs:
 /// nothing sent is left out of the sums, but most sites lose their names.
-fn shown(mut network: EgressSummary) -> EgressSummary {
+fn shown(mut network: EgressSummary, refusals: usize) -> EgressSummary {
     let cut = |name: &str| name.chars().take(NAME_SHOWN).collect::<String>();
     network.allowed.sort_by_key(|site| std::cmp::Reverse(site.bytes_sent));
     let rest = network.allowed.split_off(SITES_SHOWN.min(network.allowed.len()));
@@ -542,8 +549,8 @@ fn shown(mut network: EgressSummary) -> EgressSummary {
             bytes_received: sum(|site| site.bytes_received),
         });
     }
-    let more = network.blocked.len().saturating_sub(REFUSALS_SHOWN);
-    network.blocked.truncate(REFUSALS_SHOWN);
+    let more = network.blocked.len().saturating_sub(refusals);
+    network.blocked.truncate(refusals);
     for refused in &mut network.blocked {
         *refused = cut(refused);
     }
@@ -985,12 +992,15 @@ mod tests {
             allowed: (0..20).map(site).collect(),
             blocked: (0..20).map(|n| format!("{n}{}", "\"".repeat(100))).collect(),
         };
-        let network = shown(most);
+        let last = serde_json::to_string(&shown(most.clone(), LAST_REFUSALS_SHOWN))
+            .unwrap()
+            .len();
+        let network = shown(most, REFUSALS_SHOWN);
         assert_eq!(network.allowed.len(), SITES_SHOWN + 1);
         assert_eq!(network.allowed[SITES_SHOWN].host, "19 other sites");
         assert_eq!(network.blocked.last().unwrap(), "and 19 more");
         let run = serde_json::to_string(&network).unwrap().len();
-        let all = MOST_JOBS * (RUNS_SHOWN * run + LONGEST_SITES + MOST_HOSTS * 3);
+        let all = MOST_JOBS * ((RUNS_SHOWN - 1) * run + last + LONGEST_SITES + MOST_HOSTS * 3);
         // with room for what an answer could hold before, which was all of it
         assert!(all + 64 * 1024 < door::MAX_FRAME, "{all}");
     }
@@ -1000,7 +1010,7 @@ mod tests {
         let line = r#"{"code":2,"problem":null,"seconds":3,"started":86400}"#;
         let kept: Kept = serde_json::from_str(line).unwrap();
         assert_eq!(serde_json::to_string(&kept).unwrap(), line);
-        let run = run_of(line, None).unwrap();
+        let run = run_of(line, None, REFUSALS_SHOWN).unwrap();
         assert_eq!((run.seconds, run.problem.as_deref()), (3, Some("it ended with 2")));
         assert!(run.at.ends_with("00:00 UTC"), "{}", run.at);
     }

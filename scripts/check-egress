@@ -219,7 +219,8 @@ i=0; until web "$site/setup/you" -d 'name=Sam&password=four ordinary words' -o /
 plan() { python3 -I -c 'import json,sys; print(json.dumps(json.load(open(sys.argv[1]))["egress"], sort_keys=True))' "$t/data/jobs/$1/plan"; }
 web "$site/" | grep -q 'fees wants to reach api.example' && a=ok || a=no
 web "$site/jobs/allow" -d 'job=fees&site=api.example&back=/' -o /dev/null
-[ "$a" = ok ] && ! web "$site/" | grep -q 'wants to reach' && [ "$(plan fees)" = "$(plan rates)" ] \
+# (the page still asks for another job's: it shows a last run's first four refusals)
+[ "$a" = ok ] && ! web "$site/" | grep -q 'fees wants to reach' && [ "$(plan fees)" = "$(plan rates)" ] \
     && grep -q '"by":"Sam","did":"sites","job":"fees"' "$t/data/results/decisions" && r=ok || { r=no; plan fees; plan rates; cat "$t/run/web.log"; }
 row "the same yes on the box's first page leaves what the command leaves, and says who gave it" "$r"
 

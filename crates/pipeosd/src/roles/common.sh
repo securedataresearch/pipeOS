@@ -22,6 +22,21 @@ waiting() {
 
 command -v pipe >/dev/null 2>&1 || waiting "the board is off. An Owner turns it on, on the Secrets page"
 [ -n "${PIPE_RELAY_TOKEN:-}" ] || waiting "this box has no pipe key. An Owner types it in, on the Secrets page"
+# The sites this role needs, and no other. One that an Owner has not said
+# yes to is refused by the box (403), and what a run was refused is what
+# the first page asks about when the run has ended. So each is tried now,
+# and all of them are asked for at once, not one in each hour.
+case $ROLE in
+coordinator) sites="pipe.online api.anthropic.com" ;;
+runner) sites="pipe.online github.com" ;;
+*) sites="pipe.online api.anthropic.com github.com api.github.com" ;;
+esac
+closed=
+for site in $sites; do
+    [ "$(curl -s -m 5 -o /dev/null -w '%{http_connect}' "https://$site/" 2>/dev/null)" != 403 ] || closed="$closed $site"
+done
+[ -z "$closed" ] || waiting "this box may not reach$closed yet. The first page asks an Owner, who says yes to each"
+
 groups=$(pipe -o json cohorts 2>&1) || waiting "the board cannot be reached: $(printf '%s\n' "$groups" | tail -n 1)"
 board=$(printf '%s\n' "$groups" | jq -r '.cohorts[0].id // empty' 2>/dev/null)
 [ -n "$board" ] || waiting "the pipe key belongs to no group with a board"
