@@ -1,4 +1,108 @@
-# ---- The builder. Its work is not in this version of pipeOS yet: the box
-# has the role, and says so.
-say "the builder has nothing to do in this version of pipeOS yet"
-sleep 3000
+# ---- The builder: writes the oldest piece of work that is not in yet, and
+# offers it as a pull request. One piece at a time, in order: the next may
+# need the one before. A piece the tester sent back is written again, with
+# the tester's reason.
+needs_the_assistant
+needs_github
+
+# build THREAD DETAIL STATE
+build() {
+    id=$1 detail=$2
+    subject=$(printf '%s\n' "$detail" | jq -r .thread.subject)
+    title=${subject% \[*}
+    repository=$(repository_of "$detail") || {
+        printf 'could-not: the first line does not name a repository as owner/name.\n' | reply "$id"
+        return
+    }
+    piece=$(printf '%s\n' "$detail" | jq -r .thread.text | sed '1,/^$/d')
+    why=''
+    if [ "$3" = sent-back ]; then
+        why=$(printf '%s\n' "$detail" | jq -r '[.replies[].text | select(startswith("sent-back"))] | last')
+    fi
+    dir=$HOME/work/$repository branch=piece-$id
+    if [ ! -d "$dir/.git" ]; then
+        mkdir -p "$(dirname "$dir")"
+        git clone -q "https://github.com/$repository.git" "$dir" || {
+            say "the repository $repository could not be fetched"
+            sleep 60
+            return
+        }
+    fi
+    cd "$dir" || return
+    git fetch -q --prune origin || {
+        say "the repository $repository could not be fetched"
+        return
+    }
+    git remote set-head origin -a >/dev/null 2>&1 || true
+    base=$(git symbolic-ref --short -q refs/remotes/origin/HEAD) || base=
+    base=${base#origin/}
+    if [ -z "$base" ]; then
+        # a repository with nothing in it yet: it gets its first commit
+        base=main
+        git checkout -q -B main && git commit -q --allow-empty -m "Begin" && git push -q origin main || {
+            say "the empty repository $repository could not be begun"
+            return
+        }
+        git fetch -q origin
+    fi
+    from=origin/$base
+    if [ -n "$why" ] && git rev-parse -q --verify "origin/$branch" >/dev/null; then from=origin/$branch; fi
+    git checkout -q -f -B "$branch" "$from" && git clean -qfd || return
+    before=$(git rev-parse HEAD)
+    prompt="You are the builder in a small team that writes software. The repository $repository is checked out in this folder, on a branch of its own. Do this piece of work, and nothing beyond it:
+
+$title
+
+$piece"
+    if [ -n "$why" ]; then
+        prompt="$prompt
+
+You offered this once, and the tester sent it back, saying:
+
+$why"
+    fi
+    prompt="$prompt
+
+Write the code and tests for it, and run them. Do not push, and do not open a pull request: that is done for you when you finish. End with a short paragraph, in plain words, that says what you did."
+    said=$(claude -p "$prompt" --permission-mode bypassPermissions 2>&1) || {
+        say "the assistant stopped: $(printf '%s\n' "$said" | tail -n 1)"
+        sleep 60
+        return
+    }
+    said=$(printf '%s\n' "$said" | tail -c 1500)
+    git add -A
+    git diff --cached --quiet || git commit -q -m "$title" || return
+    if [ "$(git rev-parse HEAD)" = "$before" ]; then
+        printf 'could-not: nothing in the repository was changed.\n\n%s\n' "$said" | reply "$id"
+        say "could not: $title"
+        return
+    fi
+    git push -q -f origin "$branch" || {
+        say "the branch $branch could not be sent to $repository"
+        return
+    }
+    url=$(gh pr view "$branch" --repo "$repository" --json url -q .url 2>/dev/null) || url=
+    if [ -z "$url" ]; then
+        url=$(gh pr create --repo "$repository" --head "$branch" --base "$base" --title "$title" --body "$piece" | tail -n 1) || url=
+    fi
+    [ -n "$url" ] || {
+        say "the pull request for $title could not be opened"
+        return
+    }
+    printf 'offered %s\n\n%s\n' "$url" "$said" | reply "$id" && say "offered: $title, $url"
+}
+
+pass() {
+    for id in $(pieces); do
+        detail=$(thread "$id") || return 0
+        state=$(state_of "$detail")
+        case "$state" in
+        merged | running) continue ;;
+        new | sent-back) build "$id" "$detail" "$state" ;;
+        esac
+        # offered, or one that could not be done: the next waits for it
+        cd "$HOME" || exit 1
+        return 0
+    done
+}
+work

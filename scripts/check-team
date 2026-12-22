@@ -49,6 +49,7 @@ i=0; until web sam /setup | grep -q 'Name this box'; do i=$((i + 1)); [ "$i" -lt
 web sam /setup/you -d 'name=Sam&password=four ordinary words' >/dev/null
 web sam /secrets/keep -d name=PIPE_RELAY_TOKEN -d value=board-key >/dev/null
 web sam /secrets/keep -d name=ANTHROPIC_API_KEY -d value=claude-key >/dev/null
+web sam /secrets/keep -d name=GH_TOKEN -d value=gh-key >/dev/null
 
 # ---- the stand-ins. pipe: the board of group 7 is a folder, a thread a file
 cat > "$t/pipe" <<PIPE
@@ -88,18 +89,42 @@ cat > "$t/claude" <<'CLAUDE'
 [ "$ANTHROPIC_API_KEY" = claude-key ] || { echo "Invalid API key" >&2; exit 1; }
 printf '%s\n' "$@" > "$HOME/claude-was-asked"
 case "$2" in
+*"You are the builder"*) echo '<p>Nine to five.</p>' > hours.html; echo "I added hours.html, which lists the hours." ;;
 *"Split it"*) echo 'Here are the pieces:
 [{"title": "A page with the opening hours", "work": "Add hours.html that lists the opening hours."},
  {"title": "Link it from the first page", "work": "Link hours.html from index.html."}]' ;;
 esac
 CLAUDE
-chmod 0755 "$t/pipe" "$t/claude"
+# GitHub: its repositories are folders here, which git is told to use for
+# github.com, and a pull request is a file named for its branch
+mkdir -p "$t/prs" "$t/remote/acme" && chmod 0777 "$t/prs"
+git init -q --bare -b main "$t/remote/acme/site.git"
+git -c user.name=Sam -c user.email=sam@example.com --git-dir "$t/remote/acme/site.git" --work-tree "$t" commit -q --allow-empty -m "The site"
+chmod -R a+rwX "$t/remote"
+cat > "$t/gh" <<GH
+#!/bin/sh
+[ "\$GH_TOKEN" = gh-key ] || { echo "gh: bad credentials" >&2; exit 1; }
+value() { want=\$1; shift; while [ \$# -gt 1 ]; do [ "\$1" = "\$want" ] && { echo "\$2"; return; }; shift; done; }
+case "\$1 \$2" in
+"auth setup-git") ;;
+"pr view") sed -n 1p "$t/prs/\$3" 2>/dev/null || exit 1 ;;
+"pr create")
+    head=\$(value --head "\$@")
+    url=https://github.com/\$(value --repo "\$@")/pull/\$((\$(ls "$t/prs" | wc -l) + 1))
+    printf '%s\n%s\n' "\$url" "\$(value --title "\$@")" > "$t/prs/\$head"
+    echo "\$url" ;;
+*) exit 2 ;;
+esac
+GH
+chmod 0755 "$t/pipe" "$t/claude" "$t/gh"
 # put where the role's job finds them, and its run begun again: the first
 # found neither and waits a minute
 stand_in() {
     job=$t/data/jobs/team
     within 20 test -d "$job/files" || return 1
-    mkdir -p "$job/files/bin" && cp "$t/pipe" "$t/claude" "$job/files/bin/"
+    mkdir -p "$job/files/bin" && cp "$t/pipe" "$t/claude" "$t/gh" "$job/files/bin/"
+    printf '[url "file://%s/remote/"]\n\tinsteadOf = https://github.com/\n[safe]\n\tdirectory = *\n' "$t" > "$job/files/.gitconfig"
+    chown "$(stat -c %u "$job/files")" "$job/files/.gitconfig"
     as "$(stat -c %u "$job/files")" kill -KILL -1 2>/dev/null || true
 }
 threads() { ls "$t/board" | grep -c 'json$' || true; }
@@ -118,6 +143,17 @@ mark='\[[0-9]*-0 [12]/2\]"'
     && web sam / | grep -q 'Asked before.*We need a page that lists our opening hours' && r=ok \
     || { r=no; echo "$a|$b|$(threads)"; cat "$one"; cat "$t/data/jobs/team/output" 2>/dev/null; tail -5 "$t/run/log"; }
 row "what a person asks for on the coordinator's first page is on the board as pieces of work, each naming the repository" "$r"
+
+# ---- the builder: the same box is given that role, and its job is another
+replies() { grep -o '"replies": \[.*' "$t/board/$1.json"; }
+ask role builder; a=$out
+within 90 grep -q '"text": "offered ' "$one" || true
+remote="git --git-dir $t/remote/acme/site.git"
+[ "$a" = builder ] && replies 1 | grep -q '"nick": "builder", "text": "offered https://github.com/acme/site/pull/1\\n\\nI added hours.html' \
+    && [ "$($remote show piece-1:hours.html 2>&1)" = '<p>Nine to five.</p>' ] && [ "$($remote log -1 --format=%s:%an piece-1)" = "A page with the opening hours:pipeOS builder" ] \
+    && [ "$(sed -n 2p "$t/prs/piece-1")" = "A page with the opening hours" ] && [ "$(replies 2)" = '"replies": []}' ] && ! $remote rev-parse -q --verify piece-2 >/dev/null && r=ok \
+    || { r=no; echo "$a"; cat "$one"; ls "$t/prs"; $remote branch; cat "$t/data/jobs/team/output" 2>/dev/null; tail -4 "$t/run/log"; }
+row "the builder writes the first piece and offers it as a pull request, and leaves the next until that one is in" "$r"
 
 echo "$((n))/$n rows run"
 exit "$fail"
