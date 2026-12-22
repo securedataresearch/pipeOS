@@ -39,6 +39,11 @@ pub enum Role {
     /// team of three. (Last, so that the lists boxes already hold read as
     /// they did.)
     TesterAndRunner,
+    /// A role this version does not know: a later one gave it. The box is
+    /// kept, with the rest of the list, and does nothing for the team until
+    /// it is updated.
+    #[serde(other)]
+    Unknown,
 }
 
 impl Role {
@@ -72,6 +77,7 @@ impl Role {
     #[must_use]
     pub fn name(self) -> &'static str {
         match self {
+            Role::Unknown => "unknown",
             Role::Coordinator => "coordinator",
             Role::Builder => "builder",
             Role::Tester => "tester",
@@ -90,6 +96,7 @@ impl Role {
     #[must_use]
     pub fn called(self) -> &'static str {
         match self {
+            Role::Unknown => "A role this version does not know",
             Role::Coordinator => "Coordinator",
             Role::Builder => "Builder",
             Role::Tester => "Tester",
@@ -134,7 +141,10 @@ impl Member {
             Ordering::Equal => {}
         }
         let (renamed, name) = (self.renamed, self.name).max((other.renamed, other.name));
-        let (roled, role) = (self.roled, self.role).max((other.roled, other.role));
+        // of two copies set as often, the one that knows the role is kept
+        let known = |role: Option<Role>| role != Some(Role::Unknown);
+        let (roled, _, role) =
+            (self.roled, known(self.role), self.role).max((other.roled, known(other.role), other.role));
         Member {
             name,
             renamed,
@@ -394,6 +404,21 @@ mod tests {
         let mut three = cluster(&["a", "b", "c"]);
         three.make_team().unwrap();
         assert_eq!(roles(&three), Role::OF_THREE.map(Some));
+        // a role from a later version does not cost the box its list, and
+        // the copy that knows the role is the one kept
+        let later: Member = serde_json::from_str(
+            &serde_json::to_string(&three.now()[0].1)
+                .unwrap()
+                .replace("\"coordinator\"", "\"conductor\""),
+        )
+        .unwrap();
+        assert_eq!(later.role, Some(Role::Unknown));
+        assert_eq!(
+            later.clone().merge(three.now()[0].1.clone()).role,
+            Some(Role::Coordinator)
+        );
+        assert_eq!(Role::named("unknown"), None);
+
         assert!(
             Role::are_a_team(&Role::OF_THREE) && !Role::are_a_team(&[Role::Coordinator, Role::Builder, Role::Tester])
         );

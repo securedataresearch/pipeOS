@@ -38,6 +38,7 @@ const MOST: usize = 50;
 /// What a box with this role runs.
 pub fn script(role: Role) -> String {
     let part = match role {
+        Role::Unknown => "",
         Role::Coordinator => include_str!("roles/coordinator.sh"),
         Role::Builder => include_str!("roles/builder.sh"),
         Role::Tester => include_str!("roles/tester.sh"),
@@ -64,6 +65,7 @@ fn both() -> String {
 /// The keys a role is handed, of those the box holds.
 fn keys(role: Role) -> Vec<String> {
     let names: &[&str] = match role {
+        Role::Unknown => &[],
         Role::Coordinator => &["ANTHROPIC_API_KEY", "PIPE_RELAY_TOKEN"],
         Role::Builder | Role::Tester => &["ANTHROPIC_API_KEY", "GH_TOKEN", "PIPE_RELAY_TOKEN"],
         Role::Runner => &["GH_TOKEN", "PIPE_RELAY_TOKEN"],
@@ -79,6 +81,8 @@ fn asked_folder(data: &Path) -> PathBuf {
 /// Makes the box's job agree with its role: there with that role's script
 /// and kept running, or gone.
 pub fn settle(data: &Path, role: Option<Role>, box_name: Option<&str>, working: &Working) -> Result<(), String> {
+    // a role this version does not know is no job: the box waits for its update
+    let role = role.filter(|role| *role != Role::Unknown);
     job(data, role, box_name, working)?;
     port(matches!(role, Some(Role::Runner | Role::TesterAndRunner)))
 }
