@@ -4,7 +4,7 @@ found the record gaps between primes together: the whole of the demo (#545, #548
 It is for trying by hand, and is not a check: scripts/check-cluster goes
 through the same on every pull request with no virtual machine.
 
-usage: scripts/try-cluster [--look [--one]] [IMAGE]
+usage: scripts/try-cluster [--look [--one] [--internet]] [IMAGE]
 
 Each machine starts from a stick of its own, as a box does, and is on one
 network with the others and with this script, which gives out the addresses
@@ -17,8 +17,14 @@ their network, at pipeos.local, for you to go through it yourself. Closing
 Firefox switches the boxes off. With --one as well there is one box, new
 and by itself, to name and claim.
 
+With --internet as well the boxes reach the internet, as they do in an
+office: the real pipe, Anthropic and GitHub, for a first real run of the team
+(#578). Their router is a QEMU with no machine in it, started outside the
+boxes' network, where the internet is. Firefox still reaches the boxes alone.
+
 Needs what scripts/check-start needs, and user namespaces or root.
 """
+import fcntl
 import glob
 import http.cookiejar
 import os
@@ -40,6 +46,9 @@ import urllib.request
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 BOXES = [1] if "--one" in sys.argv else [1, 2, 3, 4]
 US = "10.9.0.1"
+# with --internet: the router, and the name server it gives
+ROUTER, NAMES = "10.9.0.2", "10.9.0.3"
+INTERNET = "--internet" in sys.argv
 PASSWORD = "four ordinary words"
 began = time.monotonic()
 
@@ -87,6 +96,7 @@ def prepare(image):
         image, = glob.glob(f"{out}/pipeos-*.squashfs")
     image = os.path.abspath(image)
     work = tempfile.mkdtemp(prefix="try-cluster.", dir=os.path.dirname(image))
+    router = None
     try:
         os.mkdir(f"{work}/tools")
         for package in glob.glob(f"{os.path.dirname(image)}/tool-packages/*.apk"):
@@ -94,12 +104,22 @@ def prepare(image):
         for number in BOXES:
             subprocess.run([f"{HERE}/scripts/make-stick", "--serial", image, f"{work}/stick{number}"],
                            check=True, stdout=subprocess.DEVNULL)
+        if INTERNET:
+            router = subprocess.Popen(
+                ["qemu-system-x86_64", "-machine", "none", "-display", "none", "-nodefaults",
+                 "-netdev", f"user,id=internet,net=10.9.0.0/24,host={ROUTER},dns={NAMES},ipv6=off",
+                 "-netdev", f"stream,id=in,server=on,addr.type=unix,addr.path={work}/router",
+                 "-netdev", "hubport,id=one,hubid=0,netdev=internet", "-netdev", "hubport,id=two,hubid=0,netdev=in"])
+            wait_for("the router is there", 10, lambda: os.path.exists(f"{work}/router"))
         alone = ["unshare", "--net", "--mount", "--pid", "--fork", "--kill-child", "--mount-proc"]
         if os.getuid() != 0:
             alone.insert(1, "--map-root-user")
         signal.signal(signal.SIGINT, signal.SIG_IGN)
         return subprocess.run([*alone, sys.executable, "-I", __file__, "inside", work, *sys.argv[1:]]).returncode
     finally:
+        if router:
+            router.terminate()
+            router.wait()
         shutil.rmtree(work)
 
 
@@ -109,7 +129,7 @@ def ip(*words):
     subprocess.run(["ip", *words], check=True)
 
 
-def make_network():
+def make_network(work):
     ip("link", "set", "lo", "up")
     ip("link", "add", "switch", "type", "bridge")
     ip("addr", "add", f"{US}/24", "dev", "switch")
@@ -118,6 +138,33 @@ def make_network():
         ip("tuntap", "add", f"box{number}", "mode", "tap")
         ip("link", "set", f"box{number}", "master", "switch", "up")
     threading.Thread(target=give_addresses, daemon=True).start()
+    if INTERNET:
+        plug_in_router(work)
+
+
+def plug_in_router(work):
+    """A cable from the switch to the router: every frame goes
+    across as it is, but for a box asking for an address, which this script
+    answers and the router must not."""
+    ip("tuntap", "add", "router", "mode", "tap")
+    ip("link", "set", "router", "master", "switch", "up")
+    cable = os.open("/dev/net/tun", os.O_RDWR)
+    fcntl.ioctl(cable, 0x400454ca, struct.pack("16sH22x", b"router", 0x1002))  # TUNSETIFF: a tap, frames alone
+    router = socket.socket(socket.AF_UNIX)
+    router.connect(f"{work}/router")
+
+    def to_router():
+        while frame := os.read(cable, 65536):
+            asks_for_address = frame[12:14] == b"\x08\x00" and frame[23] == 17 and frame[36:38] == b"\x00\x43"
+            if not asks_for_address:
+                router.sendall(struct.pack("!I", len(frame)) + frame)
+
+    def from_router():
+        reads = router.makefile("rb")
+        while head := reads.read(4):
+            os.write(cable, reads.read(struct.unpack("!I", head)[0]))
+    threading.Thread(target=to_router, daemon=True).start()
+    threading.Thread(target=from_router, daemon=True).start()
 
 
 def give_addresses():
@@ -145,7 +192,9 @@ def give_addresses():
         answer = (struct.pack("!4B", 2, 1, 6, 0) + asked[4:8] + bytes(8) + socket.inet_aton(address(number)) + us
                   + bytes(4) + asked[28:44] + bytes(192) + asked[236:240]
                   + bytes([53, 1, kind, 54, 4]) + us + bytes([51, 4]) + struct.pack("!I", 86400)
-                  + bytes([1, 4, 255, 255, 255, 0, 255]))
+                  + bytes([1, 4, 255, 255, 255, 0])
+                  + (bytes([3, 4]) + socket.inet_aton(ROUTER) + bytes([6, 4]) + socket.inet_aton(NAMES) if INTERNET else b"")
+                  + bytes([255]))
         server.sendto(answer, ("255.255.255.255", 68))
 
 
@@ -297,7 +346,7 @@ def look(work):
 
 
 def inside(work, looks):
-    make_network()
+    make_network(work)
     boxes = [Box(work, number) for number in BOXES]
     for box in boxes:
         box.switch_on()
@@ -314,7 +363,7 @@ if __name__ == "__main__":
     given = sys.argv[1:]
     if given[:1] == ["inside"]:
         sys.exit(inside(given[1], "--look" in given))
-    images = [word for word in given if word not in ("--look", "--one")]
+    images = [word for word in given if word not in ("--look", "--one", "--internet")]
     if len(images) > 1 or any(word.startswith("-") for word in images):
         sys.exit(__doc__)
     sys.exit(prepare(images[0] if images else None))
