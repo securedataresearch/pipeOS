@@ -116,5 +116,19 @@ replies 1 | grep -q '"nick": "runner", "text": "running http://front-desk.local:
     || { r=no; echo "$page"; cat "$one"; cat "$t/data/jobs/team/output" "$t/data/jobs/team/files/app.log" 2>/dev/null; tail -4 "$t/run/log"; }
 row "what was merged is running on the runner's box within a minute, where the office can open it ($took seconds)" "$r"
 
+# ---- a team of three boxes: the third has the tester's work and the
+# runner's. The next piece is offered, and that one box merges it and puts
+# it out
+two=$t/board/2.json
+ask role builder; within 90 grep -q '"text": "offered ' "$two" || true
+ask role tester-and-runner; a=$out
+within 120 grep -q '"text": "running ' "$two" || true
+page=$(curl -s --max-time 5 http://127.0.0.1:8080/hours.html) || true
+[ "$a" = tester-and-runner ] \
+    && replies 2 | grep -q '"nick": "tester-and-runner", "text": "merged .*"nick": "tester-and-runner", "text": "running http://front-desk.local:8080' \
+    && [ "$(echo "$page" | grep -c 'Nine to five')" = 2 ] && r=ok \
+    || { r=no; echo "$a"; echo "$page"; cat "$two"; cat "$t/data/jobs/team/output" 2>/dev/null; tail -4 "$t/run/log"; }
+row "the third box of a team of three tests what was offered, merges it and runs it" "$r"
+
 echo "$((n))/$n rows run"
 exit "$fail"

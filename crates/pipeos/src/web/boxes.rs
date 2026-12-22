@@ -113,16 +113,16 @@ impl Web {
         let others: Vec<Shown> = self.boxes.members().into_iter().filter(|one| !one.is_this).collect();
         if is_owner(who) && !others.is_empty() {
             let all = self.boxes.members();
-            let a_team = cluster::Role::ALL
-                .iter()
-                .all(|role| all.iter().any(|one| one.role == Some(*role)));
-            if !a_team && all.len() >= cluster::Role::ALL.len() {
+            let held: Vec<cluster::Role> = all.iter().filter_map(|one| one.role).collect();
+            // three that are a team become four when a fourth has joined
+            let a_team = cluster::Role::are_a_team(&held) && (all.len() < 4 || held.len() >= 4);
+            if !a_team && all.len() >= cluster::Role::FEWEST {
                 body += &format!(
                     r#"<form method="post" action="/cluster/team" class="form">{}<div class="go"><button class="btn main pill">Make this cluster a team</button></div></form>"#,
                     group(
                         "A team",
                         "",
-                        "Four boxes that build something together: one hands out the work, one writes it, one tests it, and one runs it. The first four boxes get the four roles.",
+                        "Boxes that build something together: one hands out the work, one writes it, one tests it, and one runs it. The first four boxes get the four roles. With three boxes, the third tests and runs.",
                     )
                 );
             }
@@ -131,7 +131,7 @@ impl Web {
                     .iter()
                     .map(|one| format!(r#"<option value="{}">{}</option>"#, esc(&one.id), esc(&one.name)))
                     .collect();
-                let roles: String = cluster::Role::ALL
+                let roles: String = cluster::Role::EVERY
                     .iter()
                     .map(|role| format!(r#"<option value="{}">{}</option>"#, role.name(), role.called()))
                     .collect();

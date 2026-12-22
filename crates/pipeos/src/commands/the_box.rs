@@ -84,7 +84,7 @@ pub fn role(socket: &Path, new: Option<&str>) -> Done {
     if let Some(new) = new {
         role = cluster::Role::named(new);
         if role.is_none() && new != "none" {
-            eprintln!("pipeos: a role is coordinator, builder, tester, runner or none, not {new}");
+            eprintln!("pipeos: a role is coordinator, builder, tester, runner, tester-and-runner or none, not {new}");
             return Err(ExitCode::FAILURE);
         }
         match ask(socket, &Request::GiveRole { id, role })? {

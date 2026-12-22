@@ -42,8 +42,23 @@ pub fn script(role: Role) -> String {
         Role::Builder => include_str!("roles/builder.sh"),
         Role::Tester => include_str!("roles/tester.sh"),
         Role::Runner => include_str!("roles/runner.sh"),
+        Role::TesterAndRunner => return format!("{}\n{}", include_str!("roles/common.sh"), both()),
     };
     format!("{}\n{part}", include_str!("roles/common.sh"))
+}
+
+/// The tester's script and the runner's as one: each is a `pass` that is
+/// done again and again, and here a pass is the one and then the other.
+fn both() -> String {
+    let part = |script: &str, pass: &str| {
+        let script = script.strip_suffix("work\n").unwrap_or(script);
+        script.replacen("\npass() {", &format!("\n{pass}() {{"), 1)
+    };
+    format!(
+        "{}{}pass() {{\n    tries\n    puts_out\n}}\nwork\n",
+        part(include_str!("roles/tester.sh"), "tries"),
+        part(include_str!("roles/runner.sh"), "puts_out")
+    )
 }
 
 /// The keys a role is handed, of those the box holds.
@@ -52,6 +67,7 @@ fn keys(role: Role) -> Vec<String> {
         Role::Coordinator => &["ANTHROPIC_API_KEY", "PIPE_RELAY_TOKEN"],
         Role::Builder | Role::Tester => &["ANTHROPIC_API_KEY", "GH_TOKEN", "PIPE_RELAY_TOKEN"],
         Role::Runner => &["GH_TOKEN", "PIPE_RELAY_TOKEN"],
+        Role::TesterAndRunner => &["ANTHROPIC_API_KEY", "GH_TOKEN", "PIPE_RELAY_TOKEN"],
     };
     names.iter().map(|name| (*name).to_string()).collect()
 }
@@ -64,7 +80,7 @@ fn asked_folder(data: &Path) -> PathBuf {
 /// and kept running, or gone.
 pub fn settle(data: &Path, role: Option<Role>, box_name: Option<&str>, working: &Working) -> Result<(), String> {
     job(data, role, box_name, working)?;
-    port(role == Some(Role::Runner))
+    port(matches!(role, Some(Role::Runner | Role::TesterAndRunner)))
 }
 
 /// Opens the runner's port to the office's network, or closes it: when it
@@ -224,9 +240,13 @@ mod tests {
 
     #[test]
     fn every_role_has_a_script_that_begins_as_a_script() {
-        for role in Role::ALL {
+        for role in Role::EVERY {
             let script = script(role);
             assert!(script.starts_with("#!/bin/sh\n"), "{}", role.name());
+            // one pass, done again and again: the third box of three has
+            // the tester's and the runner's in it
+            assert_eq!(script.matches("\npass() {").count(), 1, "{}", role.name());
+            assert!(script.ends_with("\nwork\n"), "{}", role.name());
             assert!(script.len() < 32 * 1024);
         }
     }
