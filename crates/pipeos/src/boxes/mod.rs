@@ -494,7 +494,19 @@ impl Boxes {
     }
 
     /// Makes the cluster a team: its first four boxes get the four roles.
+    /// Not while a box runs an older version: the roles one version gives
+    /// are not all known to the one before, and a box that met one it did
+    /// not know lost its list (2026.12.1 and 2026.12.2 did).
     pub fn make_team(&self) -> Result<(), String> {
+        let members = self.members();
+        if let Some(old) = older(
+            &release::Version::built_as_text(),
+            members.iter().map(|one| (&*one.name, &*one.version)),
+        ) {
+            return Err(format!(
+                "{old} runs an older version than this box: update it first, on its Updates page"
+            ));
+        }
         self.change(&Request::MakeTeam {})
     }
 
@@ -958,8 +970,26 @@ fn label(model: Option<&str>, serial: Option<&str>) -> String {
     format!("{model}, serial ends {end}")
 }
 
+/// The first box that says an older version than `mine`. A box that says
+/// none, or a build that is not a release, is not held to be older.
+fn older<'a>(mine: &str, boxes: impl Iterator<Item = (&'a str, &'a str)>) -> Option<&'a str> {
+    let mine: release::Version = mine.parse().ok()?;
+    boxes
+        .filter_map(|(name, version)| Some((name, version.parse::<release::Version>().ok()?)))
+        .find(|(_, version)| *version < mine)
+        .map(|(name, _)| name)
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_team_is_not_made_while_a_box_runs_an_older_version() {
+        let boxes = [("desk", "2026.12.3"), ("back", "2026.12.2"), ("new", "")];
+        assert_eq!(super::older("2026.12.3", boxes.into_iter()), Some("back"));
+        assert_eq!(super::older("2026.12.2", boxes.into_iter()), None);
+        assert_eq!(super::older("unreleased", boxes.into_iter()), None);
+    }
+
     #[test]
     fn two_boxes_of_one_model_are_told_apart_by_their_serial_numbers() {
         assert_eq!(
