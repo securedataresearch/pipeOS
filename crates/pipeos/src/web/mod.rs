@@ -14,6 +14,7 @@ mod http;
 mod jobs;
 mod leaving;
 mod pages;
+pub mod pressed;
 mod routes;
 mod secrets;
 mod starting;
@@ -160,6 +161,7 @@ pub fn serve(door: &Path, secure: SocketAddr, plain: SocketAddr) -> io::Result<(
         thread::sleep(Duration::from_secs(1));
     }
     let _ = ready.set(web.clone());
+    pressed::serve(web.clone(), door_at);
     let keeps = web;
     let (mut shown, mut at) = (keeps.boxes.names_and_authority(), Instant::now());
     loop {

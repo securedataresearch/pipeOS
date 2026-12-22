@@ -65,7 +65,7 @@ Built in, and off until the owner turns it on:
 | notices, review | core, new | |
 | `pipe-daemon` | built in, off | |
 | `pipeos-terminals` | built in, off | |
-| `sshd` | built in, off | The Owner turns it on with one public key, on the Secrets page; the service `pipeos-remote` runs it then, and port 22 is open only while it does. Whoever has the key logs in as the user `manage`: not root, no password, and answered by `pipeosd` what the command line asks, not what only the pages ask (accounts, passwords, the recovery code, the box's own keys). Built in #440's line; `crates/pipeosd/src/remote.rs`. |
+| `sshd` | built in, off | The Owner turns it on with one public key, on the Secrets page; the service `pipeos-remote` runs it then, and port 22 is open only while it does. Whoever has the key logs in as the user `manage`: not root, no password, and answered by `pipeosd` what the command line asks, not what only the pages ask (accounts, passwords, the recovery code, the box's own keys). With `pipeos show` and `pipeos press` that user reads a page and presses its button as an Owner would, through a socket of the dashboard's that is for it alone; what is a person's (claiming, signing in, accounts, passwords, the recovery code) is refused there too. Built in #440's lines; `crates/pipeosd/src/remote.rs`, `crates/pipeos/src/web/pressed.rs`. |
 | `pipeos-hot` | core, rebuild | The in-memory working set stays because boxes still run from a stick. Rebuilt with #413 fixed. |
 | `pipeos-assistant` | drop | The assistant chat is not in the core. |
 | `pipebox-listener` | drop | An agent answering pipe messages is a lab tool. |

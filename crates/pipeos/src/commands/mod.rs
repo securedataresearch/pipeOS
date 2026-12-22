@@ -2,6 +2,7 @@
 //! for each, and every one asks `pipeosd` through [`ask`] and [`ask_within`].
 
 mod jobs;
+mod pages;
 mod sticks;
 mod the_box;
 mod versions;
@@ -15,11 +16,13 @@ use door::{Request, Response};
 /// How many words a command takes after its name.
 pub fn takes(command: &str) -> usize {
     match command {
+        // a page's path and what is typed into its form
+        "press" => 33,
         "schedule" => 4,
         "set-job" | "dashboard" | "egress" | "egress-lan" | "egress-tls12" | "allow" | "assistant" | "board"
         | "remote" => 2,
         "remove-job" | "name" | "role" | "update" | "upgrade" | "run-job" | "set-clock" | "updates" | "look"
-        | "make-stick" | "measure" => 1,
+        | "make-stick" | "measure" | "show" => 1,
         _ => 0,
     }
 }
@@ -37,6 +40,12 @@ pub fn run(command: &str, socket: &Path, given: Vec<String>, yes: bool) -> Resul
         "name" => the_box::name(socket, first),
         "remote" => the_box::remote(socket, first.as_deref(), given.next().as_deref()),
         "log" => the_box::log(),
+        "show" => pages::ask(socket, &needs("the page's path, such as /cluster")?, None),
+        "press" => pages::ask(
+            socket,
+            &needs("the button's path, such as /cluster/team")?,
+            Some(given.collect()),
+        ),
         "role" => the_box::role(socket, first.as_deref()),
         "clock" => the_box::clock(socket, &Request::Clock {}),
         "set-clock" => {
