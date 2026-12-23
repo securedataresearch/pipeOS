@@ -32,7 +32,8 @@ ask() { out=$(as 800 "$t/pipeos" --socket "$t/run/door.sock" "$@" 2>&1) && rc=0 
 within() { last=$(($(date +%s) + $1)); shift; until "$@"; do [ "$(date +%s)" -lt "$last" ] || return 1; sleep 0.3; done; }
 
 mkdir -m 0755 "$t/run"
-"$t/pipeosd" --allow-uid 800 --socket "$t/run/door.sock" --sys-root "$sys" --data-volume "$t/data" --mounts "$t/mounts" 2>"$t/run/log" &
+mkdir -m 0700 "$t/run/buttons" && chown 800:800 "$t/run/buttons"
+"$t/pipeosd" --allow-uid 800 --manage-uid 802 --socket "$t/run/door.sock" --sys-root "$sys" --data-volume "$t/data" --mounts "$t/mounts" 2>"$t/run/log" &
 pid=$!
 i=0
 until ask version; echo "$out" | grep -q 'pipeosd [0-9u]'; do
@@ -149,6 +150,23 @@ replies 3 | grep -q '"nick": "resident", "text": "\[front-desk\] I have read it.
     && [ "$(replies 4)" = '"replies": []}' ] && r=ok \
     || { r=no; cat "$three"; cat "$t/data/jobs/resident/output" 2>/dev/null; tail -4 "$t/run/log"; }
 row "a box with the assistant and the board on answers what a person writes to it on the board, and knows what was written before; what is written to another box it leaves" "$r"
+
+# ---- no browser (#440): whoever manages the box presses the pages' buttons
+# with a command. That is the user the Owner's ssh key logs in as, and the
+# box's resident once an Owner let it; before that, the resident is refused
+press() { user=$1; shift; out=$(as "$user" "$t/pipeos" --socket "$t/run/door.sock" "$@" 2>&1) && rc=0 || rc=$?; }
+echo "typed-nowhere" > "$t/typed"; press 802 press /secrets/keep name=GH_TOKEN value=- < "$t/typed"; a="$rc $out"
+press 802 show /secrets; b=$out
+press 802 press /users/add name=eve "password=four more plain words" role=owner; c="$rc $out"
+resident=$(stat -c %u "$t/data/jobs/resident/files")
+press "$resident" show /cluster; d=$rc
+web sam /secrets/resident -d go=on -o /dev/null
+press "$resident" show /cluster; e="$rc $out"
+case "$a" in "0 done"*) ;; *) a=no ;; esac
+[ "$a" != no ] && echo "$b" | grep -q 'The box has it' && ! echo "$b" | grep -q typed-nowhere \
+    && echo "$c" | tr '\n' ' ' | grep -q "^1 .*a person's to do" && [ "$d" != 0 ] && echo "$e" | grep -q '^0 .*front-desk' && r=ok \
+    || { r=no; echo "$a|$c|$d|$e"; tail -4 "$t/run/log"; }
+row "whoever manages the box presses a page's button with a command: the ssh key's user, and the box's resident once an Owner let it; what is a person's stays in the browser" "$r"
 
 echo "$((n))/$n rows run"
 exit "$fail"

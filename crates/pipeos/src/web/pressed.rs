@@ -2,9 +2,12 @@
 //! and `pipeos press` ask here, so that an assistant on another computer
 //! does what a person does in a browser.
 //!
-//! The dashboard listens at a socket in a folder the box's start made for
-//! the user `manage`, whom the Owner's ssh key logs in as. Whoever asks
-//! here is taken for an Owner, and that is what turning ssh on gave the key.
+//! The dashboard listens at a socket in a folder of its own, where only
+//! `pipeosd` comes besides. `pipeosd` passes on what it was asked by
+//! whoever manages the box (the user the Owner's ssh key logs in as, and
+//! the box's resident assistant if an Owner let it): it knows from the
+//! kernel who asks. Whoever asks here is taken for an Owner, and that is
+//! what the Owner gave with the key, or with the switch.
 //! What belongs to a person is left to the browser: claiming the box,
 //! signing in, accounts, passwords and the recovery code.
 
@@ -23,7 +26,7 @@ use super::http::{Answer, Asked};
 use super::{Web, pages};
 
 /// The name what is done here is written down under.
-const WHO: &str = "the ssh key";
+const WHO: &str = "whoever manages the box";
 
 /// What is a person's, by how its path begins.
 const A_PERSONS: [&str; 6] = ["/setup", "/sign-", "/recover", "/me", "/users", "/recovery-code"];
@@ -32,23 +35,22 @@ const A_PERSONS: [&str; 6] = ["/setup", "/sign-", "/recover", "/me", "/users", "
 const EACH: Duration = Duration::from_secs(30);
 
 /// Where the dashboard listens, for a `pipeosd` that listens at `door`.
-pub fn place(door: &Path) -> PathBuf {
+fn place(door: &Path) -> PathBuf {
     door.parent().unwrap_or(Path::new(".")).join("buttons/sock")
 }
 
-/// Answers on threads of its own. Where the box's start made no folder,
-/// nothing listens: the pages work as they do.
+/// Answers on threads of its own. Without it the pages work as they do:
+/// it is said, and no more.
 pub(super) fn serve(web: Arc<Web>, door: &Path) {
     let at = place(door);
-    if !at.parent().is_some_and(Path::is_dir) {
-        return;
-    }
     let listen = || {
+        let folder = at.parent().unwrap_or(Path::new("."));
+        fs::create_dir_all(folder)?;
+        fs::set_permissions(folder, fs::Permissions::from_mode(0o700))?;
         // left by a dashboard that was stopped
         let _ = fs::remove_file(&at);
         let listener = UnixListener::bind(&at)?;
-        // the folder says who may come this far
-        fs::set_permissions(&at, fs::Permissions::from_mode(0o666))?;
+        fs::set_permissions(&at, fs::Permissions::from_mode(0o600))?;
         Ok::<_, io::Error>(listener)
     };
     let listener = match listen() {
@@ -80,7 +82,7 @@ impl Web {
         if A_PERSONS.iter().any(|begins| asked.path.starts_with(begins)) {
             return pages::sorry(
                 403,
-                "That is a person's to do, signed in, in a browser. It is not done over ssh.",
+                "That is a person's to do, signed in, in a browser. It is not done for them.",
             );
         }
         let accounts = match self.accounts() {

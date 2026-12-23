@@ -27,9 +27,9 @@ depend() {
 start_pre() {
 	# read by whoever manages the box over ssh (pipeos log)
 	checkpath -f -m 0640 -o pipeos:manage /run/pipeos/dashboard.log
-	# where `pipeos show` and `pipeos press` ask it: for whoever manages
-	# the box over ssh, and nobody else
-	checkpath -d -m 0750 -o pipeos:manage /run/pipeos/buttons
+	# where pipeosd asks it for a page, for whoever manages the box with
+	# no browser (`pipeos show`, `pipeos press`)
+	checkpath -d -m 0700 -o pipeos:pipeos /run/pipeos/buttons
 	# where `pipeos measure` asks it, for that user alone
 	checkpath -d -m 0700 -o pipeos:pipeos /run/pipeos/dashboard
 	nft add element inet pipeos tcp_open '{ 80, 443, 7473 }'

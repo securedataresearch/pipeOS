@@ -365,6 +365,7 @@ fn only_the_pages_ask(request: &Request) -> bool {
             | Request::TakeAccount { .. }
             | Request::DropAccount { .. }
             | Request::ShowDigits { .. }
+            | Request::SetResidentManages { .. }
     )
 }
 
@@ -375,6 +376,8 @@ fn answer(stream: &UnixStream, settings: &Settings) {
     match caller::who(stream) {
         Ok((uid, _)) if uid == settings.allow_uid => {}
         Ok((uid, _)) if settings.manage_uid == Some(uid) => managing = true,
+        // the box's resident assistant, where an Owner let it
+        Ok((uid, _)) if resident::is_managing(&settings.data_volume, &settings.state_dir, uid) => managing = true,
         // pipeosd asking itself, for the health verdict's first check
         Ok((_, pid)) if pid == std::process::id() => {}
         Ok((uid, _)) => {
@@ -389,6 +392,12 @@ fn answer(stream: &UnixStream, settings: &Settings) {
     let response = match door::read_frame(stream).and_then(|line| door::parse_request(&line)) {
         Ok(request) if managing && only_the_pages_ask(&request) => Response::Refused {
             reason: "that is asked by the box's own pages only, not over ssh".into(),
+        },
+        // the pages take whoever asks this for an Owner: the dashboard, which
+        // may ask everything else, is not who this is for
+        Ok(Request::Page { .. }) if !managing => Response::Refused {
+            reason: "that is for whoever manages this box: over ssh, or its resident assistant if an Owner let it"
+                .into(),
         },
         Ok(request) => carry_out(&request, settings),
         Err(DoorError::Malformed(_)) => Response::Refused {
@@ -444,6 +453,21 @@ fn carry_out(request: &Request, settings: &Settings) -> Response {
             Err(reason) => Response::Refused { reason },
         },
         Request::Versions {} => updating::versions(settings),
+        Request::Page { path, form } => match resident::page(&settings.socket, path, form.as_deref()) {
+            Ok(said) => Response::Page { said },
+            Err(reason) => Response::Refused { reason },
+        },
+        Request::ResidentManages {} => Response::ResidentManages {
+            on: resident::manages(&settings.state_dir),
+        },
+        Request::SetResidentManages { on } => {
+            let set = health::data_volume_is_mounted(&places(settings))
+                .and_then(|()| resident::set_manages(&settings.state_dir, *on));
+            match set {
+                Ok(on) => Response::ResidentManages { on },
+                Err(reason) => Response::Refused { reason },
+            }
+        }
         Request::Remote {} => Response::Remote {
             key: remote::key(&settings.state_dir),
         },

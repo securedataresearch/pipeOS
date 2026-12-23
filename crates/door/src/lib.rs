@@ -461,6 +461,24 @@ pub enum Request {
         /// turns it off.
         key: Option<String>,
     },
+    /// A page of the box, or a button of one, for whoever manages the box
+    /// and has no browser: over ssh, or the box's resident assistant if an
+    /// Owner let it. `pipeosd` passes it to the dashboard, which takes the
+    /// one who asks for an Owner.
+    Page {
+        /// The page's path, as `/cluster`.
+        path: String,
+        /// What its form sends, as a browser encodes it; `None` reads the
+        /// page.
+        form: Option<String>,
+    },
+    /// Whether this box's resident assistant may manage the box.
+    ResidentManages {},
+    /// Let it, or no longer.
+    SetResidentManages {
+        /// Whether it may.
+        on: bool,
+    },
     /// Give the box a name, and save it.
     SetName {
         /// The new name.
@@ -881,6 +899,18 @@ pub enum Response {
         /// Pass, or fail with the check that failed and why.
         verdict: Verdict,
     },
+    /// The answer to [`Request::Page`]: what the dashboard answered, with
+    /// its first lines as a browser gets them.
+    Page {
+        /// The status line, the headers, an empty line and the page.
+        said: String,
+    },
+    /// The answer to [`Request::ResidentManages`] and
+    /// [`Request::SetResidentManages`].
+    ResidentManages {
+        /// Whether the resident assistant may manage the box.
+        on: bool,
+    },
     /// The answer to [`Request::Remote`] and [`Request::SetRemote`].
     Remote {
         /// The public key that may log in over ssh, or `None` if ssh is
@@ -1244,6 +1274,12 @@ mod tests {
             Request::Name {},
             Request::Remote {},
             Request::SetRemote { key: None },
+            Request::Page {
+                path: "/cluster".into(),
+                form: None,
+            },
+            Request::ResidentManages {},
+            Request::SetResidentManages { on: true },
             Request::Versions {},
             Request::GoBackPlan {},
             Request::GoBack {},
