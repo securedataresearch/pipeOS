@@ -35,6 +35,24 @@ with what you did and what you found.
   as words (pipeos show / to begin), and pipeos press PATH FIELD=VALUE
   presses a button of one. What is refused, an Owner has not allowed.
 NOTE
+# what it can build with, if an Owner turned the build tools on
+if command -v cargo >/dev/null 2>&1; then
+    cat >> "$HOME/CLAUDE.md" <<NOTE
+- This box has build tools: cc, make, cargo and rustc ($(cargo --version 2>/dev/null)).
+  There is no rustup and no other toolchain, and cargo fetches nothing
+  that the job's sites do not allow: a checkout of pipeOS builds from its
+  own vendor/ folder with cargo build --locked and is tested with
+  cargo test --locked. The slow checks that start virtual machines
+  (scripts/check-image, scripts/check-start) are not for a box: say that
+  they are still to be run.
+NOTE
+else
+    cat >> "$HOME/CLAUDE.md" <<NOTE
+- This box has no compiler. An Owner turns the build tools on (Secrets
+  page, or pipeos tools on if you manage this box): say so when work
+  needs them.
+NOTE
+fi
 
 # mine SUBJECT: whether a thread with that subject is for this box
 mine() {

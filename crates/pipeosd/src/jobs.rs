@@ -52,6 +52,10 @@ const RUNS_SHOWN: usize = 5;
 /// has no limit yet.
 const LARGEST_FILE: u64 = 64 * 1024 * 1024;
 
+/// And on a box with build tools: a program built for testing, with what a
+/// debugger reads, is larger than that (pipeOS's own are 57 MB, 2026-12-23).
+const LARGEST_BUILT_FILE: u64 = 1024 * 1024 * 1024;
+
 /// How many processes a job has at once.
 const MOST_PROCESSES: u32 = 512;
 
@@ -813,10 +817,16 @@ pub fn run(
     let started_at = write_started(&folder).map_err(|e| format!("the job {name} was not started: {e}"))?;
     // Another user with no groups of root's, which the standard library
     // sees to, and no way back: setpriv makes a set-uid program powerless.
+    let tools = crate::tools::bin(data);
+    let largest = if tools.is_some() {
+        LARGEST_BUILT_FILE
+    } else {
+        LARGEST_FILE
+    };
     let mut command = Command::new("prlimit");
     command
         // what it prints is a file too, and root's
-        .arg(format!("--fsize={LARGEST_FILE}"))
+        .arg(format!("--fsize={largest}"))
         // so many that no script notices, and too few to fill the table of
         // processes, with which nothing else could be started
         .arg(format!("--nproc={MOST_PROCESSES}"))
@@ -849,7 +859,7 @@ pub fn run(
     for (program, _) in door::Program::ALL.into_iter().zip(on).filter(|(_, on)| *on) {
         path += &format!(":{}", crate::fetched::folder(data, program).display());
     }
-    if let Some(tools) = crate::tools::bin(data) {
+    if let Some(tools) = tools {
         path += &format!(":{}", tools.display());
     }
     command.env("PATH", path);
