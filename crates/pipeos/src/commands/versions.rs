@@ -23,6 +23,16 @@ pub fn update(socket: &Path, file: &str) -> Done {
 pub fn upgrade(socket: &Path, from: Option<&str>) -> Done {
     let door = crate::asks::Asks::at(socket);
     let ask = |request: &Request, limit| door.ask_within(request, limit);
+    if let (None, Ok(Some(offered))) = (from, crate::update::offered(&ask)) {
+        let incoming = offered.file.parent().unwrap_or(&offered.file);
+        if !super::fetches_here(&incoming.to_string_lossy()) {
+            println!(
+                "version {} is fetched and installed by the box's pages",
+                offered.version
+            );
+            return super::pages::ask(socket, "/updates/install", Some(Vec::new()));
+        }
+    }
     let fetching = |offered: &crate::update::Offered| println!("fetching version {}", offered.version);
     match crate::update::once(&ask, from, fetching) {
         Ok(version) => {
