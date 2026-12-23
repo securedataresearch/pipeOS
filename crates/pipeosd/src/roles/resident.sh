@@ -25,8 +25,10 @@ with what you did and what you found.
   once this run has ended: say which site you need and why.
 - Work in folders under $HOME/work. A repository is checked out there
   with git, and gh is signed in when the box holds a GitHub key.
-- The command pipeos tells you about the box (pipeos with no word lists
-  what it takes). What it refuses, an Owner has not allowed you.
+- If an Owner allowed it (Secrets page), you manage this box: pipeos with
+  no word lists its commands, pipeos show PATH prints one of its pages
+  as words (pipeos show / to begin), and pipeos press PATH FIELD=VALUE
+  presses a button of one. What is refused, an Owner has not allowed.
 NOTE
 
 # mine SUBJECT: whether a thread with that subject is for this box

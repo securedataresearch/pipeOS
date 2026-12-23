@@ -97,11 +97,32 @@ impl Web {
         }
         body +=
             r#"<p class="hint">A key is handed to the jobs you choose, on each job's page, and to nothing else.</p>"#;
+        body += &self.resident()?;
         body += &self.remote(everywhere)?;
         Ok(Answer::page(200, self.page(who, "/secrets", "Secrets", &body)))
     }
 
     /// Managing the box over ssh: off, or on for one public key.
+    /// Whether the box's own assistant may manage the box (#440).
+    fn resident(&self) -> Result<String, String> {
+        let Response::ResidentManages { on } = self.ask(&Request::ResidentManages {})? else {
+            return Err(NOT_AN_ANSWER.into());
+        };
+        let hint = "With the assistant and the board on, this box has an assistant of its own that answers what is \
+                    written to it on the board. Allowed here, it can also do what the buttons of these pages do: \
+                    accept a box, update, start a job. It cannot see passwords, the recovery code or the box's own \
+                    keys, and it is not the administrator of the system underneath.";
+        let rows = if on {
+            let off =
+                r#"<form method="post" action="/secrets/resident/off"><button class="btn">No longer</button></form>"#;
+            row(&icon("yes", "ok"), "The assistant may manage this box", "", off)
+        } else {
+            let allow = r#"<form method="post" action="/secrets/resident" data-sure="Let the assistant manage this box?" data-lost="Whoever may write to this box on the board can then have it do what an Owner does on these pages."><button class="btn main">Allow</button></form>"#;
+            row(&icon("no", ""), "The assistant may not manage this box", "", allow)
+        };
+        Ok(group("What this box's own assistant may do", &rows, hint))
+    }
+
     fn remote(&self, everywhere: &str) -> Result<String, String> {
         let Response::Remote { key } = self.ask(&Request::Remote {})? else {
             return Err(NOT_AN_ANSWER.into());

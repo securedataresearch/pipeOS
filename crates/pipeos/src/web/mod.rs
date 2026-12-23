@@ -14,7 +14,7 @@ mod http;
 mod jobs;
 mod leaving;
 mod pages;
-pub mod pressed;
+mod pressed;
 mod routes;
 mod secrets;
 mod starting;

@@ -147,6 +147,13 @@ impl Web {
             ("POST", "/secrets/board", Some(who)) => self.fetch(who, door::Program::Pipe, true),
             ("POST", "/secrets/board/off", Some(who)) => self.fetch(who, door::Program::Pipe, false),
             ("POST", "/secrets/remote" | "/secrets/remote/off", Some(who)) => self.set_remote(who, asked),
+            ("POST", "/secrets/resident" | "/secrets/resident/off", Some(who)) => {
+                let on = asked.path == "/secrets/resident";
+                match self.ask(&Request::SetResidentManages { on }) {
+                    Ok(_) => Ok(Answer::go_to("/secrets")),
+                    Err(why) => self.secrets(who, &why),
+                }
+            }
             ("GET", "/backup", Some(who)) => self.backup(who, ""),
             ("POST", "/backup/now", Some(who)) => self.back_up(who, asked.typed("drive")),
             ("GET", "/leaving", Some(who)) => self.leaving(who),

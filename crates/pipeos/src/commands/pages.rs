@@ -2,11 +2,12 @@
 //! one, asked of the dashboard that runs here (`web::pressed`).
 
 use std::fmt::Write as _;
-use std::io::{Read, Write};
-use std::os::unix::net::UnixStream;
+use std::io::Read;
 use std::path::Path;
 use std::process::ExitCode;
 use std::time::Duration;
+
+use door::{Request, Response};
 
 use super::Done;
 
@@ -22,13 +23,14 @@ pub fn ask(door: &Path, path: &str, form: Option<Vec<String>>) -> Done {
         None => None,
         Some(fields) => Some(typed(fields).map_err(failed)?),
     };
-    let at = crate::web::pressed::place(door);
-    let answer = send(&at, path, body.as_deref()).map_err(|why| {
-        failed(format!(
-            "the dashboard was not asked at {}: {why}. This is for the user ssh logs in as, on a box whose pages are up",
-            at.display()
-        ))
-    })?;
+    let asked = Request::Page {
+        path: path.into(),
+        form: body,
+    };
+    let answer = match super::ask_within(door, &asked, LONGEST)? {
+        Response::Page { said } => said,
+        other => return Err(super::unexpected(other)),
+    };
     let (head, page) = answer.split_once("\r\n\r\n").unwrap_or((&answer, ""));
     let status: u16 = head
         .split(' ')
@@ -86,22 +88,6 @@ fn encoded(text: &str) -> String {
         }
     }
     out
-}
-
-fn send(at: &Path, path: &str, body: Option<&str>) -> std::io::Result<String> {
-    let mut stream = UnixStream::connect(at)?;
-    stream.set_read_timeout(Some(LONGEST))?;
-    let asked = match body {
-        None => format!("GET {path} HTTP/1.1\r\nHost: pipeos.local\r\n\r\n"),
-        Some(body) => format!(
-            "POST {path} HTTP/1.1\r\nHost: pipeos.local\r\nContent-Type: application/x-www-form-urlencoded\r\nContent-Length: {}\r\n\r\n{body}",
-            body.len()
-        ),
-    };
-    stream.write_all(asked.as_bytes())?;
-    let mut answer = Vec::new();
-    stream.read_to_end(&mut answer)?;
-    Ok(String::from_utf8_lossy(&answer).into_owned())
 }
 
 /// A page as its words, a line for each piece: what a person reads there,

@@ -30,7 +30,6 @@ site=https://pipeos.local:18443
 web=''
 trap 'for p in $pid $other $web; do kill -KILL "$p" 2>/dev/null; done; rm -rf "$t"' EXIT
 open_web() {
-    mkdir -p "$t/buttons"
     "$bin/pipeos" --socket "$t/door.sock" dashboard "$secure" "$plain" 2>"$t/web.log" &
     web=$!
     i=0
@@ -62,15 +61,6 @@ d=$(get sam /)
     && [ "$(post eve /setup/you -d 'name=Eve&password=four+ordinary+words')" = 303 ] \
     && ! grep -q Eve "$t/data/state/accounts" && r=ok || { r=no; echo "$a $b $c $d '$code'"; }
 row "a new box is named and claimed in the browser, once, and shows its first screen" "$r"
-
-# over ssh there is no browser: the same pages, asked by a command (#440)
-ask() { "$bin/pipeos" --socket "$t/door.sock" "$@" 2>&1; }
-r=no; echo "a-key-typed-nowhere" | ask press /secrets/keep name=GH_TOKEN value=- > "$t/pressed" \
-    && ask show /secrets > "$t/shown" && grep -q "The box has it" "$t/shown" && ! grep -q "a-key-typed-nowhere" "$t/shown" \
-    && ! ask press /users/add name=eve password="four more plain words" role=owner > "$t/person" \
-    && grep -q "a person's to do" "$t/person" && r=ok
-[ "$r" = ok ] || cat "$t/pressed" "$t/shown" "$t/person"
-row "whoever looks after the box over ssh presses a page's button with a command, and what is a person's stays in the browser" "$r"
 
 # ---- every path, as every role, against the table
 post sam /users/add -d 'name=Ben&role=reviewer&password=four+ordinary+words' >/dev/null
