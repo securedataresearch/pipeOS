@@ -78,7 +78,10 @@ needs_github() {
 
 needs_the_assistant() {
     command -v claude >/dev/null 2>&1 || waiting "the assistant is off. An Owner turns it on, on the Secrets page"
-    [ -n "${ANTHROPIC_API_KEY:-}" ] || waiting "this box has no Claude key. An Owner types it in, on the Secrets page"
+    # with a subscription's token the key that is paid for by use is put
+    # away: Claude Code would take that one first
+    if [ -n "${CLAUDE_CODE_OAUTH_TOKEN:-}" ]; then unset ANTHROPIC_API_KEY; fi
+    [ -n "${ANTHROPIC_API_KEY:-}${CLAUDE_CODE_OAUTH_TOKEN:-}" ] || waiting "this box has no Claude key. An Owner types it in, on the Secrets page"
 }
 
 # Does the role's work, `pass`, again and again for most of an hour. Then

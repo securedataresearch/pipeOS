@@ -57,7 +57,7 @@ impl Web {
             let (title, hint) = match program {
                 Program::Claude => (
                     "The assistant",
-                    "Turning it on fetches Claude Code from Anthropic, about 300 MB. This page waits while it does. It needs the Claude key below.",
+                    "Turning it on fetches Claude Code from Anthropic, about 300 MB. This page waits while it does. It needs one of the two Claude keys below.",
                 ),
                 Program::Pipe => (
                     "The board",

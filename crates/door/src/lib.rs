@@ -303,8 +303,13 @@ impl Program {
 /// The keys a box can hold for jobs: the name a program looks for, and what
 /// people call it. A fixed list, so that no name can be one that changes
 /// how a program runs, such as `PATH` (#521).
-pub const KEYS: [(&str, &str); 3] = [
+///
+/// Claude has two: a key that is paid for by use, and the token of a
+/// subscription (`claude setup-token` makes one). A job handed both uses the
+/// subscription.
+pub const KEYS: [(&str, &str); 4] = [
     ("ANTHROPIC_API_KEY", "Claude"),
+    ("CLAUDE_CODE_OAUTH_TOKEN", "Claude subscription"),
     ("GH_TOKEN", "GitHub"),
     ("PIPE_RELAY_TOKEN", "pipe"),
 ];

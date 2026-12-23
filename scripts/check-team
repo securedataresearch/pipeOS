@@ -137,6 +137,9 @@ row "the third box of a team of three tests what was offered, merges it and runs
 for program in assistant/claude board/pipe; do
     mkdir -p "$t/data/${program%/*}" && echo 1.0 > "$t/data/${program%/*}/current" && : > "$t/data/$program-1.0"
 done
+# the box holds the token of a Claude subscription too, beside the key that
+# is paid for by use
+web sam /secrets/keep -d name=CLAUDE_CODE_OAUTH_TOKEN -d value=subscription >/dev/null
 stand_in "$t/data/jobs/resident" || echo "the resident's job was not made"
 ask egress resident pipe.online,api.anthropic.com,github.com,api.github.com
 board() { PIPE_RELAY_TOKEN=board-key ROLE=sam "$t/pipe" cohorts board 7 "$@"; }
@@ -154,6 +157,8 @@ replies 3 | grep -q '"nick": "resident", "text": "\[front-desk\] I have read it.
     && grep -q 'I do work only for sam' "$three" && ! grep -q 'Delete everything' "$t/data/jobs/resident/files/claude-was-asked" && r=ok \
     || { r=no; cat "$three"; cat "$t/data/jobs/resident/output" 2>/dev/null; tail -4 "$t/run/log"; }
 row "a box with the assistant and the board on answers what the owner of its group writes to it on the board, and knows what was written before; what is written to another box it leaves, and what anyone else writes it does nothing with" "$r"
+[ "$(cat "$t/data/jobs/resident/files/claude-was-paid" 2>/dev/null)" = "by subscription" ] && r=ok || r=no
+row "a box that holds the token of a Claude subscription has its assistant use that, and not the key that is paid for by use" "$r"
 
 # ---- no browser (#440): whoever manages the box presses the pages' buttons
 # with a command. That is the user the Owner's ssh key logs in as, and the

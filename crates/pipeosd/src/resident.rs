@@ -22,7 +22,12 @@ use crate::{fetched, jobs};
 /// The job's name, and what it is told its role is.
 pub const JOB: &str = "resident";
 
-const KEYS: [&str; 3] = ["ANTHROPIC_API_KEY", "GH_TOKEN", "PIPE_RELAY_TOKEN"];
+const KEYS: [&str; 4] = [
+    "ANTHROPIC_API_KEY",
+    "CLAUDE_CODE_OAUTH_TOKEN",
+    "GH_TOKEN",
+    "PIPE_RELAY_TOKEN",
+];
 
 /// How long a button may take: fetching the assistant is the slowest.
 const LONGEST: Duration = Duration::from_secs(1800);
