@@ -40,6 +40,8 @@ done
 groups=$(pipe -o json cohorts 2>&1) || waiting "the board cannot be reached: $(printf '%s\n' "$groups" | tail -n 1)"
 board=$(printf '%s\n' "$groups" | jq -r '.cohorts[0].id // empty' 2>/dev/null)
 [ -n "$board" ] || waiting "the pipe key belongs to no group with a board"
+# whose group it is: the name at pipe that put this box in it
+owner=$(printf '%s\n' "$groups" | jq -r '.cohorts[0].owner // empty' 2>/dev/null)
 
 threads() { pipe -o json cohorts board "$board"; }
 thread() { pipe -o json cohorts board "$board" thread "$1"; }

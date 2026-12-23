@@ -6,6 +6,11 @@
 # A thread is for this box when its subject begins with the box's name and
 # a colon, or with "everyone:". What a box writes begins with its name in
 # brackets, and no box answers a box: only what a person wrote is work.
+#
+# And of the people, only one: the owner of the group, who put this box in
+# it. pipe says who wrote each post, and only that name's are handed to the
+# assistant. Anyone else who may write on the board is told so, in a
+# sentence that is ours and not the assistant's, and nothing is done.
 needs_the_assistant
 mkdir -p "$HOME/threads"
 
@@ -45,7 +50,15 @@ answer() {
     id=$1
     detail=$(thread "$id") || return
     # what people wrote: the thread's own text, and each reply no box wrote
-    all=$(printf '%s\n' "$detail" | jq -r '[.thread.text] + [.replies[]?.text | select(startswith("[") | not)] | .[] | @base64')
+    people=$(printf '%s\n' "$detail" | jq -c '[.thread] + [.replies[]? | select(.text | startswith("[") | not)]')
+    # somebody who is not the owner wrote: they are told once for each time
+    others=$(printf '%s\n' "$people" | jq -r --arg owner "$owner" '[.[] | select(.nick != $owner)] | length')
+    told=$(cat "$HOME/threads/$id.others" 2>/dev/null || echo 0)
+    if [ "$others" -gt "$told" ]; then
+        printf '[%s] I do work only for %s, whose group this is. I have done nothing with what others wrote here.\n' "$BOX" "$owner" \
+            | reply "$id" && echo "$others" > "$HOME/threads/$id.others"
+    fi
+    all=$(printf '%s\n' "$people" | jq -r --arg owner "$owner" '.[] | select(.nick == $owner) | .text | @base64')
     count=$(printf '%s\n' "$all" | grep -c . || true)
     seen=$(cat "$HOME/threads/$id.seen" 2>/dev/null || echo 0)
     [ "$count" -gt "$seen" ] || return 0

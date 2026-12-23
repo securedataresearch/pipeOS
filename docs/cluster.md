@@ -452,6 +452,11 @@ stays on the box, is written to in plain words, and does the work there.
 - **Its answers** are replies in the thread that begin with the box's
   name in brackets. No box answers a box: only what a person wrote is
   work, so two boxes cannot keep each other busy.
+- **It works for one person.** pipe says who wrote each post. Only what
+  the owner of the group wrote is handed to the assistant; anyone else who
+  may write there is told so in a fixed sentence, and nothing is done.
+  (By the board's word for who wrote it. Checking the owner's own key
+  comes with private messages.)
 - **Its walls are a job's.** Its own user, the three keys an Owner kept
   on the box, and no site until an Owner said yes to it. It is not root
   and changes nothing of the system.
