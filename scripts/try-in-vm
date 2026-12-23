@@ -237,6 +237,10 @@ fi
 if [ -z "${PIPEOS_NO_KVM:-}" ] && [ -r /dev/kvm ] && [ -w /dev/kvm ]; then accel=kvm; else accel=tcg; fi
 set -- -accel "$accel"
 [ "$accel" = tcg ] || set -- "$@" -accel tcg
+# the processor a box has, not QEMU's smallest one: pipe, which a box
+# fetches, is built for a processor of the last ten years and was stopped
+# for an instruction the smallest one lacks (SIGILL, 2026-12-23)
+set -- "$@" -cpu max
 set -- "$@" -m "$memory" -display none -nic "$net" -rtc "base=$clock" -chardev "file,id=serial,path=$log,input-path=$t/typed" -serial chardev:serial -device qemu-xhci,id=usb -device usb-kbd,bus=usb.0
 [ -z "$heard" ] || set -- "$@" -object "filter-dump,id=heard,netdev=port,file=$heard"
 [ "$watchdog" = no ] || set -- "$@" -device i6300esb -action watchdog=reset

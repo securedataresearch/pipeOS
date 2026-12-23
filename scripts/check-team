@@ -166,11 +166,14 @@ resident=$(stat -c %u "$t/data/jobs/resident/files")
 press "$resident" show /cluster; d=$rc
 web sam /secrets/resident -d go=on -o /dev/null
 press "$resident" show /cluster; e="$rc $out"
+# and what a job says for itself is on its page, where an Owner reads it
+press 802 show "/jobs/one?job=resident"; f=$out
 case "$a" in "0 done"*) ;; *) a=no ;; esac
 [ "$a" != no ] && echo "$b" | grep -q 'The box has it' && ! echo "$b" | grep -q typed-nowhere \
-    && echo "$c" | tr '\n' ' ' | grep -q "^1 .*a person's to do" && [ "$d" != 0 ] && echo "$e" | grep -q '^0 .*front-desk' && r=ok \
+    && echo "$c" | tr '\n' ' ' | grep -q "^1 .*a person's to do" && [ "$d" != 0 ] && echo "$e" | grep -q '^0 .*front-desk' \
+    && echo "$f" | grep -q 'What it last printed' && echo "$f" | grep -q "on the board of the group team, which is sam's" && r=ok \
     || { r=no; echo "$a|$c|$d|$e"; tail -4 "$t/run/log"; }
-row "whoever manages the box presses a page's button with a command: the ssh key's user, and the box's resident once an Owner let it; what is a person's stays in the browser" "$r"
+row "whoever manages the box presses a page's button with a command: the ssh key's user, and the box's resident once an Owner let it; what is a person's stays in the browser; a job's page shows what the job last printed" "$r"
 
 # ---- a name of its own at pipe (#440): an Owner's cluster key is shown to
 # pipe with the box's name, and what pipe gives that box alone is its pipe

@@ -37,11 +37,15 @@ for site in $sites; do
 done
 [ -z "$closed" ] || waiting "this box may not reach$closed yet. The first page asks an Owner, who says yes to each"
 
-groups=$(pipe -o json cohorts 2>&1) || waiting "the board cannot be reached: $(printf '%s\n' "$groups" | tail -n 1)"
+# what pipe said, on one line, and how it ended: a program that ends badly
+# and says nothing, or says it before an empty line, is still told of
+groups=$(pipe -o json cohorts 2>&1) || waiting "the board cannot be reached (pipe ended with $?): $(printf '%s' "$groups" | tr '\n' ' ' | tail -c 300)"
 board=$(printf '%s\n' "$groups" | jq -r '.cohorts[0].id // empty' 2>/dev/null)
 [ -n "$board" ] || waiting "the pipe key belongs to no group with a board"
 # whose group it is: the name at pipe that put this box in it
 owner=$(printf '%s\n' "$groups" | jq -r '.cohorts[0].owner // empty' 2>/dev/null)
+# said once a run, so that a job that is well does not say nothing
+say "on the board of the group $(printf '%s\n' "$groups" | jq -r '.cohorts[0].name // empty' 2>/dev/null), which is $owner's"
 
 threads() { pipe -o json cohorts board "$board"; }
 thread() { pipe -o json cohorts board "$board" thread "$1"; }

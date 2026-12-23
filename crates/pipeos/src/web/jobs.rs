@@ -54,6 +54,8 @@ struct JobDraft<'a> {
     name: &'a str,
     script: &'a str,
     when: Option<&'a When>,
+    /// The end of what its last run printed.
+    printed: &'a str,
 }
 
 impl Web {
@@ -97,6 +99,7 @@ impl Web {
     pub(super) fn one_job(&self, who: &Account, name: &str, why: &str) -> Result<Answer, String> {
         if name.is_empty() {
             let draft = JobDraft {
+                printed: "",
                 job: None,
                 name: "",
                 script: EXAMPLE,
@@ -108,11 +111,12 @@ impl Web {
         let Some(job) = jobs.into_iter().find(|job| job.name == name) else {
             return self.jobs(who, &format!("there is no job {name}"));
         };
-        let script = match self.ask(&Request::Script { job: name.into() })? {
-            Response::Script { script } => script,
+        let (script, printed) = match self.ask(&Request::Script { job: name.into() })? {
+            Response::Script { script, printed } => (script, printed),
             _ => return Err(NOT_AN_ANSWER.into()),
         };
         let draft = JobDraft {
+            printed: &printed,
             job: Some(&job),
             name,
             script: &script,
@@ -169,6 +173,21 @@ impl Web {
                 group("Days", &days, "With no day ticked it runs only when you press Run now."),
                 group("At", &times, "It stays the same local time when the clocks change."),
             );
+        // what the job says for itself: a role that waits for an Owner says
+        // for what, and this is where an Owner reads it
+        if !draft.printed.trim().is_empty() {
+            let lines: String = draft
+                .printed
+                .trim()
+                .lines()
+                .map(|line| format!("<li><span class=\"text\"><small>{}</small></span></li>", esc(line)))
+                .collect();
+            body += &group(
+                "What it last printed",
+                &lines,
+                "The end of it, from its last run or the one going on now.",
+            );
+        }
         if let Some(job) = job {
             let asks = self.asks_of(std::slice::from_ref(job), &format!("/jobs/one?job={}", job.name));
             if !asks.is_empty() {
@@ -197,6 +216,7 @@ impl Web {
             }),
             None => {
                 let draft = JobDraft {
+                    printed: "",
                     job: None,
                     name: &job,
                     script,
@@ -209,6 +229,7 @@ impl Web {
         if !asked.typed("new").is_empty() && self.the_jobs()?.0.iter().any(|one| one.name == job) {
             let why = format!("there is a job {job} already");
             let draft = JobDraft {
+                printed: "",
                 job: None,
                 name: &job,
                 script,
@@ -222,6 +243,7 @@ impl Web {
         };
         if let Err(why) = self.ask(&save) {
             let draft = JobDraft {
+                printed: "",
                 job: None,
                 name: &job,
                 script,

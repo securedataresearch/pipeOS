@@ -629,7 +629,10 @@ fn carry_out(request: &Request, settings: &Settings) -> Response {
             }
         }
         Request::Script { job } => match with_jobs(job, settings, |data| jobs::script(data, job)) {
-            Ok(script) => Response::Script { script },
+            Ok(script) => Response::Script {
+                script,
+                printed: jobs::printed(&settings.data_volume, job),
+            },
             Err(reason) => Response::Refused { reason },
         },
         Request::SetSchedule { job, .. }

@@ -1115,6 +1115,9 @@ pub enum Response {
     Script {
         /// It.
         script: String,
+        /// The end of what its last run printed, or the one going on.
+        #[serde(default)]
+        printed: String,
     },
     /// The answer to each request that changes a job, or what it left.
     JobSaved {
