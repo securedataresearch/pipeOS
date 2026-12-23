@@ -177,6 +177,7 @@ impl Web {
             ("GET", "/updates/now", Some(_)) => Ok(Answer::page(200, self.installing_now().unwrap_or_default())),
             ("POST", "/updates/look", Some(who)) => self.look_now(who),
             ("POST", "/updates/install", Some(_)) => Ok(self.install()),
+            ("POST", "/updates/everywhere", Some(_)) => self.install_everywhere(),
             ("GET", "/me", Some(who)) => Ok(self.me(who, "")),
             ("POST", "/me/password", Some(who)) => Ok(self.my_password(who, asked)),
             ("POST", "/sign-out", Some(_)) => {

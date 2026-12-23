@@ -58,6 +58,7 @@ What Sam asks for, and the command:
 |---|---|
 | is there a newer version | `pipeos look`, then `pipeos updates` |
 | install it on this box | `pipeos upgrade` (the box restarts; wait for `/ready` to say the new version before the next box) |
+| install it on every box of the cluster | `pipeos press /updates/everywhere` on one box, then `pipeos show /updates` until it says where it is; it stops at the first box that does not come back healthy (boxes from 2026.12.4 on) |
 | go back a version | `pipeos go-back`, read what it says, then `pipeos go-back --yes` |
 | give a box a role | `pipeos role NAME` |
 | turn the assistant or the board on | `pipeos assistant on`, `pipeos board on` |

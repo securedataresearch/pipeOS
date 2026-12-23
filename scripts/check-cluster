@@ -1,5 +1,5 @@
 #!/bin/sh
-# inputs: @programs scripts/door-stand-ins scripts/as-root scripts/team-stand-ins
+# inputs: @programs scripts/door-stand-ins scripts/as-root scripts/team-stand-ins image/trial-keys/
 #
 # Four boxes on one network (#359, #400, #428): the two programs as built for
 # a box, four times, each in a network of its own with a cable to one switch.
@@ -11,6 +11,8 @@ cd "$(dirname "$0")/.."
 if [ "${1:-}" != inside ]; then
     # built outside, where the user's own files are
     . scripts/door-stand-ins
+    # a pipeosd that is some version: one that is none is offered no other
+    as_version 2027.03
     # processes of its own too, so that nothing it starts outlives it
     scripts/as-root "$t" unshare --net --pid --fork --kill-child --mount-proc sh "$0" inside "$t" "$bin"; exit
 fi
@@ -51,8 +53,8 @@ switch_on() {
     rm -f "$b/door.sock"
     eval "holder=\$holder$1"
     # in the box's own network, as its jobs then are: each has its own ports
-    PATH="$t/bin:$PATH" nsenter -t "$holder" -n "$bin/pipeosd" --allow-uid "$(id -u)" --socket "$b/door.sock" --sys-root "$t/sys" \
-        --data-volume "$d/box$1" --mounts "$b/mounts" 2>>"$b/daemon.log" &
+    PATH="$t/bin:$PATH" nsenter -t "$holder" -n "$t/pipeosd-2027.03" --allow-uid "$(id -u)" --socket "$b/door.sock" --sys-root "$t/sys" \
+        --data-volume "$d/box$1" --mounts "$b/mounts" --release-keys "$PWD/image/trial-keys" 2>>"$b/daemon.log" &
     eval "daemon$1=$!"; programs="$programs $!"
     until [ -S "$b/door.sock" ]; do sleep 0.05; done
     nsenter -t "$holder" -n "$bin/pipeos" --socket "$b/door.sock" dashboard 2>>"$b/web.log" &
@@ -189,6 +191,24 @@ b=$(get 1 /secrets/forget -X POST -d name=ANTHROPIC_API_KEY)
 [ "$a$b" = 303303 ] && ! ls "$t"/box?/data/vault/key-ANTHROPIC_API_KEY >/dev/null 2>&1 || r=no
 [ "$r" = ok ] || { echo "$a $b"; sed -n 's/.*role="alert">\([^<]*\).*/\1/p' "$t/page"; ls "$t"/box?/data/vault/; tail -2 "$t"/box?/daemon.log; }
 row "an Owner types a key in once and every box holds it, unreadable on the way; forgotten on one, it is gone from all" "$r"
+
+# every box at once (#376): one press on one box has the others install the
+# newest version their lists offer, one after another, and that box last.
+# Here every box is offered a version that is nowhere to fetch, so the first
+# one asked cannot: it stops there. That a box really updates is in
+# scripts/check-start; four boxes doing so in turn is tried by hand.
+echo "{\"format\":1,\"number\":1,\"signed\":\"$(date -u -d yesterday +%Y-%m-%d)\",\"stale-after\":\"$(date -u -d '+89 days' +%Y-%m-%d)\",\"versions\":[{\"version\":\"2099.01\",\"size\":1,\"sha512\":\"$(printf '%0128d' 0)\"}]}" > "$t/list"
+PIPEOS_RELEASE_KEY_ED25519=$(cat image/trial-keys/ed25519.seed) PIPEOS_RELEASE_KEY_ML_DSA_87=$(cat image/trial-keys/ml-dsa-87.seed) "$bin/pipeos-sign" sign version-list "$t/list"
+for number in 1 2 3 4; do "$bin/pipeos" --socket "$t/box$number/door.sock" updates "$t/list" >"$t/offered" 2>&1 || true; done
+get 1 /updates >/dev/null; grep -q 'Update every box to 2099.01' "$t/page" && r=ok || r=no
+a=$(get 1 /updates/everywhere -X POST)
+stopped() { get 1 /updates >/dev/null; grep -q 'role="alert">[^<]*could not be fetched[^<]*The boxes after it were left as they are' "$t/page"; }
+within 90 stopped && grep -q '2099.01 is ready' "$t/page" || r=no
+tried=0
+for number in 2 3 4; do get "$number" /updates >/dev/null; ! grep -q 'role="alert">[^<]*could not be fetched' "$t/page" || tried=$((tried + 1)); done
+[ "$a$tried" = 3031 ] && [ ! -e "$t/restarts" ] || r=no
+[ "$r" = ok ] || { echo "$a $tried"; cat "$t/offered"; get 1 /updates >/dev/null; sed 's/<[^>]*>/ /g' "$t/page" | tr -s ' \n' ' ' | cut -c1-900; }
+row "one press on one box updates every box, one at a time and that box last; a box that cannot stops it there, and no box after it is touched" "$r"
 
 # the four boxes build something (#578). What is not ours stands in
 # (scripts/team-stand-ins); the boxes, their jobs and the pages are real.

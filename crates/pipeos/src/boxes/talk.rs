@@ -36,6 +36,10 @@ pub enum Ask {
     /// An Owner here typed in a key for every box, or with none has it
     /// forgotten on every box. From a member.
     TakeKey { name: String, value: Option<Secret> },
+    /// An Owner here updates every box: install the newest version you are
+    /// offered, as your own button does. Asked again, a box that could not
+    /// says why. From a member.
+    Update {},
     /// Let us work out six digits: this is the digest of my number. To a box
     /// that waits.
     Compare { commitment: String },

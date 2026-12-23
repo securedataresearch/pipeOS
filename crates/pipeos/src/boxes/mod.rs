@@ -140,9 +140,23 @@ struct Asker {
     when: Instant,
 }
 
+/// What became of another box's asking this one to update.
+#[derive(Debug, Default)]
+enum Asked {
+    #[default]
+    No,
+    /// Asked, and the pages have not begun yet.
+    Waits,
+    Begun,
+    /// Why not, until the box that asked has heard it.
+    Failed(String),
+}
+
 /// This box among the others.
 #[derive(Debug)]
 pub struct Boxes {
+    /// Whether a box of the cluster asked this one to update.
+    update: Mutex<Asked>,
     door: Asks,
     me: Identity,
     id: String,
@@ -187,6 +201,7 @@ impl Boxes {
         };
         let id = me.known_by().id();
         let boxes = Arc::new(Boxes {
+            update: Mutex::default(),
             door,
             id: id.clone(),
             me,
@@ -455,6 +470,39 @@ impl Boxes {
             }
         }
         (have, failed)
+    }
+
+    /// Asks another box to install the newest version it is offered. False
+    /// when it does not answer; an error is its own reason for not updating.
+    pub fn ask_to_update(&self, id: &str) -> Result<bool, String> {
+        let at = self.others().into_iter().find(|(other, ..)| other == id);
+        let Some((_, _, Some(at))) = at else {
+            return Ok(false);
+        };
+        let Ok(mut talk) = self.open(at, |who: &KnownBy| who.id() == id) else {
+            return Ok(false);
+        };
+        talk.ask(&Ask::Update {}).map(|_| true)
+    }
+
+    /// Whether a box of the cluster asked this one to update and nothing was
+    /// begun yet. Said once.
+    pub fn update_wanted(&self) -> bool {
+        let mut asked = held(&self.update);
+        let wanted = matches!(*asked, Asked::Waits);
+        if wanted {
+            *asked = Asked::Begun;
+        }
+        wanted
+    }
+
+    /// The update another box asked for did not work: it is told why when it
+    /// asks again.
+    pub fn update_failed(&self, why: &str) {
+        let mut asked = held(&self.update);
+        if matches!(*asked, Asked::Begun) {
+            *asked = Asked::Failed(why.into());
+        }
     }
 
     /// The other boxes of the cluster: id, name, and where it is if it answers.
@@ -910,6 +958,22 @@ impl Boxes {
             Ask::TakeKey { name, value } if member => {
                 self.door.ask(&Request::TakeKey { from: id, name, value })?;
                 Ok(Told::Done {})
+            }
+            // what is installed is this box's own business still: the newest
+            // version its own list offers, checked as ever. The pages begin it
+            Ask::Update {} if member => {
+                let mut asked = held(&self.update);
+                match std::mem::take(&mut *asked) {
+                    Asked::Failed(why) => Err(why),
+                    Asked::No => {
+                        *asked = Asked::Waits;
+                        Ok(Told::Done {})
+                    }
+                    going => {
+                        *asked = going;
+                        Ok(Told::Done {})
+                    }
+                }
             }
             Ask::Compare { commitment } if self.waits() => {
                 self.may_compare(from)?;
