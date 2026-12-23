@@ -66,10 +66,20 @@ fn both() -> String {
 fn keys(role: Role) -> Vec<String> {
     let names: &[&str] = match role {
         Role::Unknown => &[],
-        Role::Coordinator => &["ANTHROPIC_API_KEY", "PIPE_RELAY_TOKEN"],
-        Role::Builder | Role::Tester => &["ANTHROPIC_API_KEY", "GH_TOKEN", "PIPE_RELAY_TOKEN"],
+        Role::Coordinator => &["ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN", "PIPE_RELAY_TOKEN"],
+        Role::Builder | Role::Tester => &[
+            "ANTHROPIC_API_KEY",
+            "CLAUDE_CODE_OAUTH_TOKEN",
+            "GH_TOKEN",
+            "PIPE_RELAY_TOKEN",
+        ],
         Role::Runner => &["GH_TOKEN", "PIPE_RELAY_TOKEN"],
-        Role::TesterAndRunner => &["ANTHROPIC_API_KEY", "GH_TOKEN", "PIPE_RELAY_TOKEN"],
+        Role::TesterAndRunner => &[
+            "ANTHROPIC_API_KEY",
+            "CLAUDE_CODE_OAUTH_TOKEN",
+            "GH_TOKEN",
+            "PIPE_RELAY_TOKEN",
+        ],
     };
     names.iter().map(|name| (*name).to_string()).collect()
 }

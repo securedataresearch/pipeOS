@@ -41,7 +41,12 @@ PIPE
 # with a sentence around the list. What it was asked is kept to look at.
 cat > "$s/claude" <<'CLAUDE'
 #!/bin/sh
-[ "$ANTHROPIC_API_KEY" = claude-key ] || { echo "Invalid API key" >&2; exit 1; }
+# as Claude Code does: a key that is paid for by use is taken first
+case "${ANTHROPIC_API_KEY:-}/${CLAUDE_CODE_OAUTH_TOKEN:-}" in
+claude-key/*) echo "by use" > "$HOME/claude-was-paid" ;;
+/subscription) echo "by subscription" > "$HOME/claude-was-paid" ;;
+*) echo "Invalid API key" >&2; exit 1 ;;
+esac
 printf '%s\n' "$@" > "$HOME/claude-was-asked"
 case "$*" in
 *--resume*) echo "You wrote before: $(cat "$HOME/first-said"). And now: $2"; exit ;;
