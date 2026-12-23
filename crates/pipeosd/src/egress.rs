@@ -257,7 +257,7 @@ impl RunningProxy {
             .local_addr()
             .map_err(|e| format!("the port for the job's sites cannot be read: {e}"))?;
         let token = crypto::password::token().map_err(|e| e.to_string())?;
-        let expected_proxy_auth = format!("Basic {}", base64_encode(format!("job:{token}").as_bytes()));
+        let expected_proxy_auth = base64_encode(format!("job:{token}").as_bytes());
         let max_bytes = policy.max_bytes.unwrap_or(DEFAULT_EGRESS_MAX_BYTES);
         let state = Arc::new(Mutex::new(AuditState::default()));
         let shared = Arc::new(Shared {
@@ -522,9 +522,18 @@ fn handle_connection(mut stream: TcpStream, shared: &Shared) {
     }
 }
 
+/// Whether what a program sent as `Proxy-Authorization` is this job's word.
+/// The scheme's name is in either case, as HTTP has it: curl writes `Basic`,
+/// and pipe's library writes `basic`, which was refused until 2026-12-23,
+/// so that no job reached the board with the real pipe.
+fn is_the_jobs(sent: &str, expected: &str) -> bool {
+    let (scheme, word) = sent.trim().split_once(' ').unwrap_or(("", ""));
+    scheme.eq_ignore_ascii_case("basic") && crypto::same_bytes(word.trim().as_bytes(), expected.as_bytes())
+}
+
 fn handle_connect(mut job: TcpStream, head: ParsedHead, shared: &Shared, open: &Open<'_>, asking: Place<'_>) {
     let auth = header_value(&head.headers, "proxy-authorization").unwrap_or("");
-    if !crypto::same_bytes(auth.as_bytes(), shared.expected_proxy_auth.as_bytes()) {
+    if !is_the_jobs(auth, &shared.expected_proxy_auth) {
         let _ = write_http_response(
             &job,
             407,
@@ -1032,6 +1041,15 @@ fn base64_encode(input: &[u8]) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_jobs_word_is_taken_with_the_scheme_in_either_case_and_no_other_word_is() {
+        assert!(super::is_the_jobs("Basic am9iOng=", "am9iOng="));
+        assert!(super::is_the_jobs("basic am9iOng=", "am9iOng="));
+        assert!(!super::is_the_jobs("basic am9iOnk=", "am9iOng="));
+        assert!(!super::is_the_jobs("Bearer am9iOng=", "am9iOng="));
+        assert!(!super::is_the_jobs("", "am9iOng="));
+    }
+
     use super::*;
 
     /// A client hello as a record, naming `site` or no site.

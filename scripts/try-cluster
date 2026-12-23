@@ -38,6 +38,7 @@ Needs what scripts/check-start needs, and user namespaces or root.
 """
 import fcntl
 import glob
+import hashlib
 import http.cookiejar
 import os
 import re
@@ -97,8 +98,17 @@ def wait_for(what, seconds, question):
 def prepare(image):
     if image is None:
         out = f"{HERE}/target/try-cluster"
-        if not os.path.exists(f"{out}/trial-built"):
-            # nothing, or what a build that failed left
+        # the image of this checkout as it is now, and not of the one it
+        # was built from last week: what git says the files are, changed
+        # ones included
+        git = lambda *words: subprocess.run(["git", "-C", HERE, *words], capture_output=True).stdout
+        now = hashlib.sha256(git("rev-parse", "HEAD") + git("diff", "HEAD", "--", "crates", "image", "scripts/assemble-image", "scripts/build-trial")).hexdigest()
+        try:
+            built_from = open(f"{out}/built-from").read()
+        except OSError:
+            built_from = ""
+        if not os.path.exists(f"{out}/trial-built") or built_from != now:
+            # nothing, what a build that failed left, or another checkout's
             shutil.rmtree(out, ignore_errors=True)
         os.makedirs(out, exist_ok=True)
         print("building the image, if it is not there", flush=True)
@@ -106,6 +116,7 @@ def prepare(image):
         os.environ.setdefault("PIPEOS_PACKAGE_CACHE", os.path.expanduser("~/.cache/pipeos/packages"))
         if subprocess.run([f"{HERE}/scripts/build-trial", "--once", out], stdout=subprocess.DEVNULL).returncode:
             stop("there is no image to start")
+        open(f"{out}/built-from", "w").write(now)
         image, = glob.glob(f"{out}/pipeos-*.squashfs")
     image = os.path.abspath(image)
     work = tempfile.mkdtemp(prefix="try-cluster.", dir=os.path.dirname(image))
@@ -345,12 +356,19 @@ def team(boxes, keys_file):
     first.page("/cluster/team", go="on")
     wait_for("each box has a role", 60, lambda: "Runs the app" in first.page("/cluster"))
     say("and a team")
+    # an account is on the box it was made on until its Owner copies it
+    wrong = alert(first.page("/users/copy", name="Sam"))
+    say("the Owner's account is on every box" if not wrong else f"the Owner's account: {wrong}")
     for box in boxes[1:]:
         wait_for(f"the Owner's account on box {box.number}", 120, lambda box=box: (
             box.page("/sign-in", name="Sam", password=PASSWORD), "Secrets" in box.page("/"))[1])
     if cluster_key:
         wrong = alert(first.page("/secrets/pipe", value=cluster_key))
-        say("every box has its own name at pipe" if not wrong else f"the cluster key: {wrong}")
+        # by what each box then holds, not by nothing having been said
+        without = [str(box.number) for box in boxes if "The pipe key The box has it" not in re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", box.page("/secrets")))]
+        if wrong or without:
+            stop(f"the cluster key: {wrong or 'no pipe key on box ' + ', '.join(without)}")
+        say("every box has its own name at pipe, and its own pipe key")
     for name in KEYS:
         if name == "PIPE_RELAY_TOKEN" and cluster_key:
             continue
@@ -377,6 +395,11 @@ def team(boxes, keys_file):
         asked = len(lines)
         for box in boxes:
             found = re.findall(r"[a-z]+ wants to reach [^<]+", box.page("/"))
+            # a job that was made after the sites were allowed asks again
+            for wanted in found:
+                job, _, site = wanted.partition(" wants to reach ")
+                if site in SITES:
+                    box.page("/jobs/allow", job=job, site=site)
             for job in ("team", "resident"):
                 found += [f"{job}: {line}" for line in re.findall(r"[0-2][0-9]:[0-5][0-9]:[0-5][0-9] [^<\n]+", box.page(f"/jobs/one?job={job}"))]
             for line in found:

@@ -457,6 +457,34 @@ pub fn script(data: &Path, name: &str) -> Result<String, String> {
     fs::read_to_string(file).map_err(|e| format!("what the job {name} runs cannot be read: {e}"))
 }
 
+/// How much of what a job printed its page shows.
+const PRINTED_SHOWN: u64 = 2 * 1024;
+
+/// The end of what a job's last run printed, or the one going on: whole
+/// lines, and nothing that is not text. Nothing, when it cannot be read.
+pub fn printed(data: &Path, name: &str) -> String {
+    let read = || -> Result<Vec<u8>, String> {
+        let mut file = File::open(folder_of(data, name)?.join("output")).map_err(|e| e.to_string())?;
+        let length = file.metadata().map_or(0, |found| found.len());
+        let from = length.saturating_sub(PRINTED_SHOWN);
+        let mut end = Vec::new();
+        file.seek(SeekFrom::Start(from))
+            .and_then(|_| file.take(PRINTED_SHOWN).read_to_end(&mut end))
+            .map_err(|e| e.to_string())?;
+        // not half a line, when the beginning was left out
+        if from > 0 {
+            let first = end
+                .iter()
+                .position(|byte| *byte == b'\n')
+                .map_or(end.len(), |at| at + 1);
+            end.drain(..first);
+        }
+        Ok(end)
+    };
+    let text = String::from_utf8_lossy(&read().unwrap_or_default()).into_owned();
+    text.chars().filter(|c| *c == '\n' || !c.is_control()).collect()
+}
+
 /// Every job, and how it is getting on.
 pub fn list(data: &Path, working: &Working) -> Result<Vec<Job>, String> {
     let jobs = names(data)?.into_iter().map(|name| {
