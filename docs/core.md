@@ -227,8 +227,13 @@ Sam accepted these for now; any of them can be overturned in review.
 1. **ssh.** `sshd` is in the image and off. The Owner turns it on behind the
    advanced switch. Built on 2026-12-22: the switch is on the Secrets page
    and takes one public key; the login is the user `manage`, never root and
-   never with a password; a box whose pages do not come up cannot have it
-   turned on (Sam chose the page only).
+   never with a password. Since 2026-12-23 there is a second way, which
+   Sam chose on 2026-12-22: a file `pipeos-ssh-key.pub` with one public key
+   at the top of the stick's first partition (FAT, so any computer can put
+   it there) turns ssh on for that key at the next start. It is taken
+   once: an Owner who then turns ssh off, or gives another key, is not
+   undone by a later start. Whoever can put the file there holds the
+   stick, and the stick is the box.
 2. **Where the system lives.** On a USB stick, as today. Both system slots
    (#374) and the data live on the stick; the internal drive is not used. The
    installer (#426) and the network install (#431) write to a stick in the

@@ -78,6 +78,24 @@ fn with_grub_file<T>(settings: &Settings, stick: &slots::Stick, work: impl FnOnc
     })
 }
 
+/// A small file of text at the top of the stick's first partition, if it is
+/// there. The partition is mounted for reading, and only while it is read.
+pub(super) fn text_on_stick(settings: &Settings, name: &str) -> Option<String> {
+    let read = |file: &Path| {
+        let found = fs::metadata(file).ok()?;
+        (found.is_file() && found.len() <= 16 * 1024).then(|| fs::read_to_string(file).ok())?
+    };
+    if let Some(dir) = &settings.boot_dir {
+        return read(&dir.join(name));
+    }
+    let device = own_stick(settings).ok()?.partition(1).ok()?;
+    with_mounted(settings, &device, "vfat", "ro,nodev,nosuid,noexec", |dir| {
+        read(&dir.join(name))
+    })
+    .ok()
+    .flatten()
+}
+
 /// Writes GRUB's two words as `words` has them.
 fn tell_grub(settings: &Settings, stick: &slots::Stick, words: &boot::Words) -> Result<(), String> {
     let (good, trying) = boot::for_grub(words, false);

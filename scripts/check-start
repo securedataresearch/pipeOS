@@ -649,7 +649,12 @@ row "a restart keeps the history of jobs; a power cut loses what came since, and
 # rows above, as its file would be on a larger stick, started once more.
 # What was kept on it is still there, and the volume is sound
 truncate -s +192M "$t/stick"
-if vm --on "$t/stick" --run 'echo "room: $(df -m /data | awk "NR==2 {print \$2}")"; echo "kept: $(ls /data/jobs)"; sync' "$img" "$t/grow.log" >/dev/null; then
+# and a key for ssh, left on its first partition by whoever holds the stick
+# (#440), as a file any computer can put there
+echo "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIPWS+dKEj6Ahx19VuuQVC+5zuW3kW/2PMJQwFrh9Vwn2 left-on-the-stick" > "$t/pipeos-ssh-key.pub"
+part1=$(locked sbin/sfdisk -d "$t/stick" 2>/dev/null | sed -n 's/^.*1 : start= *\([0-9]*\),.*$/\1/p')
+MTOOLS_SKIP_CHECK=1 locked usr/bin/mcopy -i "$t/stick@@$((part1 * 512))" "$t/pipeos-ssh-key.pub" ::/pipeos-ssh-key.pub || echo "the key was not put on the stick"
+if vm --on "$t/stick" --run 'echo "room: $(df -m /data | awk "NR==2 {print \$2}")"; echo "kept: $(ls /data/jobs)"; echo "ssh: $(su -s /bin/sh pipeos -c "pipeos remote" 2>&1 | head -1)"; echo "answers: $(rc-service pipeos-remote status 2>&1 | tail -1)"; sync' "$img" "$t/grow.log" >/dev/null; then
     room=$(tr -d '\r' < "$t/grow.log" | sed -n 's/^room: //p') kept=$(tr -d '\r' < "$t/grow.log" | sed -n 's/^kept: //p')
     part4=$(locked sbin/sfdisk -d "$t/stick" | sed -n 's/^.*4 : start= *\([0-9]*\), size= *\([0-9]*\),.*$/\1 \2/p')
     dd if="$t/stick" of="$t/data" bs=512 skip="${part4% *}" count="${part4#* }" status=none 2>/dev/null || true
@@ -657,7 +662,11 @@ if vm --on "$t/stick" --run 'echo "room: $(df -m /data | awk "NR==2 {print \$2}"
         || { r=no; echo "room $room, kept $kept"; show "$t/fsck.log"; }
 else r=no; fi
 [ "$r" = ok ] || show "$t/grow.log"
+s=no
+grep -a '^ssh: ' "$t/grow.log" | tr -d '\r' | grep -q '^ssh: on, for the key ssh-ed25519 .* left-on-the-stick' \
+    && grep -a '^answers: ' "$t/grow.log" | grep -q 'started' && s=ok || { s=no; grep -a '^ssh: \|^answers: \|pipeos-ssh-key' "$t/grow.log"; }
 row "a stick larger than the file it was written from: at its next start the data volume takes the rest of the stick, and keeps what was on it" "$r"
+row "a stick with one public key in a file on its first partition starts with ssh on for that key" "$s"
 
 rm -f "$t/stick.firmware"
 stick "$img" "$t/stick" >/dev/null

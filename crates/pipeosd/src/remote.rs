@@ -71,18 +71,49 @@ pub fn one_key(text: &str) -> Result<String, String> {
         .join(" "))
 }
 
+/// The file on a stick's first partition that turns ssh on (#440): one
+/// public key, as the Secrets page takes it. That partition is FAT, so any
+/// computer can put the file there, and whoever can do that holds the
+/// stick, which is the box.
+pub const ON_THE_STICK: &str = "pipeos-ssh-key.pub";
+
+/// At a start: turns ssh on for the key in the stick's file, once. What
+/// was taken is remembered, so that an Owner who then turns ssh off, or
+/// gives another key, is not undone by the next start; a different key in
+/// the file is a new word from whoever holds the stick. The service that
+/// answers ssh starts after `pipeosd` and reads what is kept here.
+pub fn take_from_stick(state_dir: &Path, on_stick: &str) {
+    let key = match one_key(on_stick) {
+        Ok(key) => key,
+        Err(why) => return eprintln!("pipeosd: {ON_THE_STICK} on the stick was not taken: {why}"),
+    };
+    let taken = file(state_dir).with_file_name("from-the-stick");
+    if fs::read_to_string(&taken).is_ok_and(|before| before.trim() == key) {
+        return;
+    }
+    let kept = keep(state_dir, &key).and_then(|()| fs::write(&taken, format!("{key}\n")).map_err(|e| e.to_string()));
+    match kept {
+        Ok(()) => eprintln!("pipeosd: managing this box over ssh is on, for the key in {ON_THE_STICK} on the stick"),
+        Err(why) => eprintln!("pipeosd: {ON_THE_STICK} on the stick was not taken: {why}"),
+    }
+}
+
+/// Writes the key where the service reads it.
+fn keep(state_dir: &Path, key: &str) -> Result<(), String> {
+    let file = file(state_dir);
+    let folder = file.parent().ok_or("the saved state has no place for it")?;
+    let said = |e: std::io::Error| format!("the key was not kept: {e}");
+    fs::create_dir_all(folder).map_err(said)?;
+    fs::set_permissions(folder, fs::Permissions::from_mode(0o700)).map_err(said)?;
+    fs::write(&file, format!("{key}\n")).map_err(said)
+}
+
 /// Turns ssh on for `new`, or off, and says what holds after.
 pub fn set(state_dir: &Path, new: Option<&str>) -> Result<Option<String>, String> {
     let file = file(state_dir);
     let new = new.map(one_key).transpose()?;
     match &new {
-        Some(key) => {
-            let folder = file.parent().ok_or("the saved state has no place for it")?;
-            let said = |e: std::io::Error| format!("the key was not kept: {e}");
-            fs::create_dir_all(folder).map_err(said)?;
-            fs::set_permissions(folder, fs::Permissions::from_mode(0o700)).map_err(said)?;
-            fs::write(&file, format!("{key}\n")).map_err(said)?;
-        }
+        Some(key) => keep(state_dir, key)?,
         None => match fs::remove_file(&file) {
             Ok(()) => {}
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
@@ -115,6 +146,27 @@ pub fn set(state_dir: &Path, new: Option<&str>) -> Result<Option<String>, String
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_key_on_the_stick_is_taken_once_and_an_owner_who_then_turns_ssh_off_is_not_undone() {
+        let dir = std::env::temp_dir().join(format!("pipeos-remote-stick-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let one = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIBvV6wZ5dYQ3mX7QkqkqkqkqkqkqkqkqkqkqkqkqkqkQ a";
+        let two = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIBvV6wZ5dYQ3mX7QkqkqkqkqkqkqkqkqkqkqkqkqkqkQ b";
+        take_from_stick(&dir, &format!("{one}\n"));
+        assert_eq!(key(&dir).as_deref(), Some(one));
+        // an Owner turns it off; the same file at the next start changes nothing
+        fs::remove_file(file(&dir)).unwrap();
+        take_from_stick(&dir, one);
+        assert_eq!(key(&dir), None);
+        // another key in the file is a new word
+        take_from_stick(&dir, two);
+        assert_eq!(key(&dir).as_deref(), Some(two));
+        // and what is not one key is not taken
+        take_from_stick(&dir, "command=\"sh\" ssh-ed25519 AAAA");
+        assert_eq!(key(&dir).as_deref(), Some(two));
+        let _ = fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn one_public_key_is_taken_and_a_line_with_options_is_not() {

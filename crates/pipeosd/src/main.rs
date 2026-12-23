@@ -237,6 +237,13 @@ fn serve(settings: Settings) -> io::Result<()> {
     if let Err(why) = close_directories(&settings) {
         eprintln!("pipeosd: {why}");
     }
+    // a key that whoever made the stick left on it, for a box that is to
+    // be looked after with no browser
+    if !matches!(start, Some(boot::Start::WrongSlot | boot::Start::WrongSlotAgain))
+        && let Some(key) = updating::text_on_stick(&settings, remote::ON_THE_STICK)
+    {
+        remote::take_from_stick(&settings.state_dir, &key);
+    }
     if let Err(why) = health::data_volume_is_mounted(&places(&settings)).and_then(|()| settings.working.fill()) {
         eprintln!("pipeosd: working set: {why}");
     }
