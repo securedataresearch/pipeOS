@@ -1,7 +1,8 @@
 # ---- The builder: writes the oldest piece of work that is not in yet, and
 # offers it as a pull request. One piece at a time, in order: the next may
 # need the one before. A piece the tester sent back is written again, with
-# the tester's reason.
+# the tester's reason. A piece whose thread names a branch starts from that
+# branch and is offered against it.
 needs_the_assistant
 needs_github
 
@@ -34,8 +35,17 @@ build() {
         return
     }
     git remote set-head origin -a >/dev/null 2>&1 || true
-    base=$(git symbolic-ref --short -q refs/remotes/origin/HEAD) || base=
-    base=${base#origin/}
+    base=$(branch_named "$detail")
+    if [ -n "$base" ]; then
+        is_a_branch "$base" || {
+            printf 'could-not: %s has no branch %s.\n' "$repository" "$base" | reply "$id"
+            say "could not: $repository has no branch $base"
+            return
+        }
+    else
+        base=$(git symbolic-ref --short -q refs/remotes/origin/HEAD) || base=
+        base=${base#origin/}
+    fi
     if [ -z "$base" ]; then
         # a repository with nothing in it yet: it gets its first commit
         base=main
@@ -61,9 +71,18 @@ You offered this once, and the tester sent it back, saying:
 
 $why"
     fi
-    prompt="$prompt
+    if [ -f CLAUDE.md ]; then
+        # a repository that says how it is worked in: that holds, and not
+        # what an office's small program is told
+        prompt="$prompt
 
-How it will be run: on a small machine that has Python 3 with its standard library, sqlite and the usual shell tools, where nothing else can be installed. If the repository has an executable file named run at its top, that is started, and has to serve HTTP on the port that the environment variable PORT names. If it has none, its files are served as a plain website. Keep to whichever is there, and for something new choose the simpler.
+How this repository is worked in is said in its file CLAUDE.md. Read that first and keep to it. Your branch began at the branch $base, and is offered against it."
+    else
+        prompt="$prompt
+
+How it will be run: on a small machine that has Python 3 with its standard library, sqlite and the usual shell tools, where nothing else can be installed. If the repository has an executable file named run at its top, that is started, and has to serve HTTP on the port that the environment variable PORT names. If it has none, its files are served as a plain website, which has to have an index.html at its top. Keep to whichever is there, and for something new choose the simpler."
+    fi
+    prompt="$prompt
 
 Write the code and tests for it, and run them. Do not push, and do not open a pull request: that is done for you when you finish. End with a short paragraph, in plain words, that says what you did."
     said=$(claude -p "$prompt" --permission-mode bypassPermissions 2>&1) || {
@@ -102,7 +121,8 @@ pass() {
         merged | running) continue ;;
         new | sent-back) build "$id" "$detail" "$state" ;;
         esac
-        # offered, or one that could not be done: the next waits for it
+        # offered, passed and waiting for a person to merge it, or one
+        # that could not be done: the next waits for it
         cd "$HOME" || exit 1
         return 0
     done

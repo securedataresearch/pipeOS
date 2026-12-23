@@ -6,7 +6,10 @@
 # The team talks on one board, a group's at pipe, that a person can read.
 # A piece of work is a thread there. Its subject ends in a mark,
 # [REQUEST N/OF], its first line names the repository, and each box says
-# in a reply what it did with it.
+# in a reply what it did with it. The lines after the first, up to the
+# empty one, say what else was asked: `branch: NAME` for a branch that is
+# not the repository's main one, and `merges: a person` when the tester is
+# to merge nothing (#389).
 set -u
 PATH="$HOME/bin:$PATH"
 export PATH
@@ -62,12 +65,26 @@ pieces() {
 # reply too, and the team goes by it.
 state_of() {
     printf '%s\n' "$1" | jq -r '[.replies[]?.text | split("\n")[0] | split(" ")[0] | rtrimstr(":")
-        | select(. == "offered" or . == "merged" or . == "sent-back" or . == "running" or . == "could-not")] | last // "new"'
+        | select(. == "offered" or . == "passed" or . == "merged" or . == "sent-back" or . == "running" or . == "could-not")] | last // "new"'
 }
 # The repository a piece is for, as its first line says; nothing if that is
 # not an owner and a name.
 repository_of() {
     printf '%s\n' "$1" | jq -r .thread.text | sed -n '1s/^repository: //p' | grep -Ex '[A-Za-z0-9_][A-Za-z0-9_.-]*/[A-Za-z0-9_][A-Za-z0-9_.-]*'
+}
+# The branch a piece is for, if its thread names one; as it is written
+# there, which may be no branch at all.
+branch_named() {
+    printf '%s\n' "$1" | jq -r .thread.text | sed -n '/^$/q;s/^branch: //p' | head -n 1
+}
+# is_a_branch NAME, in a repository's folder after a fetch: whether GitHub
+# has that branch.
+is_a_branch() {
+    git check-ref-format --branch "$1" >/dev/null 2>&1 && git rev-parse -q --verify "refs/remotes/origin/$1" >/dev/null
+}
+# Whether a person merges what passed, and not the tester.
+person_merges() {
+    printf '%s\n' "$1" | jq -r .thread.text | sed '/^$/q' | grep -qx 'merges: a person'
 }
 needs_github() {
     [ -n "${GH_TOKEN:-}" ] || waiting "this box has no GitHub key. An Owner types it in, on the Secrets page"

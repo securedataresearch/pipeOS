@@ -171,8 +171,32 @@ fn is_a_repository(text: &str) -> bool {
         .is_some_and(|(owner, name)| part(owner) && part(name))
 }
 
+/// Whether it is a branch's name, and nothing a shell or git would read as
+/// anything else.
+fn is_a_branch(text: &str) -> bool {
+    let plain = |c: char| c.is_ascii_alphanumeric() || "_.-/".contains(c);
+    text.len() <= 100
+        && text.starts_with(|c: char| c.is_ascii_alphanumeric())
+        && text.chars().all(plain)
+        && !text.contains("..")
+        && !text.contains("//")
+        && !text.ends_with(['/', '.'])
+        && !text.ends_with(".lock")
+}
+
+/// Where a request's work goes, and who merges it.
+pub struct How<'a> {
+    /// The repository at GitHub.
+    pub repository: &'a str,
+    /// The branch, or empty for the repository's main one.
+    pub branch: &'a str,
+    /// Whether a person merges, and not the tester.
+    pub person_merges: bool,
+}
+
 /// Keeps what a person asks the team for, where the coordinator finds it.
-pub fn ask(data: &Path, text: &str, repository: &str, by: &str) -> Result<(), String> {
+pub fn ask(data: &Path, text: &str, how: &How, by: &str) -> Result<(), String> {
+    let (repository, branch) = (how.repository, how.branch.trim());
     if jobs::role_of(data, JOB).flatten().as_deref() != Some(Role::Coordinator.name()) {
         return Err("this box is not the team's coordinator".into());
     }
@@ -182,6 +206,9 @@ pub fn ask(data: &Path, text: &str, repository: &str, by: &str) -> Result<(), St
     }
     if !is_a_repository(repository) {
         return Err("a repository is written as GitHub has it: owner/name".into());
+    }
+    if !branch.is_empty() && !is_a_branch(branch) {
+        return Err("a branch is written as git has it, in letters, digits and . _ - /".into());
     }
     let folder = asked_folder(data);
     let user = jobs::user(data, JOB)?;
@@ -196,6 +223,8 @@ pub fn ask(data: &Path, text: &str, repository: &str, by: &str) -> Result<(), St
         by: by.into(),
         text: text.into(),
         repository: repository.into(),
+        branch: branch.into(),
+        person_merges: how.person_merges,
     };
     let write = || -> io::Result<()> {
         let beside = folder.join(".new");
@@ -249,6 +278,16 @@ mod tests {
             "a/b;c",
         ] {
             assert!(!is_a_repository(bad), "{bad}");
+        }
+    }
+
+    #[test]
+    fn a_branch_is_a_name_and_nothing_a_shell_or_git_would_read_as_more() {
+        for good in ["next", "release/2026.12", "fix_one-two.3"] {
+            assert!(is_a_branch(good), "{good}");
+        }
+        for bad in ["", "-f", "a b", "a..b", "a//b", "a/", "$(id)", "a;b", "x.lock", "a:b"] {
+            assert!(!is_a_branch(bad), "{bad}");
         }
     }
 

@@ -90,6 +90,8 @@ impl Web {
                 let ask = Request::AskTeam {
                     text: asked.typed("text").into(),
                     repository: asked.typed("repository").trim().into(),
+                    branch: asked.typed("branch").trim().into(),
+                    person_merges: asked.typed("person") == "on",
                     by: who.name.clone(),
                 };
                 Ok(match self.ask(&ask) {
@@ -413,16 +415,30 @@ impl Web {
             .iter()
             .take(5)
             .map(|one| {
-                let second = format!("{}, for {}, on {}", one.by, one.repository, moment(one.at));
+                let mut second = format!("{}, for {}", one.by, one.repository);
+                if !one.branch.is_empty() {
+                    second += &format!(", branch {}", one.branch);
+                }
+                if one.person_merges {
+                    second += ", a person merges";
+                }
+                second += &format!(", on {}", moment(one.at));
                 row(&icon("yes", "ok"), &one.text, &second, "")
             })
             .collect();
         let mut body = String::new();
         if is_owner(who) {
             let last = asked.first().map_or("", |one| one.repository.as_str());
+            let branch = asked.first().map_or("", |one| one.branch.as_str());
+            let person = if asked.first().is_some_and(|one| one.person_merges) {
+                " checked"
+            } else {
+                ""
+            };
             let fields = format!(
-                r#"<li><label class="entry"><span>What should the team build?</span><textarea name="text" rows="3" required maxlength="4000"></textarea></label></li><li><label class="entry"><span>Repository at GitHub</span><input type="text" name="repository" required placeholder="owner/name" value="{}" autocapitalize="none" autocomplete="off" spellcheck="false"></label></li>"#,
-                esc(last)
+                r#"<li><label class="entry"><span>What should the team build?</span><textarea name="text" rows="3" required maxlength="4000"></textarea></label></li><li><label class="entry"><span>Repository at GitHub</span><input type="text" name="repository" required placeholder="owner/name" value="{}" autocapitalize="none" autocomplete="off" spellcheck="false"></label></li><li><label class="entry"><span>Branch, if not the main one</span><input type="text" name="branch" maxlength="100" value="{}" autocapitalize="none" autocomplete="off" spellcheck="false"></label></li><li><label class="row"><input type="checkbox" name="person"{person}><span class="text"><b>A person merges</b><small>The tester says when a piece passed and merges nothing. The team goes on once somebody merged it at GitHub.</small></span></label></li>"#,
+                esc(last),
+                esc(branch)
             );
             let hint = "Say it as you would to a colleague. This box splits it into pieces of work, and the other boxes write, test and run them. You can read along on the board.";
             body += &small_form(

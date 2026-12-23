@@ -1,6 +1,8 @@
 # ---- The tester: tries the piece the builder offered. What works is
 # merged; what does not is sent back with the reason, at most three times,
-# and then a person is asked to look.
+# and then a person is asked to look. Where the request said that a person
+# merges (#389), what works is `passed` and nothing is merged: GitHub is
+# asked on each round whether somebody merged it, and the team goes on then.
 needs_the_assistant
 needs_github
 
@@ -31,7 +33,16 @@ try_it() {
         say "the repository $repository could not be fetched"
         return
     }
-    base=$(git symbolic-ref --short -q refs/remotes/origin/HEAD) || return
+    base=$(branch_named "$detail")
+    if [ -n "$base" ]; then
+        is_a_branch "$base" || {
+            say "$repository has no branch $base"
+            return
+        }
+        base=origin/$base
+    else
+        base=$(git symbolic-ref --short -q refs/remotes/origin/HEAD) || return
+    fi
     git checkout -q -f -B trying "origin/$branch" && git clean -qfd || {
         say "the branch $branch is not in $repository"
         return
@@ -53,6 +64,10 @@ Try it as somebody would who has to live with it: run its tests, and run the pro
     said=$(printf '%s\n' "$said" | tail -c 1500)
     case "$verdict" in
     PASS*)
+        if person_merges "$detail"; then
+            printf 'passed %s\n\n%s\n' "$url" "$said" | reply "$id" && say "passed, and a person merges it: $title"
+            return
+        fi
         refused=$(gh pr merge "$branch" --repo "$repository" --squash 2>&1) || {
             printf 'could-not: it works, and GitHub did not merge it: %s\n' "$(printf '%s\n' "$refused" | tail -n 1)" | reply "$id"
             return
@@ -70,12 +85,23 @@ Try it as somebody would who has to live with it: run its tests, and run the pro
     esac
 }
 
+# is_it_in THREAD DETAIL: a piece that passed and that a person merges. What
+# GitHub says of its pull request is said on the board.
+is_it_in() {
+    url=$(printf '%s\n' "$2" | jq -r '[.replies[].text | select(startswith("passed "))] | last | split("\n")[0] | ltrimstr("passed ")')
+    case "$(gh pr view "$url" --json state -q .state 2>/dev/null)" in
+    MERGED) printf 'merged %s\n\nA person merged it.\n' "$url" | reply "$1" && say "a person merged: $url" ;;
+    CLOSED) printf 'could-not: the pull request was closed and not merged: %s\n' "$url" | reply "$1" ;;
+    esac
+}
+
 pass() {
     for id in $(pieces); do
         detail=$(thread "$id") || return 0
         case "$(state_of "$detail")" in
         merged | running) continue ;;
         offered) try_it "$id" "$detail" ;;
+        passed) is_it_in "$id" "$detail" ;;
         esac
         cd "$HOME" || exit 1
         return 0
