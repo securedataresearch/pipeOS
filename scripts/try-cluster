@@ -29,8 +29,10 @@ and of each box's resident assistant. Then it prints what each box's jobs
 say, until it is stopped. A line added to target/try-cluster-asks while it
 runs, as `owner/name What is wanted`, is asked of the team for that
 repository. KEYS is the user's own file, never this repository's: lines
-ANTHROPIC_API_KEY=, GH_TOKEN= and PIPE_RELAY_TOKEN=. Nothing of it is
-printed. The boxes reach the internet, as with --internet.
+ANTHROPIC_API_KEY=, GH_TOKEN= and PIPE_CLUSTER_KEY=, a cluster key from
+pipe.online with which each box gets its own name there (or
+PIPE_RELAY_TOKEN=, one name's key, which makes the boxes one name). Nothing
+of it is printed. The boxes reach the internet, as with --internet.
 
 Needs what scripts/check-start needs, and user namespaces or root.
 """
@@ -326,7 +328,8 @@ def team(boxes, keys_file):
     """The first real run of the team (#578): what an Owner does in a
     browser, done here, and then what each box's role says."""
     kept = dict(line.strip().split("=", 1) for line in open(keys_file) if "=" in line and not line.startswith("#"))
-    missing = [name for name in KEYS if not kept.get(name)]
+    cluster_key = kept.get("PIPE_CLUSTER_KEY")
+    missing = [name for name in KEYS if not kept.get(name) and not (name == "PIPE_RELAY_TOKEN" and cluster_key)]
     if missing:
         stop(f"{keys_file} has no line for " + ", ".join(missing))
     first = boxes[0]
@@ -345,7 +348,12 @@ def team(boxes, keys_file):
     for box in boxes[1:]:
         wait_for(f"the Owner's account on box {box.number}", 120, lambda box=box: (
             box.page("/sign-in", name="Sam", password=PASSWORD), "Secrets" in box.page("/"))[1])
+    if cluster_key:
+        wrong = alert(first.page("/secrets/pipe", value=cluster_key))
+        say("every box has its own name at pipe" if not wrong else f"the cluster key: {wrong}")
     for name in KEYS:
+        if name == "PIPE_RELAY_TOKEN" and cluster_key:
+            continue
         wrong = alert(first.page("/secrets/keep", name=name, value=kept[name], everywhere="on"))
         say(f"the key {name} is on every box" if not wrong else f"the key {name}: {wrong}")
     for box in boxes:
