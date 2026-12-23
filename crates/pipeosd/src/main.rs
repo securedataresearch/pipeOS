@@ -19,6 +19,7 @@ mod jobs;
 mod membership;
 mod offers;
 mod remote;
+mod resident;
 mod results;
 mod screen;
 mod slots;
@@ -941,7 +942,9 @@ fn run_jobs_on_time(settings: &Arc<Settings>) {
                     Response::Name { name } => name,
                     _ => None,
                 };
-                team::settle(&settings.data_volume, role, box_name.as_deref(), &settings.working)
+                // each is settled, whatever became of the other
+                let team = team::settle(&settings.data_volume, role, box_name.as_deref(), &settings.working);
+                resident::settle(&settings.data_volume, box_name.as_deref(), &settings.working).and(team)
             });
         match settled {
             Ok(()) => role_said.clear(),

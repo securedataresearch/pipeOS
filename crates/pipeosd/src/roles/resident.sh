@@ -1,0 +1,76 @@
+# ---- The resident: this box's own assistant (#440). It reads what is
+# written to the box on the group's board, and does it: one Claude Code
+# conversation for each thread, kept in this job's files, so that it knows
+# on Tuesday what was said on Monday and after a restart.
+#
+# A thread is for this box when its subject begins with the box's name and
+# a colon, or with "everyone:". What a box writes begins with its name in
+# brackets, and no box answers a box: only what a person wrote is work.
+needs_the_assistant
+mkdir -p "$HOME/threads"
+
+cat > "$HOME/CLAUDE.md" <<NOTE
+# This machine
+
+You are the resident assistant of the pipeOS box named $BOX. You live on
+it: this folder is yours and is kept across restarts. People write to you
+on the board of the box's group at pipe, and what you say back is posted
+there for them, so answer as you would in a message: plainly and briefly,
+with what you did and what you found.
+
+- You are an ordinary user, not root. The system itself is read-only and
+  is replaced whole by an update; nothing is installed into it.
+- You reach only the sites an Owner of the box allowed. A site that is
+  refused (403 from the proxy) is asked about on the box's first page
+  once this run has ended: say which site you need and why.
+- Work in folders under $HOME/work. A repository is checked out there
+  with git, and gh is signed in when the box holds a GitHub key.
+- The command pipeos tells you about the box (pipeos with no word lists
+  what it takes). What it refuses, an Owner has not allowed you.
+NOTE
+
+# mine SUBJECT: whether a thread with that subject is for this box
+mine() {
+    case $(printf '%s' "$1" | tr '[:upper:]' '[:lower:]') in
+    "$(printf '%s' "$BOX" | tr '[:upper:]' '[:lower:]'):"* | everyone:*) return 0 ;;
+    esac
+    return 1
+}
+
+# answer THREAD: hands the assistant what people wrote there since it last
+# answered, and posts what it says
+answer() {
+    id=$1
+    detail=$(thread "$id") || return
+    # what people wrote: the thread's own text, and each reply no box wrote
+    all=$(printf '%s\n' "$detail" | jq -r '[.thread.text] + [.replies[]?.text | select(startswith("[") | not)] | .[] | @base64')
+    count=$(printf '%s\n' "$all" | grep -c . || true)
+    seen=$(cat "$HOME/threads/$id.seen" 2>/dev/null || echo 0)
+    [ "$count" -gt "$seen" ] || return 0
+    new=$(printf '%s\n' "$all" | tail -n "$((count - seen))" | while read -r one; do printf '%s' "$one" | base64 -d; printf '\n\n'; done)
+    subject=$(printf '%s\n' "$detail" | jq -r .thread.subject)
+    say "thread $id: $subject"
+    mkdir -p "$HOME/work" && cd "$HOME/work" || return
+    if [ -s "$HOME/threads/$id.session" ]; then
+        said=$(claude -p "$new" --resume "$(cat "$HOME/threads/$id.session")" --permission-mode bypassPermissions 2>&1)
+    else
+        session=$(cat /proc/sys/kernel/random/uuid)
+        said=$(claude -p "On the board, in a thread with the subject \"$subject\", this was written to you:
+
+$new" --session-id "$session" --permission-mode bypassPermissions 2>&1) && echo "$session" > "$HOME/threads/$id.session"
+    fi || {
+        say "the assistant stopped: $(printf '%s\n' "$said" | tail -n 1)"
+        sleep 60
+        return
+    }
+    printf '[%s] %s\n' "$BOX" "$said" | reply "$id" && echo "$count" > "$HOME/threads/$id.seen"
+}
+
+pass() {
+    for id in $(threads | jq -r '.threads[]? | "\(.id) \(.subject)"' | while read -r id subject; do
+        if mine "$subject"; then echo "$id"; fi
+    done); do
+        answer "$id"
+    done
+}
+work

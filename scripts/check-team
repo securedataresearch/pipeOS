@@ -130,5 +130,25 @@ page=$(curl -s --max-time 5 http://127.0.0.1:8080/hours.html) || true
     || { r=no; echo "$a"; echo "$page"; cat "$two"; cat "$t/data/jobs/team/output" 2>/dev/null; tail -4 "$t/run/log"; }
 row "the third box of a team of three tests what was offered, merges it and runs it" "$r"
 
+# ---- the resident (#440): with the assistant and the board on, the box has
+# an assistant of its own that stays. What a person writes to the box on
+# the board it answers, and it knows what was written before
+for program in assistant/claude board/pipe; do
+    mkdir -p "$t/data/${program%/*}" && echo 1.0 > "$t/data/${program%/*}/current" && : > "$t/data/$program-1.0"
+done
+stand_in "$t/data/jobs/resident" || echo "the resident's job was not made"
+ask egress resident pipe.online,api.anthropic.com,github.com,api.github.com
+board() { PIPE_RELAY_TOKEN=board-key ROLE=sam "$t/pipe" cohorts board 7 "$@"; }
+echo "Which version are you?" | board post -s "Front-Desk: a question" -F -
+echo "Nothing for you." | board post -s "back-office: another box" -F -
+three=$t/board/3.json
+within 120 grep -q 'I have read it' "$three" || true
+echo "And are you well?" | board reply 3 -F -
+within 120 grep -q 'And now' "$three" || true
+replies 3 | grep -q '"nick": "resident", "text": "\[front-desk\] I have read it.\\n"}, {"nick": "sam", "text": "And are you well?\\n"}, {"nick": "resident", "text": "\[front-desk\] You wrote before: Which version are you?. And now: And are you well?' \
+    && [ "$(replies 4)" = '"replies": []}' ] && r=ok \
+    || { r=no; cat "$three"; cat "$t/data/jobs/resident/output" 2>/dev/null; tail -4 "$t/run/log"; }
+row "a box with the assistant and the board on answers what a person writes to it on the board, and knows what was written before; what is written to another box it leaves" "$r"
+
 echo "$((n))/$n rows run"
 exit "$fail"

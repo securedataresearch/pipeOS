@@ -118,10 +118,11 @@ On-box scripts (`overlay/usr/local/bin`, 8,807 lines):
 | `pipebox-setup` | 201 | rebuild as the first hour |
 | `pipebox-card` | 802 | drop; settings replace the card |
 | `pipeos-work` | 176 | rebuild with the hot set (#413) |
-| `pipebox-cohort-watch`, `pipebox-listener`, `pipebox-gh-notify`, `pipebox-claude-trust`, `pipeos-claude-attach` | 1,753 | drop; lab agent tools |
+| `pipebox-cohort-watch`, `pipebox-listener` | | rebuilt as the resident assistant (2026-12-22, #440): a job the box keeps running, which answers what is written to the box on its group's board, `crates/pipeosd/src/resident.rs`. Dropping these, as this row first said, left a box that could only receive work done elsewhere |
+| `pipebox-gh-notify`, `pipebox-claude-trust`, `pipeos-claude-attach` | | drop; lab agent tools |
 | `pipeos-assistant-run`, `pipeos-assistant-claude` | 126 | drop with the chat |
 | `pipeos-stream-run` | 261 | add-on, later |
-| `dev-push`, `extra-add`, `cargo` | 239 | drop; development on a box |
+| `dev-push`, `extra-add`, `cargo` | 239 | to be rebuilt (2026-12-22, #440): build tools an Owner turns on, and a box that tries an image it built with `pipeos update FILE`. A box develops, as the old ones did |
 | `pipeos-term-run`, `pipeos-serial-getty`, `pipeos-reboot-firmware` | 74 | carry |
 
 Timed jobs: `pipeos-gc`, `pipeos-worksweep`, `pipeos-checkout-refresh`,

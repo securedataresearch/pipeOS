@@ -432,3 +432,30 @@ an Owner gives a box another role, and every box's page says which box has
 which" and "an Owner types a key in once and every box holds it, unreadable
 on the way; forgotten on one, it is gone from all", and in
 `crates/cluster/src/members.rs`.
+
+## 17. The resident: each box's own assistant (#440)
+
+A box whose Owner turned the assistant and the board on has a resident: a
+job named `resident` that pipeOS writes and the box keeps running
+(`crates/pipeosd/src/resident.rs`, `roles/resident.sh`). It is what the
+old version's boxes had and this one first left out: an assistant that
+stays on the box, is written to in plain words, and does the work there.
+
+- **Writing to a box.** On the board of the group the pipe key belongs
+  to, a thread whose subject begins with the box's name and a colon is
+  for that box, and one that begins `everyone:` is for every box. Each
+  reply a person adds to the thread is read too.
+- **One conversation for each thread.** The resident hands what was
+  written to Claude Code and keeps that conversation in its own files, so
+  the next message in the thread is answered by an assistant that knows
+  the ones before it, also after a restart.
+- **Its answers** are replies in the thread that begin with the box's
+  name in brackets. No box answers a box: only what a person wrote is
+  work, so two boxes cannot keep each other busy.
+- **Its walls are a job's.** Its own user, the three keys an Owner kept
+  on the box, and no site until an Owner said yes to it. It is not root
+  and changes nothing of the system.
+
+Not yet: private messages to a box (every box signs in to pipe with the
+one key, so they are one member there), the switch that lets a resident
+manage its own box, and build tools.
