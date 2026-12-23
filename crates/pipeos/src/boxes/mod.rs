@@ -261,6 +261,18 @@ impl Boxes {
         (state.box_name.clone(), state.authority.clone())
     }
 
+    /// What this box calls itself at pipe ([`crate::pipe_key::machine`]).
+    pub fn name_at_pipe(&self) -> String {
+        let members = self.members();
+        let mine = members.iter().find(|member| member.is_this);
+        let others: Vec<String> = members
+            .iter()
+            .filter(|member| !member.is_this)
+            .map(|member| member.name.clone())
+            .collect();
+        crate::pipe_key::machine(mine.map_or("", |member| member.name.as_str()), &self.id, &others)
+    }
+
     /// The boxes in the cluster, in their order.
     pub fn members(&self) -> Vec<Shown> {
         let state = held(&self.state);
@@ -878,6 +890,21 @@ impl Boxes {
             }
             Ask::DropAccount { name } if member => {
                 self.door.ask(&Request::DropAccount { from: id, name })?;
+                Ok(Told::Done {})
+            }
+            // a cluster key of pipe's: this box asks pipe for its own name
+            // there, and keeps the key for that. The cluster key it forgets
+            Ask::TakeKey {
+                name,
+                value: Some(cluster_key),
+            } if member && name == door::PIPE_CLUSTER_SHARED_AS => {
+                let (key, nick) = crate::pipe_key::enroll(&cluster_key, &self.name_at_pipe())?;
+                self.door.ask(&Request::TakeKey {
+                    from: id,
+                    name: "PIPE_RELAY_TOKEN".into(),
+                    value: Some(key),
+                })?;
+                eprintln!("pipeos: this box is {nick} at pipe");
                 Ok(Told::Done {})
             }
             Ask::TakeKey { name, value } if member => {

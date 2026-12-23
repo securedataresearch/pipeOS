@@ -9,6 +9,7 @@ mod fetched;
 mod install;
 mod look;
 mod measure;
+mod pipe_key;
 mod update;
 mod wanted;
 
@@ -90,6 +91,8 @@ const USAGE: &str = "usage: pipeos [--socket PATH] COMMAND
               time' repository=office/site. FIELD=- reads the value from
               what is piped in, so that a key is in no command line:
               press /secrets/keep name=GH_TOKEN everywhere=on value=-.
+              A cluster key from pipe.online gives every box of the
+              cluster its own name there: press /secrets/pipe value=-.
               Accounts, passwords and claiming a box stay in the browser
   sticks      the USB sticks a new pipeOS stick could be made on
   make-stick STICK
@@ -112,7 +115,7 @@ const USAGE: &str = "usage: pipeos [--socket PATH] COMMAND
               can be right
   set-clock SECONDS
               set the clock: SECONDS since 1970, as `date +%s` prints
-  dashboard [SECURE PLAIN]
+  dashboard [SECURE PLAIN [PIPE]]
               serve the pages a browser opens, until it is stopped: at the
               address SECURE (0.0.0.0:443), and at PLAIN (0.0.0.0:80) only
               where to find them. It also answers for the box's names on

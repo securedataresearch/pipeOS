@@ -142,6 +142,7 @@ impl Web {
             ("POST", "/jobs/kept", Some(who)) => self.keep_job(who, asked),
             ("GET", "/secrets", Some(who)) => self.secrets(who, ""),
             ("POST", "/secrets/keep" | "/secrets/forget", Some(who)) => self.keep_secret(who, asked),
+            ("POST", "/secrets/pipe", Some(who)) => self.sign_in_to_pipe(who, asked),
             ("POST", "/secrets/assistant", Some(who)) => self.fetch(who, door::Program::Claude, true),
             ("POST", "/secrets/assistant/off", Some(who)) => self.fetch(who, door::Program::Claude, false),
             ("POST", "/secrets/board", Some(who)) => self.fetch(who, door::Program::Pipe, true),

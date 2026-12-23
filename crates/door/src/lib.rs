@@ -309,6 +309,12 @@ pub const KEYS: [(&str, &str); 3] = [
     ("PIPE_RELAY_TOKEN", "pipe"),
 ];
 
+/// The name under which a box hands the others a cluster key of pipe's, the
+/// way it hands them a key for jobs ([`Request::TakeKey`]). No box keeps
+/// it: each shows it to pipe once, and keeps the key pipe gives that box
+/// alone as its `PIPE_RELAY_TOKEN`.
+pub const PIPE_CLUSTER_SHARED_AS: &str = "PIPE_CLUSTER_KEY";
+
 /// The name under which a box hands the public key for ssh to the other
 /// boxes of its cluster, the way it hands them a key for jobs
 /// ([`Request::TakeKey`]). It is not a key for jobs, and is in no list of

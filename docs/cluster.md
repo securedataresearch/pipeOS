@@ -456,6 +456,15 @@ stays on the box, is written to in plain words, and does the work there.
   on the box, and no site until an Owner said yes to it. It is not root
   and changes nothing of the system.
 
-Not yet: private messages to a box (every box signs in to pipe with the
-one key, so they are one member there), the switch that lets a resident
-manage its own box, and build tools.
+- **Its own name at pipe.** An Owner makes one cluster key at pipe.online
+  and types it in once, on the Secrets page (`/secrets/pipe`). Each box of
+  the cluster shows it to pipe with the box's name and is given a name of
+  its own there, the Owner's with the box's after it (`sam-desk`), and a
+  key that signs in as that name alone. That is the box's pipe key. The
+  cluster key is handed on from box to box and kept by none
+  (`crates/pipeos/src/pipe_key.rs`). Revoked at pipe, it signs every box
+  out. Before this the boxes shared one pipe key and were one name on the
+  board. A box that joins the cluster later needs the cluster key typed
+  again.
+
+Not yet: private messages to a box, and build tools.

@@ -42,7 +42,7 @@ until ask version; echo "$out" | grep -q 'pipeosd [0-9u]'; do
 done
 ask name front-desk
 site=https://127.0.0.1:18443
-as 800 "$t/pipeos" --socket "$t/run/door.sock" dashboard 127.0.0.1:18443 127.0.0.1:18080 2>"$t/run/web.log" &
+as 800 "$t/pipeos" --socket "$t/run/door.sock" dashboard 127.0.0.1:18443 127.0.0.1:18080 http://127.0.0.1:18081 2>"$t/run/web.log" &
 pid="$pid $!"
 web() { jar=$t/$1 path=$2; shift 2; curl -sk -b "$jar" -c "$jar" -H "Origin: $site" "$@" "$site$path"; }
 i=0; until web sam /setup | grep -q 'Name this box'; do i=$((i + 1)); [ "$i" -lt 200 ] || { cat "$t/run/web.log"; break; }; sleep 0.05; done
@@ -167,6 +167,37 @@ case "$a" in "0 done"*) ;; *) a=no ;; esac
     && echo "$c" | tr '\n' ' ' | grep -q "^1 .*a person's to do" && [ "$d" != 0 ] && echo "$e" | grep -q '^0 .*front-desk' && r=ok \
     || { r=no; echo "$a|$c|$d|$e"; tail -4 "$t/run/log"; }
 row "whoever manages the box presses a page's button with a command: the ssh key's user, and the box's resident once an Owner let it; what is a person's stays in the browser" "$r"
+
+# ---- a name of its own at pipe (#440): an Owner's cluster key is shown to
+# pipe with the box's name, and what pipe gives that box alone is its pipe
+# key. pipe stands in: it knows one cluster key, and writes down who asked
+python3 -I - "$t/enrolled" <<'PIPE' &
+import http.server, json, sys
+class Pipe(http.server.BaseHTTPRequestHandler):
+    def do_POST(self):
+        asked = json.loads(self.rfile.read(int(self.headers["content-length"])))
+        if self.path == "/auth/alts/cluster/enroll" and asked["key"] == "cluster-key":
+            open(sys.argv[1], "a").write(asked["machine"] + "\n")
+            code, said = 200, {"ok": True, "nick": "sam-" + asked["machine"], "token": "key-of-" + asked["machine"]}
+        else:
+            code, said = 401, {"error": "invalid or revoked cluster key"}
+        said = json.dumps(said).encode()
+        self.send_response(code); self.send_header("content-length", str(len(said))); self.end_headers()
+        self.wfile.write(said)
+    def log_message(self, *a): pass
+http.server.HTTPServer(("127.0.0.1", 18081), Pipe).serve_forever()
+PIPE
+pid="$pid $!"
+within 10 curl -s -o /dev/null http://127.0.0.1:18081/ || true
+before=$(cat "$t/data/vault/key-PIPE_RELAY_TOKEN")
+echo "not-a-cluster-key" > "$t/typed"; press 802 press /secrets/pipe value=- < "$t/typed"; a="$rc $out"
+b=$(cat "$t/data/vault/key-PIPE_RELAY_TOKEN")
+echo "cluster-key" > "$t/typed"; press 802 press /secrets/pipe value=- < "$t/typed"; c="$rc $out"
+d=$(cat "$t/data/vault/key-PIPE_RELAY_TOKEN")
+echo "$a" | tr '\n' ' ' | grep -q '^1 .*Pipe says: invalid or revoked cluster key' && [ "$b" = "$before" ] \
+    && [ "${c%% *}" = 0 ] && [ "$d" = key-of-front-desk ] && [ "$(cat "$t/enrolled")" = front-desk ] \
+    && ! grep -rqs cluster-key "$t/data" && r=ok || { r=no; echo "$a" | head -4; echo "$c|$b|$d|$(cat "$t/enrolled")"; grep -rls cluster-key "$t/data"; }
+row "an Owner's cluster key from pipe gives the box a name of its own there: the box keeps the key for that name, and the cluster key nowhere" "$r"
 
 echo "$((n))/$n rows run"
 exit "$fail"

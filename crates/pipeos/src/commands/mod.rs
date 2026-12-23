@@ -19,8 +19,8 @@ pub fn takes(command: &str) -> usize {
         // a page's path and what is typed into its form
         "press" => 33,
         "schedule" => 4,
-        "set-job" | "dashboard" | "egress" | "egress-lan" | "egress-tls12" | "allow" | "assistant" | "board"
-        | "remote" => 2,
+        "dashboard" => 3,
+        "set-job" | "egress" | "egress-lan" | "egress-tls12" | "allow" | "assistant" | "board" | "remote" => 2,
         "remove-job" | "name" | "role" | "update" | "upgrade" | "run-job" | "set-clock" | "updates" | "look"
         | "make-stick" | "measure" | "show" => 1,
         _ => 0,
@@ -74,6 +74,9 @@ pub fn run(command: &str, socket: &Path, given: Vec<String>, yes: bool) -> Resul
                     .map_err(|_| format!("'{given}' is not an address and a port"))
             };
             let (secure, plain) = (address(first, "0.0.0.0:443")?, address(given.next(), "0.0.0.0:80")?);
+            if let Some(pipe) = given.next() {
+                crate::pipe_key::asked_at(pipe);
+            }
             the_box::dashboard(socket, secure, plain)
         }
         "write-out" => the_box::write_out(socket),

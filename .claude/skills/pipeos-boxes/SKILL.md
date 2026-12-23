@@ -77,6 +77,7 @@ otherwise prints the page, which says why not, and fails.
 | accept the boxes that wait | `pipeos show /` gives each one's id and check digits; `pipeos press /cluster/accept ID=on ID=on` once Sam confirmed the digits are on those boxes' screens |
 | make the team | `pipeos press /cluster/team` (every box on the same version first) |
 | hand every box a key | `pipeos press /secrets/keep name=GH_TOKEN everywhere=on value=-` with the key piped in from Sam's file |
+| give every box its own name at pipe | `pipeos press /secrets/pipe value=-` with the cluster key (`PIPE_CLUSTER_KEY=` in Sam's file) piped in. Not `PIPE_RELAY_TOKEN`: that is one name's key, and boxes that share it are one name |
 | ask the team | `pipeos press /team/ask 'text=...' repository=owner/name` on the coordinator |
 | what the team's job says | `pipeos show '/jobs/one?job=team'` |
 

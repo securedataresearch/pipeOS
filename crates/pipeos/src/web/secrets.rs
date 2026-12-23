@@ -93,6 +93,16 @@ impl Web {
                 );
                 rows += &row(&icon("no", ""), "Forget it", "", &forget);
             }
+            if name == "PIPE_RELAY_TOKEN" {
+                let whom = if together {
+                    "every box of the cluster"
+                } else {
+                    "this box"
+                };
+                rows += &format!(
+                    r#"<li><form class="row" method="post" action="/secrets/pipe"><span class="text"><input type="password" name="value" required autocomplete="off" aria-label="A cluster key from pipe"><span class="quiet">Or a cluster key, made at pipe.online under your names: {whom} then gets a name of its own at pipe, and its own pipe key.</span></span><button class="btn main">Sign in</button></form></li>"#
+                );
+            }
             body += &group(called, &rows, "");
         }
         body +=
@@ -192,6 +202,35 @@ impl Web {
             Ok(()) => Ok(Answer::go_to("/secrets")),
             Err(why) => self.secrets(who, &why),
         }
+    }
+
+    /// A cluster key of pipe's: this box, and every other of its cluster,
+    /// asks pipe for a name of its own and keeps the key for that. The
+    /// cluster key is kept by none of them.
+    pub(super) fn sign_in_to_pipe(&self, who: &Account, asked: &Asked) -> Result<Answer, String> {
+        let cluster_key = Secret::new(asked.typed("value").into());
+        let done = crate::pipe_key::enroll(&cluster_key, &self.boxes.name_at_pipe()).and_then(|(value, nick)| {
+            let name = "PIPE_RELAY_TOKEN".to_string();
+            self.keys_held(&Request::SetKey { name, value })?;
+            Ok(nick)
+        });
+        let nick = match done {
+            Ok(nick) => nick,
+            Err(why) => return self.secrets(who, &why),
+        };
+        let others = if self.boxes.in_a_cluster() {
+            self.boxes.share_key(door::PIPE_CLUSTER_SHARED_AS, Some(&cluster_key))
+        } else {
+            Vec::new()
+        };
+        if others.is_empty() {
+            return Ok(Answer::go_to("/secrets"));
+        }
+        let why = format!(
+            "This box is {nick} at pipe. These are not signed in: {}",
+            others.join("; ")
+        );
+        self.secrets(who, &why)
     }
 
     pub(super) fn keep_secret(&self, who: &Account, asked: &Asked) -> Result<Answer, String> {
