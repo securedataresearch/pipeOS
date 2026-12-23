@@ -2,7 +2,9 @@
 //! what became of those that were tried, the way back, and the clock, which
 //! is what makes the version list look out of date when it is wrong.
 
+use std::sync::{Arc, Mutex};
 use std::thread;
+use std::time::{Duration, Instant};
 
 use door::{Account, Request, Response, Tried};
 
@@ -10,7 +12,8 @@ use super::html::{alone, esc, group, icon, is_owner, picture, problem, row};
 use super::http::Answer;
 use super::pages::{hero, moment, verdict};
 use super::{Web, held};
-use crate::asks::NOT_AN_ANSWER;
+use crate::asks::{Asks, NOT_AN_ANSWER};
+use crate::boxes::Boxes;
 use crate::update::Offered;
 
 /// How far the fetching and writing of a newer version is.
@@ -27,6 +30,96 @@ pub enum Installing {
     Failed(String),
 }
 
+/// Whether every box of the cluster is being updated from here, one after
+/// another.
+#[derive(Debug, Clone, Default)]
+pub(super) enum Everywhere {
+    #[default]
+    Not,
+    /// The box that is updating now, by name, and the version.
+    Now(String, String),
+    /// Where it stopped and why, until the page has said so.
+    Failed(String),
+}
+
+/// How long one box may take to be back on the new version, and healthy.
+const A_BOX_MAY_TAKE: Duration = Duration::from_secs(20 * 60);
+/// How often a box that is updating is looked at.
+const LOOKED_AT_EVERY: Duration = Duration::from_secs(5);
+
+const EVERY_BOX: &str = "One box at a time, and this one last. The next is begun only when the one before is back on the new version and healthy, so a version that is not good stops at one box.";
+
+/// Has one other box update, and waits until it is back on `version` and
+/// healthy. An error is why it is not.
+fn bring(boxes: &Boxes, id: &str, version: &str) -> Result<(), String> {
+    let began = Instant::now();
+    // asked: it took the question. gone: it stopped answering after, which
+    // is its restart, and from then on it is only watched
+    let (mut asked, mut gone) = (false, false);
+    loop {
+        let all = boxes.members();
+        let now = all
+            .iter()
+            .find(|one| one.id == id)
+            .ok_or("it is no longer in the cluster")?;
+        if now.up && now.version == version {
+            match now.well {
+                Some(true) => return Ok(()),
+                Some(false) if gone => return Err(format!("it is on {version} and not healthy")),
+                _ => {}
+            }
+        } else if now.up && gone {
+            return Err(format!("it tried {version} and is back on {}", now.version));
+        } else if !now.up {
+            if !asked {
+                return Err("it does not answer".into());
+            }
+            gone = true;
+        } else {
+            match boxes.ask_to_update(id) {
+                Ok(true) => asked = true,
+                Ok(false) if asked => {}
+                Ok(false) => return Err("it does not answer".into()),
+                Err(why) => return Err(why),
+            }
+        }
+        if began.elapsed() > A_BOX_MAY_TAKE {
+            return Err(format!(
+                "it is not on {version} after {} minutes",
+                A_BOX_MAY_TAKE.as_secs() / 60
+            ));
+        }
+        thread::sleep(LOOKED_AT_EVERY);
+    }
+}
+
+/// Begins installing the newest version this box is offered, on a thread.
+/// False when one is being installed already.
+fn begin(door: &Asks, state: &Arc<Mutex<Installing>>) -> bool {
+    {
+        let mut now = held(state);
+        if !matches!(*now, Installing::Not | Installing::Failed(_)) {
+            return false;
+        }
+        *now = Installing::Begun;
+    }
+    let (door, state, failed) = (door.clone(), state.clone(), state.clone());
+    let began = thread::Builder::new().spawn(move || {
+        let ask = |request: &Request, limit| door.ask_within(request, limit);
+        let done = crate::update::once(&ask, None, |offered| {
+            *held(&state) = Installing::Fetching(offered.clone());
+        });
+        *held(&state) = match done {
+            Ok(version) => Installing::Restarting(version),
+            Err(why) => Installing::Failed(why),
+        };
+    });
+    if began.is_err() {
+        *held(&failed) = Installing::Failed("the box is busy, try again in a moment".into());
+    }
+    true
+}
+
 const INSTALLS: &str = "The box fetches it and restarts into it, which takes a few minutes. If the new version is not healthy the box goes back to this one by itself.";
 
 impl Web {
@@ -34,35 +127,92 @@ impl Web {
     /// and written by `pipeosd`, and the box restarts into it. It goes on
     /// when the page is closed.
     pub(super) fn install(&self) -> Answer {
+        begin(&self.door, &self.installing);
+        Answer::go_to("/updates")
+    }
+
+    /// One press for the whole cluster: every other box that is behind
+    /// installs the newest version its own list offers, one after another,
+    /// and then this box does. It stops at the first box that does not come
+    /// back on it and healthy. It goes on when the page is closed.
+    pub(super) fn install_everywhere(&self) -> Result<Answer, String> {
+        let version = match self.ask(&Request::Offer {})? {
+            Response::Offer { newer: Some(newer), .. } => newer,
+            _ => release::Version::built_as_text(),
+        };
         {
-            let mut now = held(&self.installing);
-            if !matches!(*now, Installing::Not | Installing::Failed(_)) {
-                return Answer::go_to("/updates");
+            let mut now = held(&self.everywhere);
+            if matches!(*now, Everywhere::Now(..)) {
+                return Ok(Answer::go_to("/updates"));
             }
-            *now = Installing::Begun;
+            *now = Everywhere::Now(String::new(), version.clone());
         }
-        let (door, state) = (self.door.clone(), self.installing.clone());
+        let (boxes, door) = (self.boxes.clone(), self.door.clone());
+        let (state, failed, installing) = (
+            self.everywhere.clone(),
+            self.everywhere.clone(),
+            self.installing.clone(),
+        );
         let began = thread::Builder::new().spawn(move || {
-            let ask = |request: &Request, limit| door.ask_within(request, limit);
-            let done = crate::update::once(&ask, None, |offered| {
-                *held(&state) = Installing::Fetching(offered.clone());
-            });
-            *held(&state) = match done {
-                Ok(version) => Installing::Restarting(version),
-                Err(why) => Installing::Failed(why),
-            };
+            let others = boxes.members().into_iter().filter(|one| !one.is_this);
+            for one in others.filter(|one| one.version != version) {
+                *held(&state) = Everywhere::Now(one.name.clone(), version.clone());
+                if let Err(why) = bring(&boxes, &one.id, &version) {
+                    let why = format!("{}: {why}. The boxes after it were left as they are", one.name);
+                    *held(&state) = Everywhere::Failed(why);
+                    return;
+                }
+                eprintln!("pipeos: {} is on {version}, asked from here", one.name);
+            }
+            *held(&state) = Everywhere::Not;
+            if version != release::Version::built_as_text() {
+                begin(&door, &installing);
+            }
         });
         if began.is_err() {
-            *held(&self.installing) = Installing::Failed("the box is busy, try again in a moment".into());
+            *held(&failed) = Everywhere::Failed("the box is busy, try again in a moment".into());
         }
-        Answer::go_to("/updates")
+        Ok(Answer::go_to("/updates"))
+    }
+
+    /// Another box of the cluster asked this one to update: it looks for
+    /// the list, which may be a day old, and installs as its own button
+    /// does. Why that did not work is kept for the box that asked.
+    pub(super) fn update_if_asked(&self) {
+        if self.boxes.update_wanted() {
+            // an earlier try that nobody read about is not this one
+            {
+                let mut now = held(&self.installing);
+                if matches!(*now, Installing::Failed(_)) {
+                    *now = Installing::Not;
+                }
+            }
+            let (door, installing) = (self.door.clone(), self.installing.clone());
+            let began = thread::Builder::new().spawn(move || {
+                // an old list is still a list: what it offers is installed
+                let _ = crate::look::fetched(None).and_then(|list| door.ask(&list));
+                begin(&door, &installing);
+            });
+            if began.is_err() {
+                self.boxes.update_failed("the box is busy");
+            }
+        }
+        if let Installing::Failed(why) = &*held(&self.installing) {
+            self.boxes.update_failed(why);
+        }
     }
 
     /// What the page says while a version is being installed, which it asks
     /// for again every two seconds.
     pub(super) fn installing_now(&self) -> Option<String> {
         let (title, text) = match held(&self.installing).clone() {
-            Installing::Not => return None,
+            Installing::Not => match held(&self.everywhere).clone() {
+                Everywhere::Now(name, version) if name.is_empty() => {
+                    (format!("Updating every box to {version}"), EVERY_BOX.to_string())
+                }
+                Everywhere::Now(name, version) => (format!("Updating {name} to {version}"), EVERY_BOX.to_string()),
+                _ => return None,
+            },
             Installing::Begun => ("Getting ready".to_string(), INSTALLS.to_string()),
             Installing::Fetching(offered) => {
                 let have = std::fs::metadata(&offered.file).map_or(0, |about| about.len());
@@ -134,7 +284,18 @@ impl Web {
                 _ => None,
             }
         };
-        let why = failed.as_deref().unwrap_or(why);
+        let stopped = {
+            let mut everywhere = held(&self.everywhere);
+            match &*everywhere {
+                Everywhere::Failed(why) => {
+                    let why = why.clone();
+                    *everywhere = Everywhere::Not;
+                    Some(why)
+                }
+                _ => None,
+            }
+        };
+        let why = failed.as_deref().or(stopped.as_deref()).unwrap_or(why);
         if let Some(now) = self.installing_now() {
             let body = format!(
                 r#"<div data-restarts><div class="live" data-live="/updates/now" aria-live="polite">{now}</div></div>"#
@@ -186,6 +347,20 @@ impl Web {
             body += &format!(
                 r#"<form method="post" action="/updates/install" class="form"><div class="go"><button class="btn main pill">Install {}</button></div></form>"#,
                 esc(newer)
+            );
+        }
+        // one press for every box, where another is behind this one or would
+        // be after it
+        let aim = newer.clone().unwrap_or_else(|| running.clone());
+        let behind = self
+            .boxes
+            .members()
+            .iter()
+            .any(|one| !one.is_this && one.version != aim);
+        if behind && waiting.is_none() && is_owner(who) {
+            body += &format!(
+                r#"<form method="post" action="/updates/everywhere" class="form"><div class="go"><button class="btn pill">Update every box to {}</button></div><p class="quiet">{EVERY_BOX}</p></form>"#,
+                esc(&aim)
             );
         }
 

@@ -108,6 +108,8 @@ struct Web {
     putting: Arc<()>,
     /// The newer version that is being fetched and written, if one is.
     installing: Arc<Mutex<updates::Installing>>,
+    /// Whether every box of the cluster is being updated from here.
+    everywhere: Arc<Mutex<updates::Everywhere>>,
     /// The questions about jobs' sites that were answered "Not now".
     not_now: Mutex<std::collections::BTreeSet<crate::wanted::Wanted>>,
 }
@@ -153,6 +155,7 @@ pub fn serve(door: &Path, secure: SocketAddr, plain: SocketAddr) -> io::Result<(
         sending_each: Mutex::default(),
         putting: Arc::default(),
         installing: Arc::default(),
+        everywhere: Arc::default(),
         not_now: Mutex::default(),
     });
     crate::measure::serve(web.boxes.clone(), door_at);
@@ -166,6 +169,7 @@ pub fn serve(door: &Path, secure: SocketAddr, plain: SocketAddr) -> io::Result<(
     let (mut shown, mut at) = (keeps.boxes.names_and_authority(), Instant::now());
     loop {
         thread::sleep(Duration::from_secs(1));
+        keeps.update_if_asked();
         let now = keeps.boxes.names_and_authority();
         if now == shown && at.elapsed() < CERTIFICATES_AGAIN {
             continue;

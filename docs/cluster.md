@@ -143,6 +143,15 @@ The exceptions, each started by an Owner and recorded on both boxes: copying
 an account (#430), sharing a secret, keeping a backup on another box (#433),
 and the member list itself.
 
+And one more, since 2026-12-23: an Owner updates every box from one box's
+Updates page (#376). The box that is asked installs the newest version its
+own version list offers, checked against the release keys as when its own
+button is pressed; the box that asks names no version and sends no file. One
+box at a time, the asking box last, and it stops at the first box that is not
+back on the new version and healthy, so a version that is not good reaches one
+box. A box on a version from before this one does not know the question and
+is updated by itself.
+
 ## 7. The name `pipeos.local` (#428)
 
 - One member answers the name. Each box also answers its own name always.
