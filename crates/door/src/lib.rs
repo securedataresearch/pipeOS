@@ -246,6 +246,13 @@ pub struct TeamAsk {
     pub text: String,
     /// The repository at GitHub it is for, as `owner/name`.
     pub repository: String,
+    /// The branch the work starts from and is offered against. Empty: the
+    /// repository's main one.
+    #[serde(default)]
+    pub branch: String,
+    /// Whether a person merges what the tester passed, and not the tester.
+    #[serde(default)]
+    pub person_merges: bool,
 }
 
 /// A program the box fetches for itself when an Owner turns it on, since
@@ -733,6 +740,12 @@ pub enum Request {
         text: String,
         /// The repository at GitHub, as `owner/name`.
         repository: String,
+        /// The branch to work on. Empty: the repository's main one.
+        #[serde(default)]
+        branch: String,
+        /// Whether a person merges, and not the tester.
+        #[serde(default)]
+        person_merges: bool,
         /// Who asks.
         by: String,
     },
@@ -1374,6 +1387,8 @@ mod tests {
             Request::AskTeam {
                 text: "x".into(),
                 repository: "x/y".into(),
+                branch: "next".into(),
+                person_merges: true,
                 by: "Sam".into(),
             },
             Request::Fetched {

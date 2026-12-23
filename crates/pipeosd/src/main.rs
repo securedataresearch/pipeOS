@@ -555,7 +555,20 @@ fn carry_out(request: &Request, settings: &Settings) -> Response {
         }
         Request::Team {} | Request::AskTeam { .. } => {
             let done = close_directories(settings).and_then(|()| match request {
-                Request::AskTeam { text, repository, by } => team::ask(&settings.data_volume, text, repository, by),
+                Request::AskTeam {
+                    text,
+                    repository,
+                    branch,
+                    person_merges,
+                    by,
+                } => {
+                    let how = team::How {
+                        repository,
+                        branch,
+                        person_merges: *person_merges,
+                    };
+                    team::ask(&settings.data_volume, text, &how, by)
+                }
                 _ => Ok(()),
             });
             let role = jobs::role_of(&settings.data_volume, team::JOB).flatten();

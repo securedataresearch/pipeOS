@@ -3,10 +3,14 @@
 # executable file named run at its top is started with that, which serves
 # on the port in PORT; any other is served as a plain website. What ran
 # before is stopped. It is a copy of the files without their history.
+# A repository that has neither is nothing an office opens: it is left
+# alone, and its piece stays merged.
 needs_github
 port=8080
 address="http://$BOX.local:$port"
 app=''
+# the pieces left alone in this run, so that each is said once
+left=' '
 
 stop() {
     [ -n "$app" ] || return 0
@@ -33,6 +37,7 @@ start() {
 # put_out THREAD DETAIL
 put_out() {
     id=$1 detail=$2
+    case "$left" in *" $id "*) return ;; esac
     repository=$(repository_of "$detail") || return
     dir=$HOME/work/$repository
     if [ ! -d "$dir/.git" ]; then
@@ -47,7 +52,14 @@ put_out() {
         say "the repository $repository could not be fetched"
         return
     }
-    rm -rf "$HOME/app.new" && mkdir "$HOME/app.new" && git -C "$dir" archive origin/HEAD | tar -x -C "$HOME/app.new" || {
+    tree=$(branch_named "$detail")
+    tree=origin/${tree:-HEAD}
+    if [ -z "$(git -C "$dir" ls-tree --name-only "$tree" run index.html 2>/dev/null)" ]; then
+        left="$left$id "
+        say "not put out: $repository has no file named run and no index.html, so there is nothing to open"
+        return
+    fi
+    rm -rf "$HOME/app.new" && mkdir "$HOME/app.new" && git -C "$dir" archive "$tree" | tar -x -C "$HOME/app.new" || {
         say "what was merged in $repository could not be laid out"
         return
     }

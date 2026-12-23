@@ -54,6 +54,8 @@ pass() {
             title=$(jq -r ".[$((n - 1))].title" "$HOME/plans/$id.json")
             {
                 echo "repository: $(jq -r .repository "$file")"
+                jq -r 'select((.branch // "") != "") | "branch: " + .branch' "$file"
+                jq -r 'select(.person_merges == true) | "merges: a person"' "$file"
                 echo "asked by: $(jq -r .by "$file")"
                 echo
                 jq -r ".[$((n - 1))].work" "$HOME/plans/$id.json"

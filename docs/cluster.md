@@ -388,10 +388,14 @@ runs it (runner). What a role does is still to come; this is who has which.
 - **The board.** The team talks on the board of the group its pipe key
   belongs to. A piece of work is a thread: its subject ends in a mark,
   `[REQUEST N/OF]`, its first line names the repository, and each box says
-  in a reply what it did. Nothing else is shared between the boxes for
+  in a reply what it did. The lines under the first say what else was
+  asked: `branch: NAME`, and `merges: a person`. Nothing else is shared between the boxes for
   this, so a person reads the whole of it on pipe's site.
 - **Asking.** On the coordinator's first page an Owner types what the team
-  should build, and the repository at GitHub. The coordinator has the
+  should build, and the repository at GitHub. Two more things can be
+  said, and are for a repository with rules of its own, as pipeOS's is: a
+  branch to work on that is not the repository's main one, and a plain
+  yes or no, "A person merges" (#389). The coordinator has the
   assistant split it into at most five pieces, each a pull request, and
   posts them. An answer of the assistant's that cannot be read as pieces
   makes one piece of the whole.
@@ -399,7 +403,11 @@ runs it (runner). What a role does is still to come; this is who has which.
   no other until that one is: the next may need it. It fetches the
   repository, has the assistant write the piece on a branch `piece-N`,
   commits and sends it, opens a pull request, and replies `offered` with
-  its address. The assistant runs there with no questions asked of anyone
+  its address. Where the request named a branch, the piece starts from
+  that branch and is offered against it; a branch GitHub does not have is
+  `could-not`, with that reason. Where the repository has a `CLAUDE.md`,
+  the assistant is told to read it and keep to it, and is not told how an
+  office's small program is run. The assistant runs there with no questions asked of anyone
   (`bypassPermissions`): what holds it is that it is a job, with its own
   user and the sites an Owner allowed. It has the keys the job was handed,
   as "What leaves this box" says.
@@ -412,11 +420,22 @@ runs it (runner). What a role does is still to come; this is who has which.
   a person. A person who replies `sent-back` and a reason sets it going
   again: the team goes by the first word of the last such reply, whoever
   wrote it.
+- **A person merges.** Where the request said so, the tester merges
+  nothing: what passes is `passed`, with the pull request's address. The
+  builder waits on that as it waits on `offered`. On each round the tester
+  asks GitHub how the pull request is: once somebody merged it the reply
+  is `merged` and the team goes on, and one closed without a merge is
+  `could-not`. A person who finds it wanting replies `sent-back` and the
+  reason, as the tester would.
 - **Running.** The runner takes a piece that is `merged`, lays out the
   repository's files as they are now, without their history, and starts
   them in place of what ran before: the executable file `run` at the top
   if there is one, which serves on the port in `PORT`, and otherwise the
-  files as a plain website. It replies `running` with the address,
+  files as a plain website, of the branch the request named if it named
+  one. A repository with no `run` and no `index.html` is nothing an
+  office opens: the runner leaves it alone, says so in what its job
+  prints, and writes no reply, so the piece stays `merged`. Otherwise it
+  replies `running` with the address,
   `http://NAME.local:8080`. What stops by itself is started again. The
   builder is told of this, and that the box has Python 3, sqlite and the
   shell's tools and nothing else. What the program wrote beside its files
@@ -434,8 +453,11 @@ first page is on the board as pieces of work, each naming the repository",
 leaves the next until that one is in" and "the tester tries what was
 offered: it sends it back with the reason, and merges what the builder then
 offers" and "what was merged is running on the runner's box within a minute,
-where the office can open it", against stand-ins for pipe, Claude Code and
-GitHub; and in
+where the office can open it" and "a request that names a branch and says
+a person merges: the builder offers against that branch, the tester passes
+it and merges nothing, and the team goes on once a person merged; what is
+no website the runner leaves alone", against stand-ins for pipe, Claude
+Code and GitHub; and in
 `scripts/check-cluster`, "one press makes the four boxes a team,
 an Owner gives a box another role, and every box's page says which box has
 which" and "an Owner types a key in once and every box holds it, unreadable
