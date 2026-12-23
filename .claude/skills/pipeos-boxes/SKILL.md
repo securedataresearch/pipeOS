@@ -35,6 +35,12 @@ The key is `~/.ssh/pipeos-boxes` on Sam's workstation. Its public half is
 what Sam pastes on the Secrets page; the private half never leaves this
 machine and goes in no file of the repository.
 
+A box nobody has opened in a browser: the public half as the file
+`pipeos-ssh-key.pub` at the top of the stick's first partition (the one a
+computer shows as `PIPEOS-BOOT`) turns ssh on for it at the box's next
+start. Copying it there is Sam's, or mine with the stick mounted by Sam;
+writing a stick needs him.
+
     ssh -i ~/.ssh/pipeos-boxes manage@NAME.local pipeos COMMAND
 
 `pipeos` with no command lists them all. The round of a cluster, for each
