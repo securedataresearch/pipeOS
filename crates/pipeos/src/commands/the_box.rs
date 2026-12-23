@@ -140,6 +140,31 @@ pub fn write_out(socket: &Path) -> Done {
     }
 }
 
+/// `pipeos tools`, `pipeos tools on [FROM]` and `pipeos tools off`: whether
+/// the box has its build tools, fetching them, and removing them.
+pub fn tools(socket: &Path, word: Option<&str>, from: Option<&str>) -> Done {
+    let door = crate::asks::Asks::at(socket);
+    let ask = |request: &door::Request, limit| door.ask_within(request, limit);
+    let done = match word {
+        None => crate::fetched::tools(&ask)
+            .map(|(on, _, _)| format!("the build tools are {}", if on { "on" } else { "off" })),
+        Some("on") => crate::fetched::tools_on(&ask, from)
+            .map(|files| format!("the build tools are on: cc, make, cargo and rustc, from {files} files of the list")),
+        Some("off") => crate::fetched::tools_off(&ask).map(|()| "the build tools are off".to_string()),
+        Some(other) => Err(format!("tools is followed by on or off, not {other}")),
+    };
+    match done {
+        Ok(said) => {
+            println!("{said}");
+            Ok(ExitCode::SUCCESS)
+        }
+        Err(why) => {
+            eprintln!("pipeos: {why}");
+            Ok(ExitCode::FAILURE)
+        }
+    }
+}
+
 /// `pipeos assistant`, `pipeos assistant on [FROM]` and `pipeos assistant
 /// off`, and the same for `pipeos board`: whether the box has the program,
 /// fetching it, and removing it.

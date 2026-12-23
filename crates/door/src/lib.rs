@@ -580,6 +580,15 @@ pub enum Request {
         /// Which program.
         program: Program,
     },
+    /// Whether the box has its build tools (a C compiler, `make` and
+    /// Rust), and which files they are made from (#440).
+    BuildTools {},
+    /// Take in the files that were fetched and left where
+    /// [`Response::BuildTools`] says: every one the list in the image
+    /// names, each with the checksum the list gives for it, or nothing.
+    KeepBuildTools {},
+    /// Turn them off: the tools are removed.
+    RemoveBuildTools {},
     /// Set the sites a job may reach, and how much it may send and receive in a run.
     SetEgress {
         /// The job.
@@ -957,6 +966,17 @@ pub enum Response {
         version: Option<String>,
         /// The folder where a fetched program is left to be taken in.
         incoming: String,
+    },
+    /// The answer to [`Request::BuildTools`], [`Request::KeepBuildTools`]
+    /// and [`Request::RemoveBuildTools`].
+    BuildTools {
+        /// Whether the box has them.
+        on: bool,
+        /// The folder where the fetched files are left to be taken in.
+        incoming: String,
+        /// Where each file is fetched from, as this version's list has it.
+        /// The checksums stay with `pipeosd`, which reads them itself.
+        from: Vec<String>,
     },
     /// The answer to [`Request::Backup`].
     Backup {
@@ -1360,6 +1380,9 @@ mod tests {
                 checksum: "00".into(),
             },
             Request::RemoveFetched { program: Program::Pipe },
+            Request::BuildTools {},
+            Request::KeepBuildTools {},
+            Request::RemoveBuildTools {},
             Request::Backup {},
             Request::BackUp { drive: "sdb-9".into() },
             Request::BringBack {

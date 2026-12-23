@@ -19,6 +19,11 @@ cd "$(dirname "$0")/.."
 here=$PWD
 PIPEOS_PACKAGE_CACHE=${PIPEOS_PACKAGE_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/pipeos/packages}
 export PIPEOS_PACKAGE_CACHE
+# the Rust a box fetches for its build tools is the one this version is
+# built with (#440), so that a box builds pipeOS as a release does
+channel=$(sed -n 's/^channel = "\(.*\)"$/\1/p' rust-toolchain.toml)
+grep -q "/rust-$channel-x86_64-unknown-linux-musl\.tar\.xz\$" image/build-tools.lock \
+    || { echo "check-image: image/build-tools.lock does not name Rust $channel, which rust-toolchain.toml does: lock the packages again"; exit 1; }
 t=$(mktemp -d)
 trap 'rm -rf "$t"' EXIT
 
@@ -74,7 +79,7 @@ row "the image names no package repository: nothing in it can upgrade its packag
 # package scripts write; links need no owner
 awk '/^F:/{d=substr($0,3)} /^R:/{print (d==""?"":d"/") substr($0,3)}' "$t/x/lib/apk/db/installed" | sort -u > "$t/owned"
 printf '%s\n' usr/bin/pipeos usr/sbin/pipeosd etc/pipeos-release boot/initramfs-pipeos usr/share/pipeos/boot-partition \
-    etc/pipeos/release-keys/ed25519 etc/pipeos/release-keys/ml-dsa-87 > "$t/ours"
+    usr/share/pipeos/build-tools.lock etc/pipeos/release-keys/ed25519 etc/pipeos/release-keys/ml-dsa-87 > "$t/ours"
 ( cd image/system && find . -type f | sed 's|^\./||' ) >> "$t/ours"
 strays() { # strays GENERATED-LIST: files nobody accounts for
     grep -v '^[[:space:]]*#' "$1" | grep -v '^[[:space:]]*$' | sed 's/[.+]/\\&/g; s/\*/[^\/]*/g; s/^/^/; s/$/$/' > "$t/generated.re"

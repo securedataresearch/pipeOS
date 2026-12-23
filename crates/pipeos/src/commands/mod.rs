@@ -20,7 +20,9 @@ pub fn takes(command: &str) -> usize {
         "press" => 33,
         "schedule" => 4,
         "dashboard" => 3,
-        "set-job" | "egress" | "egress-lan" | "egress-tls12" | "allow" | "assistant" | "board" | "remote" => 2,
+        "set-job" | "egress" | "egress-lan" | "egress-tls12" | "allow" | "assistant" | "board" | "tools" | "remote" => {
+            2
+        }
         "remove-job" | "name" | "role" | "update" | "upgrade" | "run-job" | "set-clock" | "updates" | "look"
         | "make-stick" | "measure" | "show" => 1,
         _ => 0,
@@ -95,6 +97,7 @@ pub fn run(command: &str, socket: &Path, given: Vec<String>, yes: bool) -> Resul
             jobs::set(socket, job, &file)
         }
         "assistant" => the_box::fetched(socket, door::Program::Claude, first.as_deref(), given.next().as_deref()),
+        "tools" => the_box::tools(socket, first.as_deref(), given.next().as_deref()),
         "board" => the_box::fetched(socket, door::Program::Pipe, first.as_deref(), given.next().as_deref()),
         "jobs" => jobs::list(socket),
         "schedule" => {

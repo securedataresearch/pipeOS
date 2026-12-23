@@ -1,0 +1,21 @@
+# What a box fetches when an Owner turns the build tools on (#440). None of
+# it is in the image. Locked in image/build-tools.lock, by
+# scripts/lock-packages, and the image carries that list: a box takes a
+# file in only with the checksum the list gives (crates/pipeosd/src/tools.rs).
+#
+# The Rust toolchain is not Alpine's: it is the one rust-toolchain.toml
+# names, as the Rust project packs it for this kind of machine, and
+# scripts/lock-packages adds its line.
+
+# the C compiler, its linker and the C library's headers, as a release is
+# built with (image/tools)
+gcc
+binutils
+musl-dev
+
+# what most programs in C are built by
+make
+
+# unpacks the Rust toolchain: the system's own small unxz cannot read the
+# file the Rust project publishes ("corrupted data", 2026-12-23)
+xz

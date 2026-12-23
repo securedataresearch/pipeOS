@@ -169,6 +169,63 @@ pub fn turn_on(ask: Ask, program: Program, from: Option<&str>) -> Result<String,
     }
 }
 
+/// Whether the box has its build tools (#440), where fetched files are
+/// left for `pipeosd`, and where this version's list has each fetched from.
+pub fn tools(ask: Ask) -> Result<(bool, String, Vec<String>), String> {
+    match ask(&Request::BuildTools {}, door::TIMEOUT)? {
+        Response::BuildTools { on, incoming, from } => Ok((on, incoming, from)),
+        _ => Err(crate::asks::NOT_AN_ANSWER.into()),
+    }
+}
+
+/// The sites the build tools are fetched from, as the list has them.
+pub fn tools_sites(from: &[String]) -> Vec<&str> {
+    let mut sites: Vec<&str> = from
+        .iter()
+        .filter_map(|address| address.split_once("://")?.1.split('/').next())
+        .collect();
+    sites.sort_unstable();
+    sites.dedup();
+    sites
+}
+
+/// Fetches every file of the list, each from where the list says or from
+/// the folder `from`, and has `pipeosd` take them in: it does so only if
+/// each is the file the list names. Gives how many there were.
+pub fn tools_on(ask: Ask, from: Option<&str>) -> Result<usize, String> {
+    let (_, incoming, listed) = tools(ask)?;
+    for address in &listed {
+        let name = address.rsplit('/').next().unwrap_or_default();
+        let file = Path::new(&incoming).join(name);
+        let _ = fs::remove_file(&file);
+        let at = from.map_or_else(|| address.clone(), |from| format!("{from}/{name}"));
+        let fetched = curl(&at, from.is_none(), LARGEST, "1800")
+            .arg("--output")
+            .arg(&file)
+            .output()
+            .map_err(|e| format!("curl could not be run: {e}"))?;
+        if !fetched.status.success() {
+            let _ = fs::remove_file(&file);
+            let why = String::from_utf8_lossy(&fetched.stderr);
+            let why = if why.contains("(23)") {
+                "there is no room left on the data volume"
+            } else {
+                why.trim()
+            };
+            return Err(format!("{name} of the build tools could not be fetched: {why}"));
+        }
+    }
+    match ask(&Request::KeepBuildTools {}, door::UPDATE_LIMIT)? {
+        Response::BuildTools { on: true, .. } => Ok(listed.len()),
+        _ => Err(crate::asks::NOT_AN_ANSWER.into()),
+    }
+}
+
+/// The box has no build tools any more.
+pub fn tools_off(ask: Ask) -> Result<(), String> {
+    ask(&Request::RemoveBuildTools {}, door::TIMEOUT).map(|_| ())
+}
+
 /// The box has no program of it any more.
 pub fn turn_off(ask: Ask, program: Program) -> Result<(), String> {
     ask(&Request::RemoveFetched { program }, door::TIMEOUT).map(|_| ())

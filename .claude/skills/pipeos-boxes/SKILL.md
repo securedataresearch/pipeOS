@@ -61,6 +61,7 @@ What Sam asks for, and the command:
 | go back a version | `pipeos go-back`, read what it says, then `pipeos go-back --yes` |
 | give a box a role | `pipeos role NAME` |
 | turn the assistant or the board on | `pipeos assistant on`, `pipeos board on` |
+| give the box a C compiler, make and Rust (some minutes, 1 GB) | `pipeos tools on` |
 | why did a job fail | `pipeos jobs`, then `pipeos log` |
 | what a job asked to reach | `pipeos asked`, and `pipeos allow JOB SITE` only when Sam said yes to that site |
 | turn ssh off again | `pipeos remote off` |

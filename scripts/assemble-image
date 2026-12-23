@@ -143,6 +143,10 @@ SOURCE_DATE_EPOCH=$epoch TZ=UTC "$(dirname "$0")/make-boot-partition" "$work/too
     "$root/usr/share/pipeos/boot-partition" || no "the first partition was not made"
 chmod 0644 "$root/usr/share/pipeos/boot-partition"
 
+# the list of build tools a box fetches when an Owner turns them on (#440;
+# crates/pipeosd/src/tools.rs)
+install -m 0644 -o 0 -g 0 "$source/image/build-tools.lock" "$root/usr/share/pipeos/build-tools.lock"
+
 # packed by the locked mksquashfs, run through its own loader and libraries,
 # so that the build machine's copy is never used. xz, because GRUB reads it.
 tools=$work/tools

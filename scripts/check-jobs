@@ -1,5 +1,5 @@
 #!/bin/sh
-# inputs: @programs scripts/door-stand-ins scripts/as-root
+# inputs: @programs scripts/door-stand-ins scripts/as-root image/build-tools.lock
 #
 # Jobs and the assistant are not root (#438), tried with the real programs and
 # real users: pipeosd runs as root (scripts/as-root), the dashboard's user
@@ -11,6 +11,12 @@ cd "$(dirname "$0")/.."
 
 if [ "${1:-}" != as-root ]; then
     . scripts/door-stand-ins
+    # The build tools' C compiler (#440), fetched while there is a network:
+    # the real packages the box's list names. Rust is left out, being some
+    # 330 MB that would be fetched for one line of a script.
+    grep -v 'rust-' image/build-tools.lock > "$t/build-tools.lock"
+    PIPEOS_PACKAGE_CACHE=${PIPEOS_PACKAGE_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/pipeos/packages} \
+        scripts/fetch-packages "$t/build-tools.lock" "$t/build-tools" >/dev/null
     # with processes of its own: pipeosd stops all that a job's user runs, and
     # must not meet, or be held up by, anything else on this machine
     scripts/as-root "$t" unshare --net --pid --fork --kill-child --mount-proc \
@@ -26,6 +32,7 @@ t=$(mktemp -d /tmp/check-jobs.XXXXXX)
 pid=''
 trap 'kill -KILL $pid 2>/dev/null || true; rm -rf "$t"' EXIT
 cp "$3/pipeos" "$3/pipeosd" "$t/"
+cp -r "$2/build-tools" "$2/build-tools.lock" "$t/"
 mkdir "$t/data"
 chmod 0755 "$t" "$t/data"
 echo "/dev/sda4 $t/data ext4 rw,nosuid,nodev,noatime 0 0" > "$t/mounts"
@@ -36,7 +43,8 @@ ask() { out=$(as 800 "$t/pipeos" --socket "$t/run/door.sock" "$@" 2>&1) && rc=0 
 refusals() { echo "$1" | grep -c 'Permission denied' || true; }
 
 mkdir -m 0755 "$t/run"
-"$t/pipeosd" --allow-uid 800 --socket "$t/run/door.sock" --sys-root "$sys" --data-volume "$t/data" --mounts "$t/mounts" 2>"$t/run/log" &
+"$t/pipeosd" --allow-uid 800 --socket "$t/run/door.sock" --sys-root "$sys" --data-volume "$t/data" --mounts "$t/mounts" \
+    --build-tools "$t/build-tools.lock" 2>"$t/run/log" &
 pid=$!
 i=0
 until ask version; echo "$out" | grep -q 'pipeosd [0-9u]'; do
@@ -241,6 +249,27 @@ d=$(stat -c %U:%a "$t/data/board/pipe-0.9.1")
 [ "$a" = "the board is off" ] && [ "$b" = "the board is on: pipe 0.9.1" ] && [ "$c" = "pipe 0.9.1, token for-the-board|claude 1.2.3, key , others 1|" ] && [ "$d" = root:755 ] \
     && web Ada /leaving | grep -q 'release.pipeterminal.com' && web sam /secrets | grep -q 'The board is on' && r=ok || { r=no; echo "$a|$b|$c|$d"; ls -la "$t/data/board"; }
 row "an Owner turns the board on: the box fetches pipe, keeps it if it is what pipe published, and a job runs it by name beside the assistant" "$r"
+
+# ---- build tools (#440): the files the list names, and a job that builds
+# with them. First with one file that is not the one the list names.
+mkdir "$t/other" && cp "$t"/build-tools/* "$t/other/"
+echo more >> "$(ls "$t"/other/musl-dev-*.apk)"
+ask tools on "file://$t/other"; a="$rc $out"
+ask tools; b=$out
+ask tools on "file://$t/build-tools"; c="$rc $out"
+cat > "$t/builds" <<'JOB'
+#!/bin/sh
+printf '#include <stdio.h>\nint main(void) { printf("%%d\\n", 6 * 7); return 0; }\n' > answer.c
+printf 'answer: answer.c\n\tcc -static answer.c -o answer\n' > Makefile
+make >/dev/null && ./answer
+JOB
+ask set-job builds "$t/builds"
+ask run-job builds; d=$out
+echo "$a" | grep -q '^1 .*musl-dev-.* is not the file this version of pipeOS names: nothing was changed' && [ "$b" = "the build tools are off" ] \
+    && echo "$c" | grep -q '^0 the build tools are on' && [ "$(echo "$d" | tail -n 1)" = 42 ] \
+    && web sam /secrets | grep -q 'The build tools are on' && web Ada /leaving | grep -q 'dl-cdn.alpinelinux.org' \
+    && r=ok || { r=no; echo "$a|$b|$c|$d"; tail -3 "$t/run/log"; }
+row "an Owner turns the build tools on: the box takes the files its list names and no other file, and a job then compiles a program and runs it" "$r"
 
 echo "$((n))/$n rows run"
 exit "$fail"

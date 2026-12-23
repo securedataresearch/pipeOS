@@ -124,6 +124,7 @@ pub fn close_directories(data: &Path, state: &Path, dashboard: u32) -> Result<()
     let kept = door::Program::ALL.map(|program| crate::fetched::folder(data, program));
     let fetched = door::Program::ALL.map(|program| crate::fetched::incoming(data, program));
     let image = crate::updating::incoming(data);
+    let (tools, tools_fetched) = (crate::tools::folder(data), crate::tools::incoming(data));
     for (dir, owner, group, mode) in [
         (state, 0, 0, 0o700),
         (vault.as_path(), 0, 0, 0o700),
@@ -140,6 +141,9 @@ pub fn close_directories(data: &Path, state: &Path, dashboard: u32) -> Result<()
         (fetched[0].as_path(), dashboard, dashboard, 0o700),
         (kept[1].as_path(), 0, 0, 0o755),
         (fetched[1].as_path(), dashboard, dashboard, 0o700),
+        // the build tools, the same way (#440)
+        (tools.as_path(), 0, 0, 0o755),
+        (tools_fetched.as_path(), dashboard, dashboard, 0o700),
         // a new version's image, fetched by the dashboard's user and read
         // by root, which checks it (#376)
         (image.parent().unwrap_or(data), 0, 0, 0o755),
@@ -839,14 +843,16 @@ pub fn run(
     }
     // The assistant and the board, when an Owner has turned them on: a job
     // finds each by its name, `claude` and `pipe`.
+    // And the build tools: `cc`, `make`, `cargo`.
     let on = door::Program::ALL.map(|program| crate::fetched::version(data, program).is_some());
-    if on.contains(&true) {
-        let mut path = String::from("/usr/local/bin:/usr/bin:/bin");
-        for (program, _) in door::Program::ALL.into_iter().zip(on).filter(|(_, on)| *on) {
-            path += &format!(":{}", crate::fetched::folder(data, program).display());
-        }
-        command.env("PATH", path);
+    let mut path = String::from("/usr/local/bin:/usr/bin:/bin");
+    for (program, _) in door::Program::ALL.into_iter().zip(on).filter(|(_, on)| *on) {
+        path += &format!(":{}", crate::fetched::folder(data, program).display());
     }
+    if let Some(tools) = crate::tools::bin(data) {
+        path += &format!(":{}", tools.display());
+    }
+    command.env("PATH", path);
     // The assistant is told to speak to Anthropic's own site and no other,
     // so that the one site an Owner is asked about is that one, and to use
     // the system's search program, as its own is not for Alpine.
