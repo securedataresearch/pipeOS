@@ -65,6 +65,10 @@
 #                       Enter on the serial port. Given more than once, each
 #                       waits for the one before, and looks only at what came
 #                       after it
+#   --net-real          the same card on a network that does lead out, to
+#                       the real internet through this machine: for a
+#                       trial by hand of what a box fetches, never for a
+#                       check
 #   --cable-at REGEX    with --net: its cable is out, and is plugged in
 #                       when a line matching this is in LOG
 #   --net-out FILE      the same card on a network as an office has: its
@@ -116,6 +120,7 @@ while [ $# -gt 0 ]; do
 "; shift 3 ;;
         --cable-at) cable=$2; shift 2 ;;
         --net-out) net=user,model=e1000e,id=port heard=$2; shift 2 ;;
+        --net-real) net=user,model=e1000e,id=port; shift ;;
         -*) echo "try-in-vm: unknown option $1" >&2; exit 2 ;;
         *) if [ -z "$image" ]; then image=$1; elif [ -z "$log" ]; then log=$1
            else echo "try-in-vm: unexpected argument $1" >&2; exit 2; fi

@@ -66,6 +66,38 @@ impl Web {
             };
             body += &group(title, &rows, hint);
         }
+        // the build tools: off on a box that only keeps an office's files
+        if let Ok((on, _, _)) = crate::fetched::tools(&ask) {
+            let rows = if on {
+                row(
+                    &icon("yes", "ok"),
+                    "The build tools are on",
+                    "A C compiler, make and Rust",
+                    "",
+                ) + &row(
+                    &icon("no", ""),
+                    "Turn them off",
+                    "",
+                    &press(
+                        "/secrets/tools/off",
+                        r#" data-sure="Turn the build tools off?" data-lost="They are removed from this box. A job that builds a program stops working until they are on again.""#,
+                        "Turn off",
+                    ),
+                )
+            } else {
+                row(
+                    &icon("no", ""),
+                    "The build tools are off",
+                    "",
+                    &press("/secrets/tools", "", "Turn the build tools on"),
+                )
+            };
+            let hint = "For a box whose assistant writes programs: a C compiler, make and Rust. Turning them on \
+                        fetches about 400 MB from Alpine Linux and the Rust project, and takes each file only if \
+                        it is the one this version of pipeOS names. This page waits while it does, some minutes. \
+                        They take about 1 GB of the stick.";
+            body += &group("Build tools", &rows, hint);
+        }
         let together = self.boxes.in_a_cluster();
         let everywhere = if together {
             r#"<label class="quiet"><input type="checkbox" name="everywhere" checked> On every box of the cluster</label>"#

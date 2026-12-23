@@ -1,7 +1,8 @@
 #!/bin/sh
 # Work out every Alpine package image/packages resolves to, and write
 # image/packages.lock: one line per package, its SHA-256 and its address.
-# The same for image/tools and image/tools.lock.
+# The same for image/tools and image/tools.lock, and for image/build-tools
+# and image/build-tools.lock, which gets one line more: the Rust toolchain.
 #
 #   scripts/lock-packages [CACHE]
 #
@@ -55,3 +56,16 @@ lock() { # lock LIST LOCK WHAT: resolve the names in LIST, write LOCK
 }
 lock image/packages image/packages.lock "Every package the system image is made from"
 lock image/tools image/tools.lock "Every package the release build runs on the build machine"
+lock image/build-tools image/build-tools.lock "Every file a box fetches for its build tools"
+# and Rust, the toolchain every build here uses, for a box's kind of
+# machine. The Rust project gives each file's SHA-256 beside it; the line is
+# written only when the file has it.
+channel=$(sed -n 's/^channel = "\(.*\)"$/\1/p' rust-toolchain.toml)
+rust=https://static.rust-lang.org/dist/rust-$channel-x86_64-unknown-linux-musl.tar.xz
+f=$cache/${rust##*/}
+[ -f "$f" ] || curl --fail --silent --show-error --location --retry 3 --max-time 1800 -o "$f" "$rust"
+said=$(curl --fail --silent --show-error --location --retry 3 --max-time 60 "$rust.sha256" | cut -d' ' -f1)
+have=$(sha256sum "$f" | cut -d' ' -f1)
+[ -n "$said" ] && [ "$said" = "$have" ] || { echo "lock-packages: $f is not the file the Rust project names" >&2; exit 1; }
+echo "$have  $rust" >> image/build-tools.lock
+echo "lock-packages: Rust $channel locked in image/build-tools.lock"

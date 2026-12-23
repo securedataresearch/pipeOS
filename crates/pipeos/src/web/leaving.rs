@@ -158,11 +158,30 @@ impl Web {
             "The board",
             "What a job posts on the board goes to pipe's servers, and only if an Owner allowed the job to reach them: they are among the job's sites below.",
         );
+        let tools = match crate::fetched::tools(&ask) {
+            Ok((true, _, from)) => {
+                let rows: String = crate::fetched::tools_sites(&from)
+                    .into_iter()
+                    .map(|site| {
+                        let what =
+                            "Asked for the build tools when an Owner turns them on. Nothing about this box is sent.";
+                        row(&icon("world", ""), site, what, "")
+                    })
+                    .collect();
+                group(
+                    "Build tools",
+                    &rows,
+                    "Each file is taken only if it is the one this version of pipeOS names.",
+                )
+            }
+            _ => String::new(),
+        };
         let body = group(
             "This box",
             &own,
             "Nothing else that this box starts sends anything beyond the office's network.",
         ) + &assistant
+            + &tools
             + &of_jobs
             + &group(
                 "Protected as things are today",

@@ -122,7 +122,7 @@ On-box scripts (`overlay/usr/local/bin`, 8,807 lines):
 | `pipebox-gh-notify`, `pipebox-claude-trust`, `pipeos-claude-attach` | | drop; lab agent tools |
 | `pipeos-assistant-run`, `pipeos-assistant-claude` | 126 | drop with the chat |
 | `pipeos-stream-run` | 261 | add-on, later |
-| `dev-push`, `extra-add`, `cargo` | 239 | to be rebuilt (2026-12-22, #440): build tools an Owner turns on, and a box that tries an image it built with `pipeos update FILE`. A box develops, as the old ones did |
+| `dev-push`, `extra-add`, `cargo` | 239 | being rebuilt (#440). Built 2026-12-23: build tools an Owner turns on (section 6). To come: a box that tries an image it built with `pipeos update FILE`. A box develops, as the old ones did |
 | `pipeos-term-run`, `pipeos-serial-getty`, `pipeos-reboot-firmware` | 74 | carry |
 
 Timed jobs: `pipeos-gc`, `pipeos-worksweep`, `pipeos-checkout-refresh`,
@@ -209,7 +209,35 @@ settled:*
 | Data science tools | R; not RStudio, and not Julia |
 | Build tools | a C compiler, `make`, the Rust toolchain |
 
-Still open: the final names and contents of the bundles. Julia is out
+**Build tools are built (2026-12-23, #440)**, the first of these, since a
+box whose assistant writes programs needs them before the rest: `cc`,
+`make`, `cargo` and `rustc`, in every job's `PATH` once an Owner turned
+them on (Secrets page, or `pipeos tools on`).
+
+- The image carries no compiler. It carries a list, `image/build-tools.lock`
+  (in the image, `/usr/share/pipeos/build-tools.lock`): each file's SHA-256
+  and where it is fetched from. Alpine's own packages for the C compiler
+  and `make`, and the Rust toolchain of `rust-toolchain.toml` as the Rust
+  project packs it, about 400 MB to fetch and 1 GB on the stick.
+- The dashboard's user fetches the files. `pipeosd` reads the list itself,
+  copies each file to where only root writes, and takes them in only if
+  every one has the checksum the list gives: all, or nothing. So what a
+  job runs as a compiler is what this version of pipeOS named, whatever a
+  site sent.
+- Nothing is installed into the system, which cannot be changed: the
+  packages are unpacked on the data volume (`build-tools/tools`), and each
+  program is started by the C library's loader that came with them, as
+  `scripts/c-compiler` does it on a build machine. Rust is the same
+  version a release is built with, so a box builds pipeOS's programs as a
+  release does: tried on 2026-12-23, the whole workspace in 48 seconds on
+  the workstation with these tools alone.
+- A job that builds is still a job: its own user, its own folder, no
+  network but the sites an Owner allowed. Libraries come from the
+  checkout's `vendor/`, so a build of pipeOS reaches nothing.
+- Updating pipeOS does not change tools a box already has; turning them on
+  again fetches what the new version's list names.
+
+Still open: the final names and contents of the other bundles. Julia is out
 (Sam, 2026-12-11): Alpine 3.24 packages R, in `community`, and does not
 package Julia.
 

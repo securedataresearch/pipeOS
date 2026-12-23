@@ -62,6 +62,13 @@ const USAGE: &str = "usage: pipeos [--socket PATH] COMMAND
               keep it if it is what pipe published
   board off
               remove it from this box
+  tools       whether the build tools are on: a C compiler, make and Rust
+  tools on [FROM]
+              fetch the files this version's list names, from where it
+              says or from the address FROM, and keep them if each is the
+              file the list names
+  tools off
+              remove them from this box
   asked       what jobs asked to reach when they last ran and were refused,
               a line each, such as: report wants to reach api.example.com
   allow NAME SITE

@@ -25,6 +25,7 @@ mod screen;
 mod slots;
 mod state;
 mod team;
+mod tools;
 mod updating;
 mod watchdog;
 mod when;
@@ -61,6 +62,8 @@ struct Settings {
     command_line: PathBuf,
     boot_dir: Option<PathBuf>,
     release_keys: PathBuf,
+    /// The list of build tools (`tools.rs`).
+    build_tools: PathBuf,
     working: working::Working,
     write_out_every: Duration,
     back_up_every: Duration,
@@ -71,7 +74,8 @@ struct Settings {
 const USAGE: &str = "usage: pipeosd --allow-uid UID [--socket PATH] [--sys-root DIR] [--health-limit SECONDS]
                [--data-volume DIR] [--state-dir DIR] [--mounts FILE]
                [--dev-root DIR] [--command-line FILE] [--boot-dir DIR]
-               [--release-keys DIR] [--working-dir DIR] [--write-out-every SECONDS]
+               [--release-keys DIR] [--build-tools FILE] [--working-dir DIR]
+               [--write-out-every SECONDS]
                [--watchdog FILE]
        pipeosd --version
 
@@ -93,6 +97,9 @@ const USAGE: &str = "usage: pipeosd --allow-uid UID [--socket PATH] [--sys-root 
   --release-keys DIR
                     the two public keys a release must be signed by are in
                     DIR instead of /etc/pipeos/release-keys
+  --build-tools FILE
+                    the list of build tools is FILE instead of
+                    /usr/share/pipeos/build-tools.lock
   --working-dir DIR the memory the working set is kept in (default working,
                     beside the socket)
   --write-out-every SECONDS
@@ -123,6 +130,7 @@ fn parse_args(mut args: impl Iterator<Item = String>) -> Result<Option<Settings>
     let mut watchdog = None;
     let mut egress_test = egress::TestOptions::default();
     let mut release_keys = PathBuf::from(release::signature::Keys::IN_THE_IMAGE);
+    let mut build_tools = PathBuf::from(tools::LIST_IN_THE_IMAGE);
     while let Some(arg) = args.next() {
         let mut value = |name: &str| args.next().ok_or(format!("{name} needs a value"));
         match arg.as_str() {
@@ -149,6 +157,7 @@ fn parse_args(mut args: impl Iterator<Item = String>) -> Result<Option<Settings>
                 egress_test.host_overrides.insert(host.to_ascii_lowercase(), ip);
             }
             "--release-keys" => release_keys = value("--release-keys")?.into(),
+            "--build-tools" => build_tools = value("--build-tools")?.into(),
             "--allow-uid" => {
                 let text = value("--allow-uid")?;
                 allow_uid = Some(
@@ -195,6 +204,7 @@ fn parse_args(mut args: impl Iterator<Item = String>) -> Result<Option<Settings>
         command_line,
         boot_dir,
         release_keys,
+        build_tools,
     }))
 }
 
@@ -569,6 +579,22 @@ fn carry_out(request: &Request, settings: &Settings) -> Response {
                 Ok(()) => Response::Fetched {
                     version: fetched::version(&settings.data_volume, *program),
                     incoming: fetched::incoming(&settings.data_volume, *program).display().to_string(),
+                },
+                Err(reason) => Response::Refused { reason },
+            }
+        }
+        Request::BuildTools {} | Request::KeepBuildTools {} | Request::RemoveBuildTools {} => {
+            let data = &settings.data_volume;
+            let done = close_directories(settings).and_then(|()| match request {
+                Request::KeepBuildTools {} => tools::keep(data, &settings.build_tools),
+                Request::RemoveBuildTools {} => tools::remove(data),
+                _ => Ok(()),
+            });
+            match done.and_then(|()| tools::listed(&settings.build_tools)) {
+                Ok(listed) => Response::BuildTools {
+                    on: tools::bin(data).is_some(),
+                    incoming: tools::incoming(data).display().to_string(),
+                    from: listed.into_iter().map(|one| one.from).collect(),
                 },
                 Err(reason) => Response::Refused { reason },
             }

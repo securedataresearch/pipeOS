@@ -147,6 +147,18 @@ impl Web {
             ("POST", "/secrets/assistant/off", Some(who)) => self.fetch(who, door::Program::Claude, false),
             ("POST", "/secrets/board", Some(who)) => self.fetch(who, door::Program::Pipe, true),
             ("POST", "/secrets/board/off", Some(who)) => self.fetch(who, door::Program::Pipe, false),
+            ("POST", "/secrets/tools" | "/secrets/tools/off", Some(who)) => {
+                let ask = |request: &Request, limit| self.door.ask_within(request, limit);
+                let done = if asked.path == "/secrets/tools" {
+                    crate::fetched::tools_on(&ask, None).map(drop)
+                } else {
+                    crate::fetched::tools_off(&ask)
+                };
+                match done {
+                    Ok(()) => Ok(Answer::go_to("/secrets")),
+                    Err(why) => self.secrets(who, &why),
+                }
+            }
             ("POST", "/secrets/remote" | "/secrets/remote/off", Some(who)) => self.set_remote(who, asked),
             ("POST", "/secrets/resident" | "/secrets/resident/off", Some(who)) => {
                 let on = asked.path == "/secrets/resident";
