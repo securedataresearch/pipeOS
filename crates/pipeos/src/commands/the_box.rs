@@ -145,6 +145,11 @@ pub fn write_out(socket: &Path) -> Done {
 pub fn tools(socket: &Path, word: Option<&str>, from: Option<&str>) -> Done {
     let door = crate::asks::Asks::at(socket);
     let ask = |request: &door::Request, limit| door.ask_within(request, limit);
+    if let (Some("on"), None, Ok((_, incoming, _))) = (word, from, crate::fetched::tools(&ask))
+        && !super::fetches_here(&incoming)
+    {
+        return super::pages::ask(socket, "/secrets/tools", Some(Vec::new()));
+    }
     let done = match word {
         None => crate::fetched::tools(&ask)
             .map(|(on, _, _)| format!("the build tools are {}", if on { "on" } else { "off" })),
@@ -172,6 +177,15 @@ pub fn fetched(socket: &Path, program: door::Program, word: Option<&str>, from: 
     let door = crate::asks::Asks::at(socket);
     let ask = |request: &door::Request, limit| door.ask_within(request, limit);
     let (what, called) = (program.folder(), program.called());
+    if let (Some("on"), None, Ok((_, incoming))) = (word, from, crate::fetched::state(&ask, program))
+        && !super::fetches_here(&incoming)
+    {
+        let button = match program {
+            door::Program::Claude => "/secrets/assistant",
+            door::Program::Pipe => "/secrets/board",
+        };
+        return super::pages::ask(socket, button, Some(Vec::new()));
+    }
     let done = match word {
         None => crate::fetched::state(&ask, program).map(|(version, _)| match version {
             Some(version) => format!("the {what} is on: {called} {version}"),

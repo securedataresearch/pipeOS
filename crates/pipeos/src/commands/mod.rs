@@ -174,3 +174,11 @@ fn unexpected(response: Response) -> ExitCode {
     }
     ExitCode::FAILURE
 }
+
+/// Whether this user is the one that fetches for the box: what is fetched
+/// is left in a folder that is the dashboard's alone. Whoever manages the
+/// box over ssh is another user, and has the pages do it, as their buttons
+/// do.
+fn fetches_here(incoming: &str) -> bool {
+    std::fs::read_dir(incoming).is_ok()
+}
