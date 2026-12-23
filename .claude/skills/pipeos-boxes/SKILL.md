@@ -87,7 +87,7 @@ otherwise prints the page, which says why not, and fails.
 | hand every box a key | `pipeos press /secrets/keep name=GH_TOKEN everywhere=on value=-` with the key piped in from Sam's file |
 | have the boxes' assistants use Sam's Claude subscription | the same with `name=CLAUDE_CODE_OAUTH_TOKEN` (`claude setup-token` makes it; Sam runs that). A box that holds it uses it, and not `ANTHROPIC_API_KEY` (boxes from 2026.12.4 on) |
 | give every box its own name at pipe | `pipeos press /secrets/pipe value=-` with the cluster key (`PIPE_CLUSTER_KEY=` in Sam's file) piped in. Not `PIPE_RELAY_TOKEN`: that is one name's key, and boxes that share it are one name |
-| ask the team | `pipeos press /team/ask 'text=...' repository=owner/name` on the coordinator. For pipeOS itself add `branch=next person=on`: the work is offered against `next`, the tester says `passed` and merges nothing, and the team goes on once the pull request is merged from here, after `sh scripts/ci.sh` passed here (boxes from 2026.12.5 on) |
+| ask the team | `pipeos press /team/ask 'text=...' repository=owner/name` on the coordinator. For pipeOS itself add `branch=next person=on`: the work is offered against `next`, the tester says `passed` and merges nothing, and the team goes on once the pull request is merged from here, after `sh scripts/ci.sh` passed here (boxes from 2026.12.6 on) |
 | send a piece back that failed here | a reply in its thread on the board that begins `sent-back:` and the reason, with the output under it |
 | what the team's job says | `pipeos show '/jobs/one?job=team'` |
 
