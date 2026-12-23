@@ -23,6 +23,7 @@ nftables
 samba-server
 samba-common-tools
 e2fsprogs
+e2fsprogs-extra
 sfdisk
 partx
 util-linux-misc
