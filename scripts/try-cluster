@@ -24,11 +24,13 @@ boxes' network, where the internet is. Firefox still reaches the boxes alone.
 
 With --team KEYS nobody opens a browser: the script claims the first box,
 makes the cluster and the team, turns the assistant and the board on, hands
-the boxes the keys in the file KEYS, allows the team's sites, and asks the
-team for something small. Then it prints what each box's role says, until
-it is stopped. KEYS is the user's own file, never this repository's: lines
-ANTHROPIC_API_KEY=, GH_TOKEN=, PIPE_RELAY_TOKEN= and REPOSITORY=owner/name.
-Nothing of it is printed. The boxes reach the internet, as with --internet.
+the boxes the keys in the file KEYS, and allows the sites of the team's job
+and of each box's resident assistant. Then it prints what each box's jobs
+say, until it is stopped. A line added to target/try-cluster-asks while it
+runs, as `owner/name What is wanted`, is asked of the team for that
+repository. KEYS is the user's own file, never this repository's: lines
+ANTHROPIC_API_KEY=, GH_TOKEN= and PIPE_RELAY_TOKEN=. Nothing of it is
+printed. The boxes reach the internet, as with --internet.
 
 Needs what scripts/check-start needs, and user namespaces or root.
 """
@@ -324,7 +326,7 @@ def team(boxes, keys_file):
     """The first real run of the team (#578): what an Owner does in a
     browser, done here, and then what each box's role says."""
     kept = dict(line.strip().split("=", 1) for line in open(keys_file) if "=" in line and not line.startswith("#"))
-    missing = [name for name in KEYS + ["REPOSITORY"] if not kept.get(name)]
+    missing = [name for name in KEYS if not kept.get(name)]
     if missing:
         stop(f"{keys_file} has no line for " + ", ".join(missing))
     first = boxes[0]
@@ -350,18 +352,26 @@ def team(boxes, keys_file):
         for what in ("assistant", "board"):
             wrong = alert(box.page(f"/secrets/{what}", within=1800, go="on"))
             say(f"box {box.number}: the {what} is on" if not wrong else f"box {box.number}: the {what}: {wrong}")
-        for site in SITES:
-            box.page("/jobs/allow", job="team", site=site)
-    say("every box's role may reach " + ", ".join(SITES))
-    text = "Make a small website: one page, index.html, that shows the time in London, New York and Tokyo, and says so in a heading."
-    wrong = alert(first.page("/team/ask", text=text, repository=kept["REPOSITORY"]))
-    say("the team is asked: " + text if not wrong else "the team was not asked: " + wrong)
-    said = set()
+        for job in ("team", "resident"):
+            for site in SITES:
+                box.page("/jobs/allow", job=job, site=site)
+    say("every box's role and resident may reach " + ", ".join(SITES))
+    asks = f"{HERE}/target/try-cluster-asks"
+    open(asks, "w").close()
+    say(f"a line `owner/name What is wanted` added to {asks} is asked of the team")
+    said, asked = set(), 0
     while True:
+        lines = open(asks).read().splitlines()
+        for line in lines[asked:]:
+            repository, _, text = line.strip().partition(" ")
+            wrong = alert(first.page("/team/ask", text=text, repository=repository))
+            say(f"the team is asked, for {repository}: {text}" if not wrong else "the team was not asked: " + wrong)
+        asked = len(lines)
         for box in boxes:
-            page = box.page("/jobs/one?job=team")
-            lines = re.findall(r"[0-2][0-9]:[0-5][0-9]:[0-5][0-9] [^<\n]+", page) + re.findall(r"wants to reach [^<]+", box.page("/"))
-            for line in lines:
+            found = re.findall(r"[a-z]+ wants to reach [^<]+", box.page("/"))
+            for job in ("team", "resident"):
+                found += [f"{job}: {line}" for line in re.findall(r"[0-2][0-9]:[0-5][0-9]:[0-5][0-9] [^<\n]+", box.page(f"/jobs/one?job={job}"))]
+            for line in found:
                 if (box.number, line) not in said:
                     said.add((box.number, line))
                     print(f"  box {box.number}: {line}", flush=True)

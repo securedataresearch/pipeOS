@@ -43,6 +43,10 @@ cat > "$s/claude" <<'CLAUDE'
 #!/bin/sh
 [ "$ANTHROPIC_API_KEY" = claude-key ] || { echo "Invalid API key" >&2; exit 1; }
 printf '%s\n' "$@" > "$HOME/claude-was-asked"
+case "$*" in
+*--resume*) echo "You wrote before: $(cat "$HOME/first-said"). And now: $2"; exit ;;
+*"this was written to you"*) printf '%s' "$2" | tail -n 1 > "$HOME/first-said"; echo "I have read it."; exit ;;
+esac
 case "$2" in
 *"You are the builder"*)
     case "$2" in *"sent it back"*) echo '<title>Hours</title>' > hours.html ;; esac
