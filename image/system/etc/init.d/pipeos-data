@@ -15,6 +15,38 @@ depend() {
 
 say() { echo "pipeos-data: $*" > /dev/console; }
 
+# grow DEVICE: the data volume takes the rest of its stick (#426). A stick is
+# written from a file made for the smallest stick there is, and whatever
+# installs a box does not size the volume: the box does, here, at each
+# start that finds room after partition 4. First the partition, in the
+# table, then the file system, which ext4 grows while mounted. A start cut
+# short between the two is finished by the next, and neither step moves or
+# rewrites what is kept. A failure is said and is no reason not to start:
+# the box then has the room it had.
+grow_partition() {
+	part=${1##*/}
+	whole=$(basename "$(dirname "$(readlink -f "/sys/class/block/$part")")")
+	all=$(cat "/sys/class/block/$whole/size") || return 0
+	start=$(cat "/sys/class/block/$part/start") || return 0
+	size=$(cat "/sys/class/block/$part/size") || return 0
+	# less than 16 MB after it is the end of the table, or not worth it
+	[ "$((all - start - size))" -gt 32768 ] || return 0
+	if ! echo ', +' | sfdisk -q --no-reread --no-tell-kernel -N 4 "/dev/$whole" >/dev/null 2>&1; then
+		say "partition 4 could not be made larger; the data volume keeps its size"
+		return 0
+	fi
+	# the kernel is told the new length and nothing else. (partx -u took
+	# the partition away and gave it back, and the mount that followed
+	# found no device: 2026-12-23.) If it will not hear it, it reads the
+	# table at the next start
+	new=$(sfdisk -d "/dev/$whole" 2>/dev/null | sed -n 's/^.*4 : start= *[0-9]*, size= *\([0-9]*\),.*$/\1/p')
+	if [ -n "$new" ] && resizepart "/dev/$whole" 4 "$new" >/dev/null 2>&1; then
+		say "partition 4 now takes the rest of the stick"
+	else
+		say "partition 4 takes the rest of the stick from the next start"
+	fi
+}
+
 start() {
 	ebegin "Mounting the data volume"
 	# the installer's stick has no data volume, and nothing on it is kept
@@ -50,6 +82,7 @@ start() {
 		eend 1
 		return 1
 	fi
+	grow_partition "$device"
 	modprobe ext4 2>/dev/null
 	mkdir -p /data
 	if ! mount -t ext4 -o nodev,nosuid,noatime "$device" /data; then
@@ -58,6 +91,14 @@ start() {
 		return 1
 	fi
 	say "disk $disk partition 4 ($device) mounted at /data"
+	# the file system up to the end of its partition; nothing, when it is
+	before=$(df -k /data | awk 'NR==2 {print $2}')
+	if resize2fs "$device" >/dev/null 2>&1; then
+		after=$(df -k /data | awk 'NR==2 {print $2}')
+		[ "$after" = "$before" ] || say "the data volume grew from $((before / 1024)) MB to $((after / 1024)) MB"
+	else
+		say "the data volume could not be made larger; it keeps its size"
+	fi
 	eend 0
 }
 

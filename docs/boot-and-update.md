@@ -84,6 +84,17 @@ GPT, four partitions (`scripts/make-stick` makes it):
 - The data volume is created by the installer, not on first boot as today.
   Today's first-boot carving is where the stick's partition table has been
   damaged before.
+- **The data volume takes the rest of its stick** (#426, decided
+  2026-12-22). A stick is written from a file made for a small stick, so
+  the volume it comes with is small. At a start that finds room after
+  partition 4, the mounting service (`image/system/etc/init.d/pipeos-data`)
+  makes that one partition longer in the table, tells the kernel its new
+  length, and has ext4 grow while mounted. Nothing is created, moved or
+  made smaller, the other three partitions are not written, and a start
+  cut short between the steps is finished by the next. If a step fails the
+  box says so and starts with the room it had. This writes the table once
+  on a stick's first start, which the line above set out to avoid; it is
+  the one write, and it only lengthens the last partition.
 
 ## 4. What is in a slot
 

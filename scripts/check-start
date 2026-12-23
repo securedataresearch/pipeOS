@@ -645,6 +645,20 @@ else r=no; fi
 [ "$r" = ok ] || show "$t/w-stop.log" "$t/w-cut.log" "$t/w-after.log"
 row "a restart keeps the history of jobs; a power cut loses what came since, and not a setting or when the job last started" "$r"
 
+# ---- the data volume takes the rest of its stick (#426): the stick of the
+# rows above, as its file would be on a larger stick, started once more.
+# What was kept on it is still there, and the volume is sound
+truncate -s +192M "$t/stick"
+if vm --on "$t/stick" --run 'echo "room: $(df -m /data | awk "NR==2 {print \$2}")"; echo "kept: $(ls /data/jobs)"; sync' "$img" "$t/grow.log" >/dev/null; then
+    room=$(tr -d '\r' < "$t/grow.log" | sed -n 's/^room: //p') kept=$(tr -d '\r' < "$t/grow.log" | sed -n 's/^kept: //p')
+    part4=$(locked sbin/sfdisk -d "$t/stick" | sed -n 's/^.*4 : start= *\([0-9]*\), size= *\([0-9]*\),.*$/\1 \2/p')
+    dd if="$t/stick" of="$t/data" bs=512 skip="${part4% *}" count="${part4#* }" status=none 2>/dev/null || true
+    [ "${room:-0}" -gt 200 ] && [ "$kept" = first ] && locked sbin/e2fsck -fn "$t/data" >"$t/fsck.log" 2>&1 && r=ok \
+        || { r=no; echo "room $room, kept $kept"; show "$t/fsck.log"; }
+else r=no; fi
+[ "$r" = ok ] || show "$t/grow.log"
+row "a stick larger than the file it was written from: at its next start the data volume takes the rest of the stick, and keeps what was on it" "$r"
+
 rm -f "$t/stick.firmware"
 stick "$img" "$t/stick" >/dev/null
 # the stick's fourth partition, taken out of a stick as it is made: the
