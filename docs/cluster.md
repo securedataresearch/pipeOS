@@ -7,7 +7,8 @@ waiting reviews, notices and file names, each as much as a person's role
 allows. The rules are in
 `crates/cluster`, the keys and the list are kept by `pipeosd`
 (`membership.rs`), and what goes over the network is in
-`crates/pipeos/src/boxes`. `scripts/check-cluster` runs four boxes.
+`crates/pipeos/src/boxes`. `scripts/check-cluster`,
+`scripts/check-cluster-work` and `scripts/check-cluster-back` run such boxes.
 
 ## 1. In one paragraph
 
