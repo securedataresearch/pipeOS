@@ -355,8 +355,16 @@ Sam, by answering questions.
      files and 20 MB; 20 runs of a job may wait, and one file a job writes
      is at most 64 MB. Nothing is cleared by itself: an Owner clears a
      job's published results older than a month, a year, or all of them,
-     which is written down too. Nothing limits how much a job writes in
-     all.
+     which is written down too.
+   - What one job keeps on the data volume, over all its runs, is at most
+     2 GB: its folder, and its results that wait or are published. A team's
+     builder, tester and runner and the box's own assistant may keep 20 GB.
+     `pipeosd` adds up the room the files take before a run, every two
+     seconds during it (less often if adding up takes long, so that it is
+     never more than a hundredth of the time) and when it has ended. A job
+     over it is stopped, or not started, and its run has failed. Nothing is
+     deleted: a person makes room, by clearing old results or removing the
+     job.
    - A Reviewer asks for a job in words; an Owner answers yes or no, and
      may open a new job with the request's name in it and no script. Nothing
      a request says is run, so it is not on the list a team is handed
