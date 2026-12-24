@@ -8,10 +8,12 @@
         merges pull requests into next: joins them in a worktree, runs
         scripts/ci.sh there, merges them, and tells the board
 
-A merge is refused while GitHub's run on next goes on or when it failed
-(--repair: these pull requests put that right), when a team's piece has no
-verdict on what is in it now, and when next or a pull request changed while
-the checks ran. For this workstation: it uses gh and pipe as they are
+A merge is refused when the last run of GitHub's on next that ran to its
+end failed (--repair: these pull requests put that right), when a team's
+piece has no verdict on what is in it now, and when next or a pull request
+changed while the checks ran. A run that goes on stops no merge: the merge
+stops it, and the run that the merge starts does what it had left
+(.github/workflows/ci.yml). For this workstation: it uses gh and pipe as they are
 signed in here. No part of a box.
 """
 
@@ -55,12 +57,13 @@ def post(subject):
 
 
 def next_is_sound(repair):
-    run = json.loads(said("gh", "run", "list", "-R", REPOSITORY, "--workflow", "ci-next", "--branch", "next",
-                          "--limit", "1", "--json", "status,conclusion,url"))[0]
-    if run["status"] != "completed":
-        no(f"GitHub's run on next has not ended, and a merge would stop it: {run['url']}")
-    if run["conclusion"] != "success" and not repair:
-        no(f"GitHub's run on next ended as {run['conclusion']}. That is put right first (--repair): {run['url']}")
+    """Whether the last run on next that ran to its end passed. One that a
+    later merge stopped says nothing, and one that goes on is not waited for."""
+    runs = json.loads(said("gh", "run", "list", "-R", REPOSITORY, "--workflow", "ci-next", "--branch", "next",
+                           "--limit", "30", "--json", "status,conclusion,url"))
+    ended = [r for r in runs if r["status"] == "completed" and r["conclusion"] not in ("cancelled", "skipped")]
+    if ended and ended[0]["conclusion"] != "success" and not repair:
+        no(f"GitHub's run on next ended as {ended[0]['conclusion']}. That is put right first (--repair): {ended[0]['url']}")
 
 
 def pull(number):
