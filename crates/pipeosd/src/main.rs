@@ -784,6 +784,15 @@ fn the_build_tools(settings: &Settings) -> Result<Response, String> {
 fn about_accounts(request: &Request, settings: &Settings) -> Result<Response, String> {
     health::data_volume_is_mounted(&places(settings))?;
     let accounts = accounts::Accounts::of(state::State::at(&settings.state_dir));
+    // not while that box is being removed: for as long as what is returned is held
+    let for_a_member = |other: &str| {
+        let one = membership::one_at_a_time();
+        if membership::Cluster::of(state::State::at(&settings.state_dir)).has_other(other)? {
+            Ok(one)
+        } else {
+            Err("that box is not in the cluster".to_string())
+        }
+    };
     match request {
         Request::FirstOwner { name, password } => {
             // not while the box joins a cluster
@@ -812,33 +821,26 @@ fn about_accounts(request: &Request, settings: &Settings) -> Result<Response, St
         Request::SetPassword { name, password } => accounts.set_password(name, password)?,
         Request::RemoveAccount { name } => accounts.remove(name)?,
         Request::SetCopies { name, to } => accounts.set_copies(name, to)?,
-        Request::CopyOfAccount { name, to: other }
-        | Request::TakeAccount {
-            from: other,
-            account: door::AccountCopy { name, .. },
+        Request::CopyOfAccount { name, to } => {
+            let _one = for_a_member(to)?;
+            let account = accounts.copy_of(name)?;
+            return Ok(Response::AccountCopy { account });
         }
-        | Request::DropAccount { from: other, name } => {
-            // not while that box is being removed
-            let _one = membership::one_at_a_time();
-            if !membership::Cluster::of(state::State::at(&settings.state_dir)).has_other(other)? {
-                return Err("that box is not in the cluster".into());
-            }
-            match request {
-                Request::CopyOfAccount { .. } => {
-                    let account = accounts.copy_of(name)?;
-                    return Ok(Response::AccountCopy { account });
-                }
-                Request::TakeAccount { account, .. } => {
-                    accounts.take(other, account)?;
-                    eprintln!("pipeosd: the account of {name:?} was copied here from the box {other}");
-                }
-                _ => {
-                    accounts.drop_copied(other, name)?;
-                    eprintln!("pipeosd: a copied account was taken away by the box {other}");
-                }
-            }
+        Request::TakeAccount { from, account } => {
+            let _one = for_a_member(from)?;
+            accounts.take(from, account)?;
+            eprintln!(
+                "pipeosd: the account of {:?} was copied here from the box {from}",
+                account.name
+            );
         }
-        _ => {}
+        Request::DropAccount { from, name } => {
+            let _one = for_a_member(from)?;
+            accounts.drop_copied(from, name)?;
+            eprintln!("pipeosd: a copied account was taken away by the box {from}");
+        }
+        Request::Accounts {} => {}
+        _ => return Err("that is not a request about accounts".into()),
     }
     let (accounts, recovered, code_kept) = accounts.list()?;
     Ok(Response::Accounts {
