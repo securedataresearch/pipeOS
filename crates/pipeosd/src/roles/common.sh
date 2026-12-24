@@ -63,10 +63,13 @@ pieces() {
 # state_of THREAD, as `thread` gives it: the first word of the last reply
 # that says what was done with the piece, or new. A person can write such a
 # reply too, and the team goes by it: `dropped` is a person's alone, and
-# ends a piece for every role, as merged does, with nothing put out.
+# ends a piece for every role, as merged does, with nothing put out. What
+# is finished stays so: a reply that was on its way when the piece was
+# merged or dropped sets nothing going again (#389).
 state_of() {
-    printf '%s\n' "$1" | jq -r '[.replies[]?.text | split("\n")[0] | split(" ")[0] | rtrimstr(":")
-        | select(. == "offered" or . == "passed" or . == "merged" or . == "sent-back" or . == "running" or . == "could-not" or . == "dropped")] | last // "new"'
+    printf '%s\n' "$1" | jq -r '[.replies[]?.text | split("\n")[0] | split(" ")[0] | rtrimstr(":")] as $said
+        | ([$said[] | select(. == "merged" or . == "running" or . == "dropped")] | last)
+        // ([$said[] | select(. == "offered" or . == "passed" or . == "sent-back" or . == "could-not")] | last) // "new"'
 }
 # The pieces a role may take up, the oldest first, each as `ID STATE`: of
 # every request the first piece that is not finished. The pieces of one

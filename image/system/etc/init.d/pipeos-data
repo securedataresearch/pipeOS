@@ -84,6 +84,9 @@ start() {
 	fi
 	grow_partition "$device"
 	modprobe ext4 2>/dev/null
+	# the security chip (TPM), in the firmware or beside it (#439): a box
+	# that has none, or has it switched off, starts all the same
+	modprobe -a tpm_crb tpm_tis 2>/dev/null
 	mkdir -p /data
 	if ! mount -t ext4 -o nodev,nosuid,noatime "$device" /data; then
 		say "not mounted: partition 4 of the disk $disk ($device) is not a data volume"

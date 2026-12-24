@@ -25,11 +25,13 @@ pub fn hardware(socket: &Path) -> Done {
             model,
             serial,
             firmware,
+            chip,
         } => {
             let show = |fact: Option<String>| fact.unwrap_or_else(|| "not given".into());
             println!("model     {}", show(model));
             println!("serial    {}", show(serial));
             println!("firmware  {}", show(firmware));
+            println!("chip      {}", chip.unwrap_or_else(|| "still being looked at".into()));
             Ok(ExitCode::SUCCESS)
         }
         other => Err(unexpected(other)),

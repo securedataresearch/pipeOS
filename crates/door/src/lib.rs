@@ -937,6 +937,8 @@ pub enum Response {
         serial: Option<String>,
         /// The firmware (BIOS) version.
         firmware: Option<String>,
+        /// The security chip (TPM): what was found at this start, in words.
+        chip: Option<String>,
     },
     /// The answer to [`Request::Health`].
     Health {

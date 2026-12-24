@@ -31,6 +31,7 @@ smartmontools
 nvme-cli
 doas
 tpm2-tools
+tpm2-tss-tcti-device
 openssh
 # schedules are in local time, also across a daylight-saving change (#386)
 tzdata
