@@ -152,6 +152,11 @@ row "a box that joined cannot be claimed by a stranger, who would own the whole 
 
 copied=$(get 1 /users/copy -X POST -d 'name=Sam&every=on')
 within 20 held_by 10.9.0.11 && r=ok || r=no
+# a device that trusts what the page of the box with the name gives it (#428)
+at_the_name() { number=$1; shift; curl -s --max-time 10 --resolve "pipeos.local:443:10.9.0.1$number" -o "$t/at-the-name" -w '%{http_code}' "$@" || true; }
+warned=$(at_the_name 1 https://pipeos.local/sign-in)
+gave=$(at_the_name 1 -k https://pipeos.local/trust/pipeos-authority.crt); cp "$t/at-the-name" "$t/trusted.crt"
+trusted=$(at_the_name 1 --cacert "$t/trusted.crt" https://pipeos.local/sign-in)
 switch_off 1; before=$(date +%s)
 within 60 held_by "10.9.0.1$second" || { r=no; holders; }
 took=$(($(date +%s) - before))
@@ -160,6 +165,9 @@ a=$(get "$second" /sign-in -X POST -d 'name=Sam&password=four+ordinary+words')
 [ "$copied$a" = 303303 ] && [ "$(get "$second" /users)" = 200 ] && grep -q 'Copied here from desk' "$t/page" \
     && ! cat "$t"/wire? | grep -aq 'pbkdf2' && r=ok || { r=no; echo "$copied $a"; sed -n 's/.*role="alert">\([^<]*\).*/\1/p' "$t/page"; }
 row "an Owner copied their account to every box, and signs in on the box the name moved to" "$r"
+a=$(at_the_name "$second" --cacert "$t/trusted.crt" https://pipeos.local/sign-in)
+[ "$warned $gave $trusted $a" = '000 200 200 200' ] && r=ok || { r=no; echo "$warned $gave $trusted $a"; }
+row "a device that has trusted the cluster once sees no warning when the name moves" "$r"
 sign_in() { get "$1" /sign-in -X POST -d 'name=Sam&password=four+ordinary+words' >/dev/null; }
 r=ok
 for number in 2 3 4; do
