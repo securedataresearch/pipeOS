@@ -356,8 +356,8 @@ branch, which is `next`.
 
 ## What is kept for each release
 
-Decided by Sam on 2026-12-15 (#501). The first is built (#381), for releases
-made after 2026-12-24; the second is not yet.
+Decided by Sam on 2026-12-15 (#501). Built for releases made after 2026-12-24
+(#381).
 
 - **The locked Alpine packages**, the image's and the build tools', so that
   an old tag still builds after Alpine has removed them:
@@ -366,10 +366,21 @@ made after 2026-12-24; the second is not yet.
   has: in the tag's own release, then in the ten newest. The lock's checksum
   decides, wherever a package came from.
 - **The sources of the packages in the image**, because whoever hands out a
-  GPL program has to be able to supply its source for years after.
+  GPL program has to be able to supply its source for years after:
+  `pipeos-sources-<version>-1.tar` and on. Every package says which of
+  Alpine's recipes it was built from, and at which commit.
+  `scripts/fetch-sources` takes that recipe with its patches, and every file
+  it gives a checksum for from Alpine's archive, and compares it.
 
 Both are files on the release itself, which is a pre-release on GitHub. A
-release that lacks the source of a package in its image is not published.
+release that lacks the source of a package in its image is not published. On
+2026-12-24 the packages were about 0.4 GB and their sources 1.8 GB.
+
+What the sources do not hold: what some recipes have their own tools fetch as
+they build, such as the libraries of programs in Rust and Go (`bat`, `fd`,
+`github-cli`). Whether the licence of one of those libraries asks for it has
+not been looked at (#159, the licences of everything in the image). Fetching
+them took 19 minutes, most of it one file of 0.9 GB, the firmware's.
 
 ## At each release
 
