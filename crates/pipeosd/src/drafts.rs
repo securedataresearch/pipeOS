@@ -1,17 +1,14 @@
 //! A task in words becomes a job (#387). An Owner says what a job should do,
-//! which of the office's files it reads and what should come out; or, of a
-//! job whose last run failed, asks the assistant to look at it. Both go the
-//! same way:
+//! which of the office's files it reads and what should come out:
 //!
-//! 1. The box writes down what would be sent ([`start`], [`fix`]). Nothing
-//!    leaves it yet: the Owner reads the names first.
+//! 1. The box writes down what would be sent ([`start`]). Nothing leaves it
+//!    yet: the Owner reads the names first.
 //! 2. [`send`]: a job of the assistant's own ([`WRITER`], with a job's user
 //!    and limits) is given that and nothing else, and answers with a script.
 //!    The box then runs the script itself ([`TRIAL`]), as a job's run is,
 //!    without the assistant and with no site allowed.
 //! 3. The Owner sees the script and what the trial made, and [`add`]s it as
-//!    a job or [`forget`]s it. Until then there is no job, and a job that is
-//!    to be changed is as it was.
+//!    a job or [`forget`]s it. Until then there is no job.
 //!
 //! There is one at a time. What is written down is in the writer's folder,
 //! root's, which the writer itself cannot read or change, and both jobs go
@@ -50,8 +47,7 @@ const LONGEST_NOTE: usize = 2000;
 const MOST_FILES: usize = 20;
 /// The most of the office's files that is sent, all together.
 const MOST_BYTES: u64 = 128 * 1024;
-/// The most of an answer that is read, and of a run's output that is sent or
-/// shown.
+/// The most of an answer that is read, and of a trial's output that is shown.
 const MOST_ANSWER: u64 = 64 * 1024;
 const OUTPUT: u64 = 8 * 1024;
 
@@ -161,7 +157,7 @@ pub fn forget(data: &Path, working: &Working) -> Result<(), String> {
     remove_helpers(data, working)
 }
 
-/// Writes down what an Owner asks for a new job.
+/// Writes down what an Owner asks for.
 pub fn start(data: &Path, new: &New<'_>, by: &str, working: &Working) -> Result<(), String> {
     let _busy = not_busy()?;
     ready(data)?;
@@ -200,39 +196,6 @@ pub fn start(data: &Path, new: &New<'_>, by: &str, working: &Working) -> Result<
         task,
         wanted,
         files: files.into_iter().map(|(name, _)| name).collect(),
-        ..Draft::default()
-    };
-    make(data, draft, &prompt, by, working)
-}
-
-/// Writes down that the assistant is to look at a job whose last run failed.
-pub fn fix(data: &Path, job: &str, by: &str, working: &Working) -> Result<(), String> {
-    let _busy = not_busy()?;
-    ready(data)?;
-    match jobs::role_of(data, job) {
-        None => return Err(format!("there is no job {job}")),
-        Some(Some(_)) => return Err("the box writes this job's script itself".into()),
-        Some(None) if jobs::is_trial(data, job) => return Err(format!("there is no job {job}")),
-        Some(None) => {}
-    }
-    let why = jobs::history(working, job)
-        .pop()
-        .and_then(|last| last.problem)
-        .ok_or("the last run of this job did not fail")?;
-    let was = jobs::script(data, job)?;
-    let printed = jobs::without_keys(data, &jobs::printed_end(data, job, OUTPUT));
-    let mut prompt = asked_of_it();
-    prompt += &format!(
-        "\nThe job \"{job}\" is on the box already, and its last run did not work: {why}.\nPut the script right. \
-         Change no more than that takes.\n\nWhat that run printed, at its end:\n{printed}\n\nThe script:\n{}\n",
-        jobs::without_keys(data, &was)
-    );
-    let draft = Draft {
-        name: job.into(),
-        fix: true,
-        was,
-        why,
-        printed,
         ..Draft::default()
     };
     make(data, draft, &prompt, by, working)
@@ -452,11 +415,8 @@ pub fn add(data: &Path, id: u64, by: &str, working: &Working) -> Result<(), Stri
     if !draft.done || draft.tried.is_none() {
         return Err("there is no tried script to add".into());
     }
-    if draft.fix && jobs::script(data, &draft.name)? != draft.was {
-        return Err("the job's script was changed meanwhile: ask the assistant again".into());
-    }
-    // a new one has no schedule and is not trusted, as one an Owner typed
-    jobs::set(data, &draft.name, &draft.script, !draft.fix)?;
+    // it has no schedule and is not trusted, as one an Owner typed
+    jobs::set(data, &draft.name, &draft.script, true)?;
     eprintln!("pipeosd: {by} took the assistant's script for the job {}", draft.name);
     remove_helpers(data, working)
 }

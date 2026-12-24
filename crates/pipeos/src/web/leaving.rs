@@ -269,8 +269,7 @@ impl Web {
             &icon("world", ""),
             "api.anthropic.com",
             "When an Owner asks the assistant to write a job: what they typed, the names of the box's programs and \
-             the office's files they ticked. When asked to look at a job that failed: its script, why it failed \
-             and what it printed.",
+             the office's files they ticked.",
             "",
         );
         if let Some(draft) = draft.filter(|_| owner) {
@@ -279,9 +278,7 @@ impl Web {
             } else {
                 "are sent when an Owner presses Send"
             };
-            let what = if draft.fix {
-                "its script, why it failed and what it printed".to_string()
-            } else if draft.files.is_empty() {
+            let what = if draft.files.is_empty() {
                 "what was typed, and no file".to_string()
             } else {
                 format!("what was typed, and {}", draft.files.join(", "))

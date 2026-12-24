@@ -473,8 +473,8 @@ pub struct JobAnswer {
     pub at: u64,
 }
 
-/// A script the assistant is asked to write for a job, or to put right
-/// (#387): what was asked, and what came of it. It is not a job until an
+/// A script the assistant is asked to write for a job (#387): what was
+/// asked, and what came of it. It is not a job until an
 /// Owner adds it. A box has one at a time.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -483,8 +483,6 @@ pub struct Draft {
     pub id: u64,
     /// The job's name.
     pub name: String,
-    /// It is a change to a job that is there, whose last run failed.
-    pub fix: bool,
     /// What the job should do, in the Owner's words.
     pub task: String,
     /// What should come out of it.
@@ -499,12 +497,6 @@ pub struct Draft {
     pub done: bool,
     /// They are going on.
     pub working: bool,
-    /// Of a change: the script the job has.
-    pub was: String,
-    /// Why its last run failed.
-    pub why: String,
-    /// What that run printed.
-    pub printed: String,
     /// What the assistant said of its script.
     pub note: String,
     /// The script, or empty.
@@ -1328,14 +1320,6 @@ pub enum Request {
         /// The account that asked.
         by: String,
     },
-    /// Make ready to ask the assistant to look at a job whose last run
-    /// failed. Nothing is sent until [`Request::SendDraft`].
-    FixJob {
-        /// The job.
-        job: String,
-        /// The account that asked.
-        by: String,
-    },
     /// Send it to the assistant, try what comes back, and answer when both
     /// are over.
     SendDraft {
@@ -1351,7 +1335,7 @@ pub enum Request {
         /// The account that allowed it.
         by: String,
     },
-    /// Add the script as a job, or make it the script of the job it changes.
+    /// Add the script as a job.
     AddDraft {
         /// Which.
         id: u64,
@@ -2001,10 +1985,6 @@ mod tests {
                 task: "x".into(),
                 wanted: "x".into(),
                 files: vec!["a.csv".into()],
-                by: "Sam".into(),
-            },
-            Request::FixJob {
-                job: "x".into(),
                 by: "Sam".into(),
             },
             Request::SendDraft { id: 1 },

@@ -218,10 +218,6 @@ impl Web {
             }
             let (_, folder) = self.the_jobs().unwrap_or_default();
             let decisions = fs::read_to_string(folder.join("decisions")).unwrap_or_default();
-            let failed = job.runs.first().is_some_and(|last| last.problem.is_some());
-            if failed && !job.kept && !job.running {
-                body += &self.ask_to_look(&job.name);
-            }
             body += &about(job, &trusts(&decisions, &job.name));
         }
         Answer::page(200, self.page(who, "/jobs", "Jobs", &body))

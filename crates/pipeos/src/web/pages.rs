@@ -153,7 +153,6 @@ impl Web {
             ("POST", "/jobs/remove", Some(who)) => self.remove_job(who, asked.typed("job")),
             ("GET", "/jobs/write", Some(who)) => self.write_form(who, None, ""),
             ("POST", "/jobs/write", Some(who)) => self.write_job(who, asked),
-            ("POST", "/jobs/look", Some(who)) => self.look_at_job(who, asked),
             ("GET", "/jobs/draft", Some(who)) => self.draft_page(who, ""),
             ("GET", "/jobs/draft/now", Some(_)) => self.draft_part(),
             ("GET", "/jobs/draft/file", Some(who)) => self.draft_file(who, asked),

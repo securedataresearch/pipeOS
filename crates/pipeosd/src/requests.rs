@@ -293,10 +293,6 @@ fn carried_out(request: &Request, settings: &Settings) -> Result<Response, Strin
             drafts::start(data, &new, by, &settings.working)?;
             the_draft(data)?
         }
-        Request::FixJob { job, by } => {
-            with_jobs(job, settings, |data| drafts::fix(data, job, by, &settings.working))?;
-            the_draft(data)?
-        }
         Request::SendDraft { id } => {
             close_directories(settings)?;
             drafts::send(data, *id, &settings.working, &settings.egress_test)?;

@@ -141,22 +141,4 @@ echo "$given" | grep -q 'Add up the hours' && echo "$given" | grep -q 'Ada,7.5' 
     && r=ok || { r=no; echo "$ran"; echo "$jobs"; echo "$given"; cat "$t/data/jobs/total/plan" 2>/dev/null; tail -5 "$t/run/log"; }
 row "A task described in words ends as a script job with no assistant in its regular run" "$r"
 
-printf '#!/bin/sh\necho oh no\nexit 3\n' > "$t/broken"
-ask new-job broken "$t/broken"
-ask run-job broken
-page=$(web sam '/jobs/one?job=broken')
-web sam /jobs/look -d job=broken >/dev/null
-web sam /jobs/draft/send -d "id=$(number)" >/dev/null
-within 120 answered || true
-given=$(cat "$writes/files/claude-was-given" 2>/dev/null || true)
-seen=$(draft)
-cmp -s "$t/broken" "$t/data/jobs/broken/run" && same=yes || same=no
-web sam /jobs/draft/add -d "id=$(number)" >/dev/null
-echo "$page" | grep -q 'Ask the assistant to look at it' && echo "$given" | grep -q 'the script reported that it failed' \
-    && echo "$given" | grep -q 'oh no' && echo "$seen" | grep -q 'What the job has now' \
-    && echo "$seen" | grep -q 'What the assistant proposes' && echo "$seen" | grep -q 'put right' && [ "$same" = yes ] \
-    && grep -q 'echo put right' "$t/data/jobs/broken/run" && r=ok \
-    || { r=no; echo "$same"; echo "$given"; echo "$seen" | tail -30; tail -5 "$t/run/log"; }
-row "A failed run offers to have the assistant look at it, which proposes a change for approval and never edits the job by itself" "$r"
-
 ended

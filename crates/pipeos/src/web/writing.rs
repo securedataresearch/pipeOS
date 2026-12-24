@@ -1,8 +1,8 @@
 //! A task in words becomes a job (#387): the pages. An Owner fills in a
 //! form, reads what would be sent to Anthropic, sends it, and then sees the
-//! script and what a trial of it made, and adds it as a job or does not. A
-//! job whose last run failed goes the same way. `pipeosd` does all of it
-//! (`drafts.rs`); with the assistant off, none of this is shown.
+//! script and what a trial of it made, and adds it as a job or does not.
+//! `pipeosd` does all of it (`drafts.rs`); with the assistant off, none of
+//! this is shown.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -46,17 +46,10 @@ fn left(results: &Path, tried: &Trial) -> (PathBuf, Vec<String>) {
 /// What is sent to Anthropic for a draft, each in a row.
 fn sent(draft: &Draft) -> String {
     let file = |name: &str, second: &str| row(&icon("file", ""), name, second, "");
-    let mut rows = if draft.fix {
-        file("The job's script", "All of it")
-            + &file("Why its last run failed", &draft.why)
-            + &file("What that run printed", "The end of it, with no key in it")
-    } else {
-        let mut rows = file("What the job should do", &draft.task) + &file("What should come out", &draft.wanted);
-        for name in &draft.files {
-            rows += &file(name, "The office's file: what is in it now, all of it");
-        }
-        rows
-    };
+    let mut rows = file("What the job should do", &draft.task) + &file("What should come out", &draft.wanted);
+    for name in &draft.files {
+        rows += &file(name, "The office's file: what is in it now, all of it");
+    }
     rows += &file("The names of the box's programs", "");
     for site in &draft.sites {
         rows += &row(&icon("world", ""), site, "The assistant may reach it", "");
@@ -93,25 +86,6 @@ impl Web {
             );
         }
         body + &format!(r#"<div class="go"><a class="btn pill" href="{WRITE}">Describe a job in words</a></div>"#)
-    }
-
-    /// On the page of a job whose last run failed.
-    pub(super) fn ask_to_look(&self, job: &str) -> String {
-        if !matches!(self.the_draft(), Ok((true, _))) {
-            return String::new();
-        }
-        let end = button("/jobs/look", &hidden("job", job), "", "Ask the assistant to look at it");
-        group(
-            "The last run did not work",
-            &row(
-                &icon("help", ""),
-                "Have it put right",
-                "You see what would be sent first",
-                &end,
-            ),
-            "The script, why it failed and what it printed are sent to Anthropic. The job stays as it is until you \
-             accept a change.",
-        )
     }
 
     pub(super) fn write_form(&self, who: &Account, asked: Option<&Asked>, why: &str) -> Result<Answer, String> {
@@ -200,17 +174,6 @@ impl Web {
         }
     }
 
-    pub(super) fn look_at_job(&self, who: &Account, asked: &Asked) -> Result<Answer, String> {
-        let job = asked.typed("job");
-        match self.ask(&Request::FixJob {
-            job: job.into(),
-            by: who.name.clone(),
-        }) {
-            Ok(_) => Ok(Answer::go_to(DRAFT)),
-            Err(why) => self.one_job(who, job, &why),
-        }
-    }
-
     /// What was asked, and what came of it.
     pub(super) fn draft_page(&self, who: &Account, why: &str) -> Result<Answer, String> {
         let (true, Some(draft)) = self.the_draft()? else {
@@ -221,11 +184,7 @@ impl Web {
         if draft.working {
             body = format!(r#"<div class="live" data-live="{DRAFT}/now" aria-live="polite">{body}</div>"#);
         }
-        let title = if draft.fix {
-            format!("A change to {}", draft.name)
-        } else {
-            format!("A new job: {}", draft.name)
-        };
+        let title = format!("A new job: {}", draft.name);
         let body = problem(why, Warning::JobRefused) + &body;
         Ok(Answer::page(200, self.page(who, "/jobs", &title, &body)))
     }
@@ -279,20 +238,8 @@ impl Web {
             let said = row(&icon("help", ""), "The assistant says", &draft.note, "");
             body += &group("", &said, "");
         }
-        if draft.fix {
-            body += &shown(
-                "What the job has now",
-                &draft.was,
-                &format!("Its last run did not work: {}.", draft.why),
-            );
-        }
         if !draft.script.is_empty() {
-            let title = if draft.fix {
-                "What the assistant proposes"
-            } else {
-                "The script"
-            };
-            body += &shown(title, &draft.script, "");
+            body += &shown("The script", &draft.script, "");
         }
         if let Some(tried) = &draft.tried {
             body += &self.trial(tried)?;
@@ -321,7 +268,6 @@ impl Web {
         }
         Ok(body
             + &match draft.tried {
-                Some(_) if draft.fix => answers(button("/jobs/draft/add", &id, "main", "Accept the change")),
                 Some(_) => answers(button("/jobs/draft/add", &id, "main", "Add this job")),
                 None => answers(String::new()),
             })

@@ -67,10 +67,7 @@ printf '%s\n' "$@" > "$HOME/claude-was-asked"
 # and is kept to look at
 case "$*" in *--tools*)
     cat > "$HOME/claude-was-given"
-    if grep -q 'did not work' "$HOME/claude-was-given"; then
-        printf 'It no longer ends with 3.\n\n```sh\n#!/bin/sh\necho put right\n```\n'
-    else
-        cat <<'ANSWER'
+    cat <<'ANSWER'
 It copies the hours.
 
 ```sh
@@ -80,7 +77,6 @@ echo "added up, key:${ANTHROPIC_API_KEY:-}${CLAUDE_CODE_OAUTH_TOKEN:-}"
 curl -s -m 5 -o /dev/null https://rates.example.org/ || true
 ```
 ANSWER
-    fi
     exit ;;
 esac
 case "$*" in
