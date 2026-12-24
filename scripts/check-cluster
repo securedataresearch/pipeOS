@@ -672,11 +672,15 @@ job_on "$dead" set-job takings "$t/tidy" && job_on "$dead" schedule takings mon,
     || echo "box-3 was given no job"
 backed=$(get "$dead" /backup/now -X POST -d drive=sdc-7)
 
+# it restarted since the first box worked out digits with it, so the first
+# press may be refused; then they are worked out again, and the next one works
 switch_off 5; switch_on 5
-listed_new() { get 1 /cluster >/dev/null; grep -q 'name="[0-9a-f]\{32\}"' "$t/page"; }
-within 40 listed_new || echo "the fifth box is not waiting"
-new=$(grep -o 'name="[0-9a-f]\{32\}"' "$t/page" | head -n 1 | sed 's/name="\(.*\)"/\1/')
-get 1 /cluster/accept -X POST -d "$new=on" >/dev/null
+accepted_new() {
+    get 1 /cluster >/dev/null
+    new=$(grep -o 'name="[0-9a-f]\{32\}"' "$t/page" | head -n 1 | sed 's/name="\(.*\)"/\1/')
+    [ -n "$new" ] && [ "$(get 1 /cluster/accept -X POST -d "$new=on")" = 303 ]
+}
+within 60 accepted_new || { echo "the fifth box was not accepted"; sed 's/<[^>]*>/ /g' "$t/page" | tr -s ' \n' ' ' | cut -c1-600; }
 offered() {
     get 1 /cluster >/dev/null
     grep -q '<b>box-4</b><small>[^<]*</small></span><a class="btn" href="https://box-4.local/setup/back">Restore a box onto it</a>' "$t/page"

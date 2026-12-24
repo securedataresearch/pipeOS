@@ -563,6 +563,9 @@ impl Boxes {
             talk.ask(&Ask::Join { members, authority })
         });
         if let Err(why) = told {
+            // one that restarted has forgotten the digits: they are worked
+            // out again, so that accepting it once more can succeed
+            held(&self.state).waiting.remove(&new.id);
             // it may have the authority's key by now, so it is removed as any
             // other box is
             self.change(&Request::RemoveMember { id: new.id.clone() })?;
