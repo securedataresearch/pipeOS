@@ -90,6 +90,7 @@ impl Web {
             ("GET", "/", Some(who)) => Ok(self.home(who, accounts, "")),
             ("GET", "/help", Some(who)) => Ok(self.help(who)),
             ("GET", "/help/one", _) => Ok(self.help_page(asked, who)),
+            ("GET", "/help/print", Some(_)) => Ok(help::handout(asked, &self.box_name().unwrap_or_default())),
             ("POST", "/team/ask", Some(who)) => {
                 let ask = Request::AskTeam {
                     text: asked.typed("text").into(),

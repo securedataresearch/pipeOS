@@ -118,6 +118,14 @@ dialog > * + * { margin-top: .85rem; } dialog h2 { font-size: 1.3rem; }
 .bad .todo { display: inline-block; padding: .7rem .25rem; }
 .manual { display: grid; gap: .9rem; } .manual .steps li + li { margin-top: .35rem; } .manual .steps { line-height: 1.45; }
 .form { display: grid; gap: 1.6rem; }
+/* a handout (#422): black on white whatever the reader's system, and no task split over two sheets */
+:root:has(.paper) { --window: #ffffff; --ink: #000000; --quiet: #000000; --bright: #000000; color-scheme: light; }
+.paper { max-width: 40rem; margin: 0 auto; padding: 1.5rem 1rem; }
+.paper section { break-inside: avoid; margin-top: 1.75rem; }
+.paper h2 { font-size: 1.15rem; margin-bottom: .5rem; }
+.paper a { color: inherit; }
+@page { margin: 18mm; }
+@media print { .screen { display: none; } .paper { max-width: none; padding: 0; font-size: 11pt; } }
 .live { display: grid; gap: 2rem; } .live:empty { display: none; }
 .strip { padding: .75rem 1rem; } .strip > svg { display: block; width: 100%; height: 1.75rem; border-radius: 6px; } .strip p { margin: .5rem 0 0; display: flex; flex-wrap: wrap; gap: .25rem 1rem; font-size: .875rem; } .strip span { display: inline-flex; align-items: center; white-space: nowrap; } .strip .dot { width: .75rem; height: .75rem; border-radius: 3px; margin-right: .375rem; flex: none; }
 .strip .none { fill: var(--soft); } .b0 { fill: #3584e4; } .b1 { fill: #ff7800; } .b2 { fill: #2ec27e; } .b3 { fill: #9141ac; } .b4 { fill: #e5a50a; } .b5 { fill: #e01b24; } .b6 { fill: #986a44; } .b7 { fill: #5e5c64; }

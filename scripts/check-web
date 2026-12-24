@@ -378,6 +378,26 @@ for tool in $(sed -n '/^$/,$s/^\([a-z][a-z0-9-]*\).*/\1/p' image/toolbox); do
 done
 row "the list of the box's programs is in the manual" "$r"
 
+# handouts: a task is on a role's sheet if the role may do it, in the words
+# its page in the manual has
+r=ok
+for role in viewer reviewer owner; do
+    [ "$(get sam "/help/print?role=$role")" = 200 ] || r=no
+    cp "$t/page" "$t/sheet.$role"
+    grep -q "href=\"/help/print?role=$role\"" "$t/help" || { r=no; echo "Help does not lead to the $role's"; }
+    ! grep -q '<nav\|<button\|class="btn\|<form' "$t/sheet.$role" || { r=no; echo "$role: a menu or a button"; }
+done
+has() { grep -q "<section><h2>$2</h2>" "$t/sheet.$1"; }
+has viewer 'A box is down' && ! has viewer 'Review a result' && ! has viewer 'Add a person' || { r=no; echo "viewer"; }
+has reviewer 'A box is down' && has reviewer 'Review a result' && ! has reviewer 'Add a person' || { r=no; echo "reviewer"; }
+has owner 'Review a result' && has owner 'Add a person' || { r=no; echo "owner"; }
+get sam '/help/one?page=review' >/dev/null
+said=$(sed -n 's/.*<div class="manual">//; T; s/<\/div>.*//p' "$t/page")
+[ -n "$said" ] && grep -qF "$said" "$t/sheet.reviewer" || { r=no; echo "not the manual's words"; }
+get sam /box.css >/dev/null
+grep -q ':root:has(.paper) .*--window: #ffffff; --ink: #000000' "$t/page" && grep -q '^\.paper section { break-inside: avoid' "$t/page" || { r=no; echo "not laid out for paper"; }
+row "Help prints one handout for each role, of the tasks that role can do, from the manual's own pages" "$r"
+
 # a right password first: the name starts with no wrong ones
 again; i=0; post first /sign-in -d 'name=Sam&password=another+good+one' >/dev/null
 while [ "$i" -lt 6 ]; do post none /sign-in -d 'name=Sam&password=wrong' >/dev/null; i=$((i + 1)); done
