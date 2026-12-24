@@ -1,5 +1,5 @@
 #!/bin/sh
-# inputs: @programs scripts/door-stand-ins scripts/as-root scripts/team-stand-ins image/trial-keys/
+# inputs: @programs scripts/door-stand-ins scripts/as-root scripts/team-stand-ins image/trial-keys/ docs/cluster.md
 #
 # Four boxes on one network (#359, #400, #428): the two programs as built for
 # a box, four times, each in a network of its own with a cable to one switch.
@@ -198,9 +198,10 @@ row "jobs, waiting reviews and notices from every box appear in one list, each m
 # what a member is told of a file, and that there is no asking for what is in it
 mkdir -p "$d/box$second/files"
 echo 'the early shift is Kim' > "$d/box$second/files/rota.txt"
-# ask_member LINE: the first box sends it to box-2, as a box does
-ask_member() {
-    in_box 1 env PIPEOS_ASK_DOOR="$t/box1/door.sock" PIPEOS_ASK_AT="10.9.0.1$second" PIPEOS_ASK="$1" \
+# ask_member LINE: the first box sends it to the second, as a box does
+ask_member() { asks 1 "$second" "$1"; }
+asks() { # asks FROM TO LINE
+    in_box "$1" env PIPEOS_ASK_DOOR="$t/box$1/door.sock" PIPEOS_ASK_AT="10.9.0.1$2" PIPEOS_ASK="$3" \
         "$t/ask-a-member" --exact boxes::tests::ask_a_member --ignored --nocapture 2>&1 | grep -o 'answered .*'
 }
 refused='answered {"no":{"why":"that is not something one box may ask another"}}'
@@ -432,6 +433,32 @@ while [ "$(date +%s)" -lt "$last" ]; do
 done
 [ -n "$(holders)" ] || r=no
 row "a new box that nobody has accepted never answers to pipeos.local while a cluster on the same network does" "$r"
+
+# what an Owner may do, asked by a member; what a member may, asked by the box
+# that was taken out, which may still hear that it was, and by one that never
+# was a member, which is not spoken to; and the table in the design is the
+# list in the program
+r=ok
+member=$(echo "$rest" | tr ' ' '\n' | grep -v '^1$' | grep . | head -n 1)
+for owners in set-job run-job decide set-egress set-key add-account set-role set-password new-recovery-code \
+        remove-member make-stick back-up go-back; do
+    a=$(asks "$member" 1 "{\"$owners\":{}}") || true
+    [ "$a" = "$refused" ] || { r=no; echo "a member asked for $owners: $a"; }
+done
+a=$(asks "$member" 1 '{"files":{}}') || true
+case $a in 'answered {"files":'*) ;; *) r=no; echo "a member asked for files: $a" ;; esac
+for members in '{"authority":{}}' '{"work":{}}' '{"files":{}}' '{"update":{}}' '{"drop-account":{"name":"Sam"}}' \
+        '{"take-key":{"name":"GH_TOKEN","value":"x"}}'; do
+    a=$(asks "$fourth" 1 "$members") || true
+    [ "$a" = 'answered {"no":{"why":"that is not something this box may ask"}}' ] || { r=no; echo "a box that was taken out asked $members: $a"; }
+done
+a=$(asks 5 1 '{"files":{}}') || true
+[ -z "$a" ] || { r=no; echo "a stranger asked for files: $a"; }
+sed -n '/^pub enum Ask {/,/^}/s/^    \([A-Z][A-Za-z]*\).*/\1/p' crates/pipeos/src/boxes/talk.rs \
+    | sed 's/\(.\)\([A-Z]\)/\1-\2/g' | tr 'A-Z' 'a-z' | sort > "$t/asked"
+sed -n '/^| Question |/,/^$/p' docs/cluster.md | cut -d'|' -f2 | grep -o '`[a-z-]*`' | tr -d '`' | sort > "$t/listed"
+[ -s "$t/asked" ] && cmp "$t/asked" "$t/listed" || { r=no; diff "$t/asked" "$t/listed" || true; }
+row "a box is never treated as an Owner, and can do nothing that is not listed for it" "$r"
 
 echo "$((n))/$n rows run"
 exit "$fail"
