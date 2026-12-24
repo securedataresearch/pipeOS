@@ -144,7 +144,13 @@ within 90 test "$(threads)" = 4 || true
 three=$t/board/3.json four=$t/board/4.json
 tools="git --git-dir $t/remote/acme/tools.git"
 was=$($tools rev-parse next)
-ask role builder; within 90 grep -q '"text": "offered ' "$three" || true
+# GitHub refuses the push at first: the builder says so, keeps what it
+# wrote, and sends that when a person has put it right and sent it back
+chmod -R a-w "$t/remote/acme/tools.git"
+ask role builder; within 90 grep -q '"text": "could-not: it is written, and GitHub did not take' "$three" || true
+chmod -R a+rwX "$t/remote/acme/tools.git"
+echo "sent-back: the key can write now" | PIPE_RELAY_TOKEN=board-key ROLE=sam "$t/pipe" cohorts board 7 reply 3 -F -
+within 90 grep -q '"text": "offered ' "$three" || true
 asked=$t/data/jobs/team/files/claude-was-asked
 grep -q 'said in its file CLAUDE.md' "$asked" && ! grep -q 'small machine' "$asked" && a=1 || a=0
 ask role tester; within 90 grep -q '"text": "passed ' "$three" || true
@@ -158,7 +164,8 @@ ask role runner; within 90 grep -q 'not put out: acme/tools' "$t/data/jobs/team/
 c=$(grep -c 'not put out: acme/tools' "$t/data/jobs/team/output" || true)
 ask role builder; within 90 grep -q '"text": "offered ' "$four" || true
 grep -q '"text": "repository: acme/tools\\nbranch: next\\nmerges: a person\\nasked by: Sam\\n' "$three" \
-    && [ "$a" = 1 ] && $tools merge-base --is-ancestor "$was" piece-3 && [ "$b" = "$was next " ] \
+    && [ "$a" = 1 ] && $tools merge-base --is-ancestor "$was" piece-3 && [ "$($tools show piece-3:hours.html | grep -c 'Nine to five')" = 1 ] \
+    && replies 3 | grep -q 'could-not: it is written.*sent-back: the key can write now.*offered .*It was written before, and is sent now' \ && [ "$b" = "$was next " ] \
     && replies 3 | grep -q '"nick": "tester", "text": "passed https://github.com/acme/tools/pull/[0-9]*\\n\\nI opened the page.*"nick": "tester", "text": "merged https://github.com/acme/tools/pull/[0-9]*\\n\\nA person merged it' \
     && [ "$c" = 1 ] && ! replies 3 | grep -q '"text": "running' \
     && replies 4 | grep -q '"nick": "builder", "text": "offered ' && r=ok \

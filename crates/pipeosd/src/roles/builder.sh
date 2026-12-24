@@ -6,6 +6,28 @@
 needs_the_assistant
 needs_github
 
+# offer: sends the branch of the piece `build` is on, opens its pull request
+# if there is none, and says so on the board.
+offer() {
+    refused=$(git push -q -f origin "$branch" 2>&1) || {
+        # said on the board, so that it is not written again on every round:
+        # it is kept here, and sent when a person replies sent-back
+        refused=$(printf '%s\n' "$refused" | grep -v '^$' | head -n 1)
+        printf 'could-not: it is written, and GitHub did not take the branch %s: %s\n' "$branch" "$refused" | reply "$id"
+        say "the branch $branch could not be sent to $repository: $refused"
+        return
+    }
+    url=$(gh pr view "$branch" --repo "$repository" --json url -q .url 2>/dev/null) || url=
+    if [ -z "$url" ]; then
+        url=$(gh pr create --repo "$repository" --head "$branch" --base "$base" --title "$title" --body "$piece" | tail -n 1) || url=
+    fi
+    [ -n "$url" ] || {
+        say "the pull request for $title could not be opened"
+        return
+    }
+    printf 'offered %s\n\n%s\n' "$url" "$said" | reply "$id" && say "offered: $title, $url"
+}
+
 # build THREAD DETAIL STATE
 build() {
     id=$1 detail=$2
@@ -55,6 +77,15 @@ build() {
         }
         git fetch -q origin
     fi
+    # written before and never sent, as when GitHub refused the push: it is
+    # sent as it is, and not written a second time
+    if git rev-parse -q --verify "refs/heads/$branch" >/dev/null && ! git rev-parse -q --verify "origin/$branch" >/dev/null \
+        && [ -n "$(git rev-list "origin/$base..$branch" 2>/dev/null)" ]; then
+        git checkout -q -f "$branch" && git clean -qfd || return
+        said="It was written before, and is sent now."
+        offer
+        return
+    fi
     from=origin/$base
     if [ -n "$why" ] && git rev-parse -q --verify "origin/$branch" >/dev/null; then from=origin/$branch; fi
     git checkout -q -f -B "$branch" "$from" && git clean -qfd || return
@@ -98,19 +129,7 @@ Write the code and tests for it, and run them. Do not push, and do not open a pu
         say "could not: $title"
         return
     fi
-    git push -q -f origin "$branch" || {
-        say "the branch $branch could not be sent to $repository"
-        return
-    }
-    url=$(gh pr view "$branch" --repo "$repository" --json url -q .url 2>/dev/null) || url=
-    if [ -z "$url" ]; then
-        url=$(gh pr create --repo "$repository" --head "$branch" --base "$base" --title "$title" --body "$piece" | tail -n 1) || url=
-    fi
-    [ -n "$url" ] || {
-        say "the pull request for $title could not be opened"
-        return
-    }
-    printf 'offered %s\n\n%s\n' "$url" "$said" | reply "$id" && say "offered: $title, $url"
+    offer
 }
 
 pass() {
