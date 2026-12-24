@@ -302,6 +302,10 @@ pub struct JobRequest {
     pub words: String,
     /// What an Owner said to it, once one has.
     pub answer: Option<JobAnswer>,
+    /// Set when a new account is made with the asker's name: the request was
+    /// an earlier person's, and is not the new one's.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub left: bool,
 }
 
 /// An Owner's answer to a [`JobRequest`].

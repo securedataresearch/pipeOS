@@ -386,6 +386,18 @@ fn about_accounts(request: &Request, settings: &Settings) -> Result<Response, St
             Err("that box is not in the cluster".to_string())
         }
     };
+    // a new account does not get what an earlier one of its name asked for
+    let made = match request {
+        Request::FirstOwner { name, .. } | Request::AddAccount { name, .. } => Some(name),
+        Request::TakeAccount { account, .. } => Some(&account.name),
+        _ => None,
+    };
+    if let Some(name) = made {
+        let name = name.trim().to_lowercase();
+        if !accounts.list()?.0.iter().any(|one| one.name.to_lowercase() == name) {
+            job_requests::part_from(&settings.data_volume, &name)?;
+        }
+    }
     match request {
         Request::FirstOwner { name, password } => {
             // not while the box joins a cluster

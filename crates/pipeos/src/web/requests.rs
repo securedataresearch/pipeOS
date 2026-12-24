@@ -25,6 +25,11 @@ impl Web {
 
     /// An Owner sees every request, and anyone else their own.
     pub(super) fn requests(&self, who: &Account, why: &str) -> Result<Answer, String> {
+        self.requests_typed(who, why, "", "")
+    }
+
+    /// The same, with what a person typed still in the form.
+    fn requests_typed(&self, who: &Account, why: &str, name: &str, words: &str) -> Result<Answer, String> {
         let mut all = self.job_requests()?;
         all.reverse();
         let mut body = problem(why);
@@ -46,21 +51,24 @@ impl Web {
                         } else {
                             String::new()
                         };
-                        let second = format!("Asked by {}. {}", one.by, state(one));
+                        let second = format!("Asked by {}. {}", asker(one), state(one));
                         row(&mark(one), &one.name, &second, &end)
                     })
                     .collect();
                 body += &group("Answered", &rows, "");
             }
         } else {
-            let fields = field("A short name", "name", "text", "", r#"maxlength="60""#)
-                + r#"<li><label class="entry"><span>What should it do, and how often?</span><textarea name="words" rows="4" required maxlength="2000"></textarea></label></li>"#;
+            let fields = field("A short name", "name", "text", name, r#"maxlength="60""#)
+                + &format!(
+                    r#"<li><label class="entry"><span>What should it do, and how often?</span><textarea name="words" rows="4" required maxlength="2000">{}</textarea></label></li>"#,
+                    esc(words)
+                );
             let hint =
                 "Say what it starts from, what you want back and who looks at it. An Owner reads this and answers.";
             body += &small_form("/requests/ask", &group("Ask for a job", &fields, hint), "Send");
             let rows: String = all
                 .iter()
-                .filter(|one| one.by == who.name)
+                .filter(|one| is_from(one, who))
                 .map(|one| row(&mark(one), &one.name, &state(one), "") + &said(&one.words))
                 .collect();
             if !rows.is_empty() {
@@ -78,7 +86,7 @@ impl Web {
         };
         match self.ask(&ask) {
             Ok(_) => Ok(Answer::go_to("/requests")),
-            Err(why) => self.requests(who, &why),
+            Err(why) => self.requests_typed(who, &why, asked.typed("name"), asked.typed("words")),
         }
     }
 
@@ -123,7 +131,7 @@ impl Web {
         let asked = row(
             &icon("person", ""),
             &one.name,
-            &format!("Asked by {} on {}", one.by, moment(one.at)),
+            &format!("Asked by {} on {}", asker(&one), moment(one.at)),
             "",
         ) + &said(&one.words);
         let asked = group(
@@ -154,7 +162,7 @@ impl Web {
         let Ok(mut all) = self.job_requests() else {
             return String::new();
         };
-        all.retain(|one| one.by == who.name && one.answer.is_some());
+        all.retain(|one| is_from(one, who) && one.answer.is_some());
         all.sort_by_key(|one| std::cmp::Reverse(one.answer.as_ref().map(|answer| answer.at)));
         let rows: String = all
             .iter()
@@ -172,7 +180,7 @@ impl Web {
 /// there for the Enter key, which would press the next one: an answer is
 /// given once, and by nobody by accident.
 fn to_answer(one: &JobRequest) -> String {
-    let second = format!("Asked by {} on {}", one.by, moment(one.at));
+    let second = format!("Asked by {} on {}", asker(one), moment(one.at));
     let rows = row(&icon("person", ""), &one.name, &second, &make_it(one)) + &said(&one.words);
     let words = r#"<li><label class="entry"><span>A few words for them, if you like</span><input type="text" name="words" maxlength="200"></label></li>"#;
     let id = one.id;
@@ -181,6 +189,21 @@ fn to_answer(one: &JobRequest) -> String {
         group("Waits for your answer", &rows, ""),
         group("", words, ""),
     )
+}
+
+/// Whether it is this account's: a name alone is not enough, since a removed
+/// person's can be given to somebody new.
+fn is_from(one: &JobRequest, who: &Account) -> bool {
+    !one.left && one.by == who.name
+}
+
+/// Who asked, as an Owner reads it.
+fn asker(one: &JobRequest) -> String {
+    if one.left {
+        format!("{} (an earlier account)", one.by)
+    } else {
+        one.by.clone()
+    }
 }
 
 fn make_it(one: &JobRequest) -> String {

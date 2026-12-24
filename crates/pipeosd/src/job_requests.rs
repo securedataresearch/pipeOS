@@ -16,13 +16,17 @@ use door::{JobAnswer, JobRequest};
 
 use crate::results;
 
-/// The longest name, what it should do, and answer, in bytes.
+/// The longest name, what it should do, and answer, in characters.
 const LONGEST_NAME: usize = 60;
 const LONGEST_WORDS: usize = 2000;
 const LONGEST_ANSWER: usize = 200;
 
-/// How many are kept. All of them fit in one answer through the door.
+/// How many are kept.
 const MOST: usize = 50;
+
+/// How large they may be together, written down. All of them have to fit in
+/// one answer through the door, with room for the answers still to be given.
+const MOST_BYTES: usize = door::MAX_FRAME * 2 / 3;
 
 /// Held while the file is read and written again.
 static ONE: Mutex<()> = Mutex::new(());
@@ -59,7 +63,7 @@ fn keep(data: &Path, requests: &[JobRequest]) -> Result<(), String> {
 fn typed(text: &str, longest: usize, what: &str) -> Result<String, String> {
     let text: String = text.chars().filter(|c| !c.is_control() || *c == '\n').collect();
     let text = text.trim();
-    if text.is_empty() || text.len() > longest {
+    if text.is_empty() || text.chars().count() > longest {
         return Err(format!("{what} is 1 to {longest} characters"));
     }
     Ok(text.into())
@@ -71,13 +75,6 @@ pub fn ask(data: &Path, name: &str, words: &str, by: &str, now: u64) -> Result<(
     let words = typed(words, LONGEST_WORDS, "what a request should do")?;
     let _one = ONE.lock().unwrap_or_else(PoisonError::into_inner);
     let mut requests = all(data)?;
-    // room is made by the oldest that has its answer: none that waits is lost
-    if requests.len() >= MOST {
-        let Some(old) = requests.iter().position(|one| one.answer.is_some()) else {
-            return Err("too many requests wait for an answer: ask an Owner to answer some".into());
-        };
-        requests.remove(old);
-    }
     requests.push(JobRequest {
         id: requests.iter().map(|one| one.id).max().unwrap_or(0) + 1,
         at: now,
@@ -85,8 +82,32 @@ pub fn ask(data: &Path, name: &str, words: &str, by: &str, now: u64) -> Result<(
         name,
         words,
         answer: None,
+        left: false,
     });
+    // room is made by the oldest that has its answer: none that waits is lost
+    while requests.len() > MOST || serde_json::to_vec(&requests).map_err(|e| e.to_string())?.len() > MOST_BYTES {
+        let Some(old) = requests.iter().position(|one| one.answer.is_some()) else {
+            return Err("too many requests wait for an answer: ask an Owner to answer some".into());
+        };
+        requests.remove(old);
+    }
     keep(data, &requests)
+}
+
+/// Parts the requests made under a name from whoever has that name next. It
+/// is called before an account is made, so it holds however the earlier one
+/// went: removed here or by another box, or not brought back with a backup.
+pub fn part_from(data: &Path, name: &str) -> Result<(), String> {
+    let name = name.trim().to_lowercase();
+    let _one = ONE.lock().unwrap_or_else(PoisonError::into_inner);
+    let mut requests = all(data)?;
+    let mut found = false;
+    for one in &mut requests {
+        if !one.left && one.by.to_lowercase() == name {
+            (one.left, found) = (true, true);
+        }
+    }
+    if found { keep(data, &requests) } else { Ok(()) }
 }
 
 /// An Owner's yes or no to one, given once.
@@ -115,6 +136,25 @@ pub fn answer(data: &Path, id: u64, yes: bool, words: &str, by: &str, now: u64) 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_limit_counts_characters_and_all_that_is_kept_fits_through_the_door() {
+        let data = std::env::temp_dir().join(format!("pipeos-job-requests-long-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&data);
+        fs::create_dir_all(results::folder(&data)).unwrap();
+        let (name, words) = ("ä".repeat(LONGEST_NAME), "語".repeat(LONGEST_WORDS));
+        assert!(ask(&data, &format!("{name}ä"), "words", "Ben", 1).is_err());
+        let mut kept = 0;
+        while ask(&data, &name, &words, "Ben", 1).is_ok() {
+            kept += 1;
+        }
+        assert!(kept > 0 && kept < MOST);
+        assert!(serde_json::to_vec(&all(&data).unwrap()).unwrap().len() <= MOST_BYTES);
+        // a new person of that name is parted from every one of them
+        part_from(&data, "BEN").unwrap();
+        assert!(all(&data).unwrap().iter().all(|one| one.left));
+        fs::remove_dir_all(&data).unwrap();
+    }
 
     #[test]
     fn what_waits_for_an_answer_is_never_dropped_to_make_room() {

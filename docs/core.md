@@ -358,7 +358,9 @@ Sam, by answering questions.
    - A Reviewer asks for a job in words; an Owner answers yes or no, and
      may open a new job with the request's name in it and no script. Nothing
      a request says is run, so it is not on the list a team is handed
-     (`crates/pipeosd/src/job_requests.rs`, #389).
+     (`crates/pipeosd/src/job_requests.rs`, #389). A request is its asker's
+     until a new account is made with their name: the new one is shown none
+     of it.
    - A job can be one the box keeps running: started again each time it
      ends, fifteen seconds after it last started at the soonest, and
      stopped after an hour if it has not ended. That is what a box's role

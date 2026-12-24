@@ -169,7 +169,13 @@ b=$(post sam /requests/answer -d 'id=1&answer=yes&words=from+Friday')
 post sam /requests/answer -d 'id=2&answer=no' >/dev/null
 c=$(get ben /); grep -q '<b>Weekly hours</b><small>Yes: from Friday (Sam, ' "$t/page" && ! grep -q 'Holiday list' "$t/page" || c=untold
 d=$(get cal /); grep -q '<b>Holiday list</b><small>No (Sam, ' "$t/page" || d=untold
-[ "$a$b$c$d" = 403303200200 ] && r=ok || { r=no; echo "$a $b $c $d"; }
+# somebody new with a removed person's name is told none of it
+post sam /users/remove -d 'name=Cal' >/dev/null
+post sam /users/add -d 'name=Cal&role=reviewer&password=four+ordinary+words' >/dev/null
+post cal /sign-in -d 'name=Cal&password=four+ordinary+words' >/dev/null
+e=$(get cal /); ! grep -q 'Holiday list' "$t/page" || e=shown
+f=$(get cal /requests); ! grep -q 'Holiday list' "$t/page" || f=shown
+[ "$a$b$c$d$e$f" = 403303200200200200 ] && r=ok || { r=no; echo "$a $b $c $d $e $f"; }
 row "The person who asked is told the outcome." "$r"
 
 # ---- accounts
