@@ -64,8 +64,9 @@ claude-key/*) echo "by use" > "$HOME/claude-was-paid" ;;
 esac
 printf '%s\n' "$@" > "$HOME/claude-was-asked"
 # asked to write a job's script (#387): what it is given comes on its input,
-# and is kept to look at
-case "$*" in *--tools*)
+# and is kept to look at. (The coordinator's call names --tools too, with
+# none.)
+case "$*" in *"--tools WebFetch"*)
     cat > "$HOME/claude-was-given"
     cat <<'ANSWER'
 It copies the hours.
