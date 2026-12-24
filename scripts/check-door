@@ -12,6 +12,9 @@
 set -eu
 cd "$(dirname "$0")/.."
 . scripts/door-stand-ins
+# a second pipeosd of this check's own, for the row of the door that hangs
+hangs=''
+before_end() { kill -KILL $hangs 2>/dev/null; }
 
 out=$("$bin/pipeos" --socket "$t/door.sock" hardware 2>&1) && rc=0 || rc=$?
 [ "$rc" = 1 ] && echo "$out" | grep -q 'pipeosd not reached' && r=ok || r=no
@@ -51,20 +54,20 @@ row "health: with nothing answering at the door, the verdict is fail, and names 
 # a caller is let in and never answered. The verdict comes at the limit (2
 # seconds here), not when the check gives up (5) and not never.
 "$bin/pipeosd" --allow-uid "$(id -u)" --socket "$t/door.sock" 2>/dev/null &
-other=$!
+hangs=$!
 i=0
 until [ "$("$bin/pipeos" --socket "$t/door.sock" version 2>/dev/null | grep -c '^pipeosd [0-9u]')" = 1 ]; do
     i=$((i + 1)); [ "$i" -lt 100 ] || break
     sleep 0.05
 done
-kill -STOP "$other"
+kill -STOP "$hangs"
 began=$(date +%s)
 health "$t/reach.sock"
 took=$(( $(date +%s) - began ))
 [ "$rc" = 1 ] && [ "$out" = "fail: pipeosd answers at its door: it did not finish within 2 seconds" ] \
     && [ "$took" -ge 1 ] && [ "$took" -le 4 ] && r=ok || { r=no; echo "$out (after $took seconds)"; }
 row "health: a check that hangs is a fail when the time limit is reached" "$r"
-kill -KILL "$other" 2>/dev/null || true; wait "$other" 2>/dev/null || true; other=
+kill -KILL "$hangs" 2>/dev/null || true; wait "$hangs" 2>/dev/null || true; hangs=
 rm -f "$t/reach.sock"
 stop
 

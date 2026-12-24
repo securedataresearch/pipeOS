@@ -220,8 +220,9 @@ for c in scripts/check-*; do
     fi
     echo "== $c"
     from=$(date +%s)
-    "$c" && ended=0 || ended=1
-    echo "$ended $(($(date +%s) - from))" > "$side/$name.ended"
+    # shown as it comes, and kept for the last lines of the run
+    { "$c" 2>&1 && echo 0 > "$side/$name.rc" || echo 1 > "$side/$name.rc"; } | tee "$side/$name.said"
+    echo "$(cat "$side/$name.rc") $(($(date +%s) - from))" > "$side/$name.ended"
     tell "$c"
 done
 if [ "$together" = yes ]; then
@@ -234,6 +235,12 @@ if [ "$together" = yes ]; then
     done
 fi
 
-[ -z "$broken" ] || echo "failed:$broken"
+# the rows that failed, again, where the run ends: nobody searches what
+# twenty checks said for them
+for c in $broken; do
+    echo "failed: $c"
+    grep '^FAIL \|^after row [0-9]* a wait ran out' "$side/${c#scripts/}.said" | sed 's/^/  /' | grep . \
+        || echo "  no row of it failed: it ended badly by itself, see what it said above"
+done
 echo "$ran checks run, $failed failed, $skipped skipped, in $(($(date +%s) - began)) s"
 [ "$failed" -eq 0 ]

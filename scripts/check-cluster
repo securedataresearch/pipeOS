@@ -88,7 +88,7 @@ for number in 1 2 3 4; do
 import socket, sys
 wire = socket.socket(socket.AF_PACKET, socket.SOCK_RAW, socket.htons(3))
 with open(sys.argv[1], "ab", 0) as out:
-    while True: out.write(wire.recv(65535))' "$t/wire$number" & programs="$programs $!"
+    while True: out.write(wire.recv(65535))' "$t/wire$number" & ends_too $!
 done
 sleep 0.5
 before=$(date +%s)
@@ -147,7 +147,7 @@ row "the holder's cable is pulled and the name moves; put back, one box has it a
 pages_again() {
     eval "holder=\$holder$1"
     nsenter -t "$holder" -n "$bin/pipeos" --socket "$t/box$1/door.sock" dashboard 2>>"$t/box$1/web.log" &
-    eval "web$1=$!"; programs="$programs $!"
+    eval "web$1=$!"; ends_too $!
 }
 eval "kill -TERM \$web$second"; before=$(date +%s)
 within 9 held_by 10.9.0.11 && r=ok || { r=no; holders; }
@@ -403,7 +403,7 @@ name = b"\0\7\0\0\0\1\0\0\0\0\0\0\4desk\5local\0\0\1\0\1"
 n, other = answers(64, 0, 5353, name, 600), answers(65, 0, 5353, name, 1)
 check("questions about the box's name", 0 < n <= 300 and other == 1, (n, other))
 PY
-knocking=$!; programs="$programs $knocking"
+knocking=$!; ends_too "$knocking"
 within 30 [ -e "$t/holding" ] || echo "nothing was knocked"
 a=$(asks "$second" 1 '{"owners":{}}') || true
 touch "$t/asked-meanwhile"
@@ -526,7 +526,7 @@ row "every box that is still up says on its first page that a box is not answeri
 # the box asked is started again, its pages alone: what it saw is kept
 kill -KILL "$web1"; wait "$web1" 2>/dev/null || true
 nsenter -t "$holder1" -n "$bin/pipeos" --socket "$t/box1/door.sock" dashboard 2>>"$t/box1/web.log" &
-web1=$!; programs="$programs $!"
+web1=$!; ends_too $!
 serves() { [ "$(get 1 /sign-in)" = 200 ]; }
 within 30 serves || true
 sign_in 1

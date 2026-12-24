@@ -5,7 +5,8 @@
 # with `.` by scripts/check-team and scripts/check-cluster-work, which have set $s
 # to a folder every user can reach, and have `within`. A role's job finds
 # them by their names in its own bin, before the system's, and a sleep
-# there too.
+# there too. Every name set here begins with _ and is this file's alone
+# (scripts/check-ci compares).
 mkdir -p "$s/board" && chmod 0755 "$s" && chmod 0777 "$s/board"
 # ---- the stand-ins. pipe: the board of group 7 is a folder, a thread a file
 cat > "$s/pipe" <<PIPE
@@ -102,7 +103,7 @@ CLAUDE
 # closed once it is
 mkdir -p "$s/prs" "$s/remote/acme" && chmod 0777 "$s/prs"
 mkdir -p "$s/site" "$s/tools"
-in_repository() { name=$1; shift; git -c user.name=Sam -c user.email=sam@example.com --git-dir "$s/remote/acme/$name.git" --work-tree "$s/$name" "$@"; }
+in_repository() { _name=$1; shift; git -c user.name=Sam -c user.email=sam@example.com --git-dir "$s/remote/acme/$_name.git" --work-tree "$s/$_name" "$@"; }
 git init -q --bare -b main "$s/remote/acme/site.git"
 echo '<a href="hours.html">Our hours</a>' > "$s/site/index.html"
 in_repository site add index.html && in_repository site commit -q -m "The site"
@@ -154,11 +155,11 @@ chmod 0755 "$s/pipe" "$s/claude" "$s/gh" "$s/sleep"
 # stand_in JOB: puts them where the role's job in that folder finds them, and
 # has its run begun again: the first found none and waits a minute
 stand_in() {
-    job=$1
-    within 30 test -d "$job/files" || return 1
-    user=$(stat -c %u "$job/files")
-    mkdir -p "$job/files/bin" && cp "$s/pipe" "$s/claude" "$s/gh" "$s/sleep" "$job/files/bin/"
-    printf '[url "file://%s/remote/"]\n\tinsteadOf = https://github.com/\n[safe]\n\tdirectory = *\n' "$s" > "$job/files/.gitconfig"
-    chown "$user" "$job/files/.gitconfig"
-    setpriv --reuid "$user" --regid "$user" --clear-groups kill -KILL -1 2>/dev/null || true
+    _job=$1
+    within 30 test -d "$_job/files" || return 1
+    _user=$(stat -c %u "$_job/files")
+    mkdir -p "$_job/files/bin" && cp "$s/pipe" "$s/claude" "$s/gh" "$s/sleep" "$_job/files/bin/"
+    printf '[url "file://%s/remote/"]\n\tinsteadOf = https://github.com/\n[safe]\n\tdirectory = *\n' "$s" > "$_job/files/.gitconfig"
+    chown "$_user" "$_job/files/.gitconfig"
+    setpriv --reuid "$_user" --regid "$_user" --clear-groups kill -KILL -1 2>/dev/null || true
 }

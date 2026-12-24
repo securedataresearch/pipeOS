@@ -3,14 +3,24 @@
 # two programs on, as built for the box: what a machine says about itself, a
 # data volume, and the three programs pipeosd runs. Read by those checks
 # with `.`; it is not a check and does nothing by itself.
+#
+# for the checks: target t bin pid n fail out rc
+# Those names are the checks' to read, and pid, out and rc theirs to set.
+# Every other name set here begins with _ and is this file's alone: a check
+# that used one for something of its own had the wrong thing ended at its
+# end (scripts/check-ci compares).
 target=x86_64-unknown-linux-musl
 t=$(mktemp -d)
-pid='' other=''
-trap 'for p in $pid $other; do kill -KILL "$p" 2>/dev/null; done; rm -rf "$t"' EXIT
+pid=''
+# before_end: what a check that reads this file ends or takes away of its
+# own, before the folder goes; the check says it again
+before_end() { :; }
+# the check ends as it chose to, whatever the tidying meets
+trap '_ended=$?; set +e; before_end; kill -KILL $pid 2>/dev/null; rm -rf "$t"; exit "$_ended"' EXIT
 # the C library is compiled by the locked compiler, as for a release
-compiler=$(scripts/c-compiler --kept)
+_compiler=$(scripts/c-compiler --kept)
 # shellcheck disable=SC1090  # written by the line above
-. "$compiler"
+. "$_compiler"
 CARGO_NET_OFFLINE=true cargo build --locked --release --target "$target" >/dev/null 2>&1
 bin=$PWD/target/$target/release
 mkdir -p "$t/sys/class/dmi/id"
@@ -36,15 +46,15 @@ mounted rw
 n=0; fail=0
 row() { n=$((n + 1)); if [ "$2" = ok ]; then echo "PASS $n $1"; else echo "FAIL $n $1"; fail=1; fi; }
 start() { # start UID [more options]: $pipeosd, if set, is the pipeosd to start
-    uid=$1; shift
-    PATH="$t/bin:$PATH" "${pipeosd:-$bin/pipeosd}" --allow-uid "$uid" --socket "$t/door.sock" --sys-root "$t/sys" \
+    _uid=$1; shift
+    PATH="$t/bin:$PATH" "${pipeosd:-$bin/pipeosd}" --allow-uid "$_uid" --socket "$t/door.sock" --sys-root "$t/sys" \
         --data-volume "$t/data" --mounts "$t/mounts" "$@" 2>"$t/daemon.log" &
     pid=$!
-    i=0
+    _i=0
     # until this pipeosd answers, with its version or with a refusal: not
     # until a socket file is there, which the one before may have left
     until "$bin/pipeos" --socket "$t/door.sock" version 2>&1 | tr '\n' ' ' | grep -q 'pipeosd [0-9u]\|refused: '; do
-        i=$((i + 1)); [ "$i" -lt 200 ] || { echo "pipeosd did not start"; cat "$t/daemon.log"; exit 1; }
+        _i=$((_i + 1)); [ "$_i" -lt 200 ] || { echo "pipeosd did not start"; cat "$t/daemon.log"; exit 1; }
         sleep 0.05
     done
 }
