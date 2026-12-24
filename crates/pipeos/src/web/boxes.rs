@@ -8,7 +8,7 @@ use door::{Account, HeardJobs, Role};
 use super::Web;
 use super::html::{alone, esc, group, icon, is_owner, problem, row};
 use super::http::{Answer, Asked};
-use super::pages::{hero, moment, small_form, verdict};
+use super::pages::{hero, moment, not_now, small_form, verdict};
 use crate::boxes::{Measured, SHORT, STANDARD, Share, Shown};
 use crate::work::Work;
 
@@ -118,11 +118,20 @@ impl Web {
     }
 
     pub(super) fn cluster(&self, who: &Account, why: &str) -> Answer {
-        let mut body = problem(why) + &self.live(who);
-        // asked when the page is opened, and not every few seconds with it
-        if self.boxes.in_a_cluster() {
-            body += &one_list(who, &self.boxes.work());
+        // a box by itself has no such page: its first page has the new boxes
+        // that wait, and says what went wrong with accepting them
+        if !self.boxes.in_a_cluster() {
+            if why.is_empty() {
+                return Answer::go_to("/");
+            }
+            return match self.accounts() {
+                Ok(accounts) => self.home(who, &accounts, why),
+                Err(why) => not_now(&why),
+            };
         }
+        // the list is asked for when the page is opened, and not every few
+        // seconds with the boxes
+        let mut body = problem(why) + &self.live(who) + &one_list(who, &self.boxes.work());
         let others: Vec<Shown> = self.boxes.members().into_iter().filter(|one| !one.is_this).collect();
         if is_owner(who) && !others.is_empty() {
             let all = self.boxes.members();
@@ -193,9 +202,6 @@ impl Web {
                     r#"<form data-sure="Take this box out of the cluster?" data-lost="{TRUST_AGAIN} To have this box back, it has to be accepted again." "#
                 ),
             );
-        }
-        if !self.boxes.in_a_cluster() && !is_owner(who) {
-            body += &verdict("", "One box", "This box is not in a cluster.");
         }
         Answer::page(200, self.page(who, "/cluster", "Cluster", &body))
     }

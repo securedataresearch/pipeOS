@@ -11,6 +11,10 @@ const LONGEST_HEAD: usize = 16 * 1024;
 /// The most that a form may send.
 pub const LONGEST_BODY: usize = 64 * 1024;
 
+/// And an Owner's job: a browser writes a script of the longest kind in up to
+/// six times its length, and one that is too long is to be told so.
+pub const LONGEST_JOB: usize = 1024 * 1024;
+
 /// What a browser asks.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Asked {

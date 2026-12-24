@@ -200,7 +200,9 @@ impl Web {
                 };
                 Answer::go_to(then)
             }),
-            ("GET", "/setup/done", Some(_)) => Ok(self.ready()),
+            // setup is not finished until an Owner has said they have the code
+            ("GET", "/setup/done", Some(_)) if !accounts.code_kept => Ok(Answer::go_to("/")),
+            ("GET", "/setup/done", Some(_)) => self.ready(),
             ("GET", "/users", Some(who)) => Ok(self.users(who, accounts, "")),
             ("POST", "/users/add", Some(who)) => {
                 let add = role(asked.typed("role")).map(|role| Request::AddAccount {
@@ -233,7 +235,7 @@ impl Web {
             ("POST", "/users/copy" | "/users/uncopy", Some(who)) => {
                 Ok(self.copy_user(who, accounts, asked.typed("name"), asked.path == "/users/uncopy"))
             }
-            ("POST", "/users/recovery-code", Some(_)) => self.new_code(),
+            ("POST", "/users/recovery-code", Some(_)) => self.new_code(asked.typed("then")),
             _ => Ok(sorry(404, "There is no such page.")),
         };
         done.unwrap_or_else(|why| not_now(&why))
@@ -322,40 +324,37 @@ impl Web {
         }
     }
 
-    fn ready(&self) -> Answer {
+    /// The last screen of setup.
+    fn ready(&self) -> Result<Answer, String> {
         let name = self.name_or_default();
         let (well, text) = match self.health() {
             Ok(()) => (true, "Health check passed.".to_string()),
             Err(why) => (false, why),
         };
-        let rows = [
+        let does = row(
+            &icon("yes", "ok"),
+            "It runs your office’s routine jobs",
+            "Each result waits until a person approves it",
+            "",
+        );
+        let never: String = [
+            ("It never changes files on your server", ""),
             (
-                "yes",
-                "ok",
-                "It runs your office’s routine jobs",
-                "Each result waits until a person approves it",
+                "It never publishes a result nobody approved",
+                "Unless you trust that job",
             ),
-            (
-                "no",
-                "",
-                "It never changes files on your server",
-                "Or publishes unapproved results, unless you trust that job",
-            ),
-            (
-                "world",
-                "",
-                "It asks two things: the time, and for a newer version",
-                "Nothing else leaves it until you turn something on",
-            ),
-        ];
-        let rows: String = rows
-            .iter()
-            .map(|(picture, class, name, second)| row(&icon(picture, class), name, second, ""))
-            .collect();
+            ("It never installs a new version by itself", "An Owner presses Install"),
+        ]
+        .iter()
+        .map(|(what, second)| row(&icon("no", ""), what, second, ""))
+        .collect();
+        let (leaves, _) = self.what_leaves("What leaves it", false)?;
         let body = hero(&picture(well), &format!("{name} is ready"), &text)
-            + &group("", &rows, &format!("Its address is {name}.local"))
+            + &group("What it does", &does, &format!("Its address is {name}.local"))
+            + &group("What it never does", &never, "")
+            + &leaves
             + r#"<div class="go"><a class="btn main pill" href="/">Open the first screen</a></div>"#;
-        Answer::page(200, alone("Set up this box", Some((STEPS, STEPS)), &body))
+        Ok(Answer::page(200, alone("Set up this box", Some((STEPS, STEPS)), &body)))
     }
 
     // ---- signing in
@@ -460,7 +459,7 @@ impl Web {
         body
     }
 
-    fn home(&self, who: &Account, accounts: &Accounts, why: &str) -> Answer {
+    pub(super) fn home(&self, who: &Account, accounts: &Accounts, why: &str) -> Answer {
         // why is said to an Owner only: it can name files and disks
         let well = self.health().map_err(|why| {
             if is_owner(who) {
@@ -499,9 +498,9 @@ impl Web {
         if is_owner(who) && !accounts.code_kept {
             needs += &row(
                 &icon("key", ""),
-                "Nobody has the recovery code on paper",
-                "Make a new one, and write it down",
-                r#"<a class="btn" href="/users">See users</a>"#,
+                "Nobody has confirmed the recovery code",
+                "This is still open. A code is never shown twice: make a new one, and write it down",
+                r#"<form method="post" action="/users/recovery-code"><input type="hidden" name="then" value="setup"><button class="btn">Make a new code</button></form>"#,
             );
         }
         let mut no_backup = false;
@@ -532,6 +531,9 @@ impl Web {
         {
             needs += &self.asks_of(jobs, "/");
             needs += &notices::waiting_jobs(jobs);
+        }
+        if is_owner(who) {
+            needs += &self.waiting_requests();
         }
         if let Ok((jobs, results)) = &jobs {
             needs += &notices::failed_jobs(who, jobs);
@@ -714,9 +716,11 @@ impl Web {
         }
     }
 
-    fn new_code(&self) -> Result<Answer, String> {
+    /// `then` is "setup" from the first page, where setup is still open.
+    fn new_code(&self, then: &str) -> Result<Answer, String> {
+        let then = if then == "setup" { "setup" } else { "users" };
         match self.ask(&Request::NewRecoveryCode {})? {
-            Response::RecoveryCode { code } => Ok(code_page(&code, "users", None)),
+            Response::RecoveryCode { code } => Ok(code_page(&code, then, None)),
             _ => Err(NOT_AN_ANSWER.into()),
         }
     }
@@ -742,20 +746,22 @@ fn setup_you(name: &str, why: &str) -> Answer {
     Answer::page(200, alone("Set up this box", Some((2, STEPS)), &body))
 }
 
-/// The code, this once. The box has to be ticked before the page goes on.
+/// The code, this once. `then` is where the press that confirms it leads.
 fn code_page(code: &Secret, then: &str, step: Option<(usize, usize)>) -> Answer {
     let words: String = code
         .text()
         .split(' ')
         .map(|word| format!("<li>{}</li>", esc(word)))
         .collect();
+    let inside = format!(
+        r#"<input type="hidden" name="then" value="{then}"><p class="hint">It is not shown again. Keep it away from the box.</p>"#
+    );
     let body = hero(
         &icon("key", "big"),
         "Keep this code",
         "The only way in if every Owner forgets their password. Nobody else has it, including us. Print this page, or write the 24 words down in their order.",
-    ) + &format!(
-        r#"<div class="list"><ol class="code">{words}</ol></div><form method="post" action="/recovery-code/kept" class="form"><input type="hidden" name="then" value="{then}"><ul class="list"><li><label class="row"><input type="checkbox" required><span class="text"><b>I have it on paper</b><small>It is not shown again. Keep it away from the box.</small></span></label></li></ul><div class="go"><button class="btn main pill">Continue</button></div></form>"#
-    );
+    ) + &format!(r#"<div class="list"><ol class="code">{words}</ol></div>"#)
+        + &form("/recovery-code/kept", &inside, "I have written it down");
     Answer::page(200, alone("Keep this code", step, &body))
 }
 

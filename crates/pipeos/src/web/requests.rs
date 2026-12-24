@@ -114,6 +114,7 @@ impl Web {
         let name = job_name(&one.name);
         let draft = JobDraft {
             job: None,
+            new: true,
             name: &name,
             script: "",
             when: None,
@@ -131,6 +132,20 @@ impl Web {
             "Nothing of this is run. The job does what you write in its script.",
         );
         Ok(self.job_form_after(who, &draft, &asked))
+    }
+
+    /// The row on an Owner's first page while requests wait for an answer.
+    pub(super) fn waiting_requests(&self) -> String {
+        let waiting = self
+            .job_requests()
+            .map_or(0, |all| all.iter().filter(|one| one.answer.is_none()).count());
+        let title = match waiting {
+            0 => return String::new(),
+            1 => "Somebody asks for a job".to_string(),
+            more => format!("{more} requests for a job wait"),
+        };
+        let end = r#"<a class="btn" href="/requests">See requests</a>"#;
+        row(&icon("person", ""), &title, "Say yes or no, and they are told", end)
     }
 
     /// What a person's first page says of the requests they made that have an
@@ -153,16 +168,18 @@ impl Web {
     }
 }
 
-/// One that waits, with what an Owner can do with it.
+/// One that waits, with what an Owner can do with it. The first button is
+/// there for the Enter key, which would press the next one: an answer is
+/// given once, and by nobody by accident.
 fn to_answer(one: &JobRequest) -> String {
     let second = format!("Asked by {} on {}", one.by, moment(one.at));
     let rows = row(&icon("person", ""), &one.name, &second, &make_it(one)) + &said(&one.words);
-    let words = field("A few words for them", "words", "text", "", r#"maxlength="200""#);
+    let words = r#"<li><label class="entry"><span>A few words for them, if you like</span><input type="text" name="words" maxlength="200"></label></li>"#;
     let id = one.id;
     format!(
-        r#"{}<form method="post" action="/requests/answer" class="form"><input type="hidden" name="id" value="{id}">{}<div class="go"><button class="btn" name="answer" value="no">No</button><button class="btn main" name="answer" value="yes">Yes</button></div></form>"#,
+        r#"{}<form method="post" action="/requests/answer" class="form"><button disabled hidden></button><input type="hidden" name="id" value="{id}">{}<div class="go"><button class="btn" name="answer" value="no">No</button><button class="btn main" name="answer" value="yes">Yes</button></div></form>"#,
         group("Waits for your answer", &rows, ""),
-        group("", &words, ""),
+        group("", words, ""),
     )
 }
 
@@ -194,8 +211,9 @@ fn mark(one: &JobRequest) -> String {
 fn state(one: &JobRequest) -> String {
     match &one.answer {
         Some(answer) => format!(
-            "{}: {} ({}, {})",
+            "{}{}{} ({}, {})",
             if answer.yes { "Yes" } else { "No" },
+            if answer.words.is_empty() { "" } else { ": " },
             answer.words,
             answer.by,
             moment(answer.at)

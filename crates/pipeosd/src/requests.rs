@@ -231,7 +231,7 @@ fn carried_out(request: &Request, settings: &Settings) -> Result<Response, Strin
             })?;
             Response::JobRan { code, output }
         }
-        Request::SetJob { job, script } => saved(job, settings, |data| jobs::set(data, job, script))?,
+        Request::SetJob { job, script, new } => saved(job, settings, |data| jobs::set(data, job, script, *new))?,
         Request::SetSchedule { job, when } => {
             saved(job, settings, |data| jobs::set_schedule(data, job, when.as_ref()))?
         }
@@ -447,7 +447,11 @@ fn about_accounts(request: &Request, settings: &Settings) -> Result<Response, St
 /// directories are closed to the job; otherwise says why not.
 fn with_jobs<T>(job: &str, settings: &Settings, work: impl FnOnce(&Path) -> Result<T, String>) -> Result<T, String> {
     if !state::is_a_box_name(job) {
-        return Err("a job's name is 1 to 63 of a to z, 0 to 9 and -, and does not begin or end with -".into());
+        return Err(
+            "a job's name is 1 to 63 letters a to z, digits and hyphens, with no spaces, and does not begin or \
+             end with a hyphen"
+                .into(),
+        );
     }
     close_directories(settings)?;
     work(&settings.data_volume)

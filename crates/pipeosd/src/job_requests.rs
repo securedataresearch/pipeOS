@@ -91,7 +91,10 @@ pub fn ask(data: &Path, name: &str, words: &str, by: &str, now: u64) -> Result<(
 
 /// An Owner's yes or no to one, given once.
 pub fn answer(data: &Path, id: u64, yes: bool, words: &str, by: &str, now: u64) -> Result<(), String> {
-    let words = typed(&words.replace('\n', " "), LONGEST_ANSWER, "an answer's few words")?;
+    let words = match words.trim() {
+        "" => String::new(),
+        words => typed(&words.replace('\n', " "), LONGEST_ANSWER, "what is said with an answer")?,
+    };
     let _one = ONE.lock().unwrap_or_else(PoisonError::into_inner);
     let mut requests = all(data)?;
     let Some(one) = requests.iter_mut().find(|one| one.id == id) else {
