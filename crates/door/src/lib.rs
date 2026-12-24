@@ -761,7 +761,8 @@ pub enum Request {
         members: cluster::Members,
     },
     /// When the dashboard last heard other members, so that it can still say
-    /// it after a restart. Of two times for a box the later one is kept.
+    /// it after a restart. Of two times for a box the later one is kept:
+    /// `pipeosd` holds it, and writes it now and then.
     Seen {
         /// By id, in seconds since 1970. Empty only asks what is kept.
         seen: std::collections::BTreeMap<String, u64>,
