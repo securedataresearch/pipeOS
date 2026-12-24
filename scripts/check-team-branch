@@ -1,0 +1,66 @@
+#!/bin/sh
+# inputs: @programs scripts/one-box scripts/door-stand-ins scripts/as-root scripts/team-stand-ins
+#
+# A team of boxes that works on a branch, where a person merges (#389): the
+# rest of scripts/check-team, on a box of its own so that both run at once.
+set -eu
+cd "$(dirname "$0")/.."
+. scripts/one-box
+
+# ---- a branch, and a person who merges (#389): the request names both. The
+# repository is not a website, and says in CLAUDE.md how it is worked in
+# The box holds the token of a Claude subscription too, beside
+# the key that is paid for by use, and every role's assistant uses it
+web sam /secrets/keep -d name=CLAUDE_CODE_OAUTH_TOKEN -d value=subscription >/dev/null
+ask role coordinator
+stand_in "$t/data/jobs/team" || echo "the role's job was not made"
+ask egress team pipe.online,api.anthropic.com,github.com,api.github.com
+# (asked once the box's job is the coordinator's, a few seconds on)
+taken() { [ "$(web sam /team/ask -o /dev/null -w '%{http_code}' --data-urlencode 'text=The tools need a page with the hours' -d repository=acme/tools -d branch=next -d person=on)" = 303 ]; }
+within 60 taken || true
+within 90 threads_are 2 || true
+one=$t/board/1.json two=$t/board/2.json
+tools="git --git-dir $t/remote/acme/tools.git"
+was=$($tools rev-parse next)
+# GitHub refuses the push at first: the builder says so, keeps what it
+# wrote, and sends that when a person has put it right and sent it back
+chmod -R a-w "$t/remote/acme/tools.git"
+ask role builder; within 90 grep -q '"text": "could-not: it is written, and GitHub did not take' "$one" || true
+chmod -R a+rwX "$t/remote/acme/tools.git"
+echo "sent-back: the key can write now" | PIPE_RELAY_TOKEN=board-key ROLE=sam "$t/pipe" cohorts board 7 reply 1 -F -
+within 90 grep -q '"text": "offered ' "$one" || true
+asked=$t/data/jobs/team/files/claude-was-asked
+grep -q 'said in its file CLAUDE.md' "$asked" && ! grep -q 'small machine' "$asked" && a=1 || a=0
+ask role tester; within 90 grep -q '"text": "passed ' "$one" || true
+# the tester is told where the repository says how its tests are run
+grep -q 'how its tests are run, is said in its file CLAUDE.md' "$asked" || a=0
+# the tester merged nothing, here or at GitHub
+b="$($tools rev-parse next) $(sed -n 3,4p "$t/prs/piece-1" | tr '\n' ' ')"
+# while that piece waits for a person, two more requests come, and a person
+# drops the second. The builder writes the first of them, and leaves the
+# piece after the one that waits, and the one that was dropped
+for other in 'Say when we close [77-0 1/1]' 'Say nothing [78-0 1/1]'; do
+    printf 'repository: acme/tools\nbranch: next\nmerges: a person\nasked by: Sam\n\nAdd it to hours.html\n' | board post -s "$other" -F -
+done
+echo "dropped: we do not want it" | board reply 4 -F -
+third=$t/board/3.json
+ask role builder; within 90 grep -q '"text": "offered ' "$third" || true
+d="$(replies 1 | grep -o '"text": "[a-z-]*' | tail -n 1)|$(replies 2)|$(replies 4 | grep -c '"nick"')"
+# a person merges it
+$tools update-ref refs/heads/next refs/heads/piece-1 && echo merged >> "$t/prs/piece-1"
+ask role tester; within 90 grep -q '"text": "merged ' "$one" || true
+# the runner has nothing to open in it, and says so where its Owner reads it
+ask role runner; within 90 grep -q 'not put out: acme/tools' "$t/data/jobs/team/output" || true
+c=$(grep -c 'not put out: acme/tools' "$t/data/jobs/team/output" || true)
+ask role builder; within 90 grep -q '"text": "offered ' "$two" || true
+grep -q '"text": "repository: acme/tools\\nbranch: next\\nmerges: a person\\nasked by: Sam\\n' "$one" \
+    && [ "$a" = 1 ] && $tools merge-base --is-ancestor "$was" piece-1 && [ "$($tools show piece-1:hours.html | grep -c 'Nine to five')" = 1 ] \
+    && replies 1 | grep -q 'could-not: it is written.*sent-back: the key can write now.*offered .*It was written before, and is sent now' && [ "$b" = "$was next " ] \
+    && replies 1 | grep -q '"nick": "tester", "text": "passed https://github.com/acme/tools/pull/[0-9]*\\n\\nI opened the page.*"nick": "tester", "text": "merged https://github.com/acme/tools/pull/[0-9]*\\n\\nA person merged it' \
+    && [ "$c" = 1 ] && ! replies 1 | grep -q '"text": "running' \
+    && replies 2 | grep -q '"nick": "builder", "text": "offered ' \
+    && replies 3 | grep -q '"nick": "builder", "text": "offered ' && [ "$d" = '"text": "passed|"replies": []}|1' ] && r=ok \
+    || { r=no; echo "$a|$b|$was|$c|$d"; cat "$one" "$two" "$third" "$t/prs/piece-1" || true; cat "$t/data/jobs/team/output" 2>/dev/null; tail -4 "$t/run/log"; }
+row "a request that names a branch and says a person merges: the builder offers against that branch, the tester passes it and merges nothing, and the team goes on once a person merged; while it waits the builder writes another request's piece, and none that a person dropped; what is no website the runner leaves alone" "$r"
+
+ended

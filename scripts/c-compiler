@@ -4,6 +4,13 @@
 #
 #   scripts/c-compiler DEST [PACKAGES]
 #   . DEST/env
+#   . "$(scripts/c-compiler --kept)"
+#
+# --kept sets it out once under target/ and says where its env is, for the
+# checks: cargo compiles the library, and all that uses it, again whenever
+# the compiler's folder is another one, and with a folder for each check
+# every check waited for the one before it to do so. A release never uses
+# the kept one.
 #
 # PACKAGES holds the Alpine packages image/tools.lock names, as
 # scripts/fetch-packages leaves them. Without it they are fetched into
@@ -24,6 +31,21 @@
 # a build stops, because this machine has no compiler of that name. Tests
 # run on the build machine with its own compiler and are never shipped.
 set -eu
+if [ "$*" = --kept ]; then
+    top=$(cd "$(dirname "$0")/.." && pwd)
+    mkdir -p "$top/target"
+    # another lock or another version of this script is another folder
+    kept=$top/target/c-compiler-$(cat "$0" "$top/image/tools.lock" | sha256sum | cut -c1-16)
+    exec 9>"$top/target/c-compiler.lock"
+    flock 9
+    if [ ! -e "$kept/whole" ]; then
+        rm -rf "$kept"
+        "$0" "$kept" >&2
+        : > "$kept/whole"
+    fi
+    echo "$kept/env"
+    exit
+fi
 case $# in 1|2) ;; *) echo "usage: scripts/c-compiler DEST [PACKAGES]" >&2; exit 2 ;; esac
 scripts=$(cd "$(dirname "$0")" && pwd)
 mkdir -p "$1/root" "$1/parts"

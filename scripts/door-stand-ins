@@ -8,9 +8,9 @@ t=$(mktemp -d)
 pid='' other=''
 trap 'for p in $pid $other; do kill -KILL "$p" 2>/dev/null; done; rm -rf "$t"' EXIT
 # the C library is compiled by the locked compiler, as for a release
-scripts/c-compiler "$t/c-compiler"
-# shellcheck disable=SC1091  # written by the line above
-. "$t/c-compiler/env"
+compiler=$(scripts/c-compiler --kept)
+# shellcheck disable=SC1090  # written by the line above
+. "$compiler"
 CARGO_NET_OFFLINE=true cargo build --locked --release --target "$target" >/dev/null 2>&1
 bin=$PWD/target/$target/release
 mkdir -p "$t/sys/class/dmi/id"
@@ -50,9 +50,13 @@ start() { # start UID [more options]: $pipeosd, if set, is the pipeosd to start
 }
 # a pipeosd built as a release is, with the version given to the build
 as_version() { # as_version VERSION: $t/pipeosd-VERSION says it is VERSION
-    PIPEOS_VERSION=$1 CARGO_NET_OFFLINE=true CARGO_TARGET_DIR=$PWD/target/versions \
-        cargo build --locked --release --target "$target" -p pipeosd >/dev/null 2>&1
-    cp "$PWD/target/versions/$target/release/pipeosd" "$t/pipeosd-$1"
+    # one check at a time, until its copy is taken: they share the folder
+    (
+        flock 8
+        PIPEOS_VERSION=$1 CARGO_NET_OFFLINE=true CARGO_TARGET_DIR=$PWD/target/versions \
+            cargo build --locked --release --target "$target" -p pipeosd >/dev/null 2>&1
+        cp "$PWD/target/versions/$target/release/pipeosd" "$t/pipeosd-$1"
+    ) 8>"$PWD/target/versions.lock"
 }
 stop() { kill "$pid" 2>/dev/null || true; wait "$pid" 2>/dev/null || true; pid=; }
 
