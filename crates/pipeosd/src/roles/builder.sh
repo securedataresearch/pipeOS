@@ -149,6 +149,7 @@ Write the code and tests for it, and run them. Do not push, and do not open a pu
 }
 
 pass() {
+    say_what_has_no_mark
     open=$(open_pieces) || return 0
     # one that is offered, passed and waiting for a person to merge it, or
     # that could not be done, holds the rest of its own request and no other

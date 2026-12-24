@@ -43,6 +43,11 @@ try_it() {
     else
         base=$(git symbolic-ref --short -q refs/remotes/origin/HEAD) || return
     fi
+    # a person merged it before it was tried, and nothing was added since
+    if person_merges "$detail" && git merge-base --is-ancestor "origin/$branch" "$base" 2>/dev/null; then
+        printf 'merged %s\n\nIt is in already, all of it, so I did not try it.\n' "$url" | reply "$id" && say "in already: $title"
+        return
+    fi
     git checkout -q -f -B trying "origin/$branch" && git clean -qfd || {
         say "the branch $branch is not in $repository"
         return
@@ -113,6 +118,11 @@ pass() {
         detail=$(thread "${one%:*}") || return 0
         case "$(state_of "$detail")" in
         offered)
+            # one that names another box is that one's, whoever asked it
+            case $(tester_named "$detail") in
+            '' | "$BOX") ;;
+            *) continue ;;
+            esac
             time_for_a_piece
             try_it "${one%:*}" "$detail"
             ;;

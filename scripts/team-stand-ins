@@ -27,7 +27,7 @@ if args == ["cohorts"]:
     print(json.dumps({"cohorts": [{"id": 7, "name": "team", "owner": "sam", "members": 4, "mine": False}]}))
 elif args[:3] == ["cohorts", "board", "7"] and len(args) == 3:
     rows = [dict(load(n)["thread"], reply_count=len(load(n)["replies"])) for n in ids()]
-    print(json.dumps({"threads": [{k: r[k] for k in ("id", "subject", "reply_count", "nick")} for r in rows]}))
+    print(json.dumps({"threads": [{k: r[k] for k in ("id", "subject", "text", "reply_count", "nick")} for r in rows]}))
 elif args[:4] == ["cohorts", "board", "7", "thread"]:
     print(json.dumps(load(int(args[4]))))
 elif args[:4] == ["cohorts", "board", "7", "post"]:
