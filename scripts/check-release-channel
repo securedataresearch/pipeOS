@@ -29,8 +29,9 @@ pipeos-usb.img.xz'
 # scan DIR: print one line per finding, nothing when clean
 scan() {
     ( cd "$1"
-      find . -type f ! -path './.git/*' ! -path './vendor/*' ! -path './docs/*' \
-             ! -path './target/*' ! -path "./$self" ! -name '*.md' | sort |
+      # not walked into: the other checks make and remove files in target/
+      find . \( -path ./.git -o -path ./vendor -o -path ./docs -o -path ./target \) -prune \
+             -o -type f ! -path "./$self" ! -name '*.md' -print | sort |
       while read -r f; do
           # one logical line per command: join lines that end in a backslash
           awk -v f="${f#./}" '

@@ -68,6 +68,16 @@ def pull(number):
                            "state,baseRefName,headRefName,headRefOid,url,title,commits"))
 
 
+def merges_at_github(number, head=None):
+    """What GitHub says once it has worked it out, which takes it a moment."""
+    for _ in range(30):
+        time.sleep(3)
+        one = json.loads(said("gh", "pr", "view", number, "-R", REPOSITORY, "--json", "mergeable,headRefOid"))
+        if one["mergeable"] != "UNKNOWN" and head in (None, one["headRefOid"]):
+            return one["mergeable"] == "MERGEABLE"
+    no(f"GitHub does not say whether {number} can be merged")
+
+
 def verdict(one):
     """The board's thread of a team's piece, once it passed as it is now."""
     piece = re.fullmatch(r"piece-(\d+)", one["headRefName"])
@@ -122,7 +132,18 @@ def merge(numbers, repair):
             no(f"{one['url']} changed while the checks ran: nothing is merged")
         verdict(one)
     for n, one in pulls.items():
-        said("gh", "pr", "merge", n, "-R", REPOSITORY, "--merge", "--match-head-commit", one["headRefOid"])
+        head = one["headRefOid"]
+        if not merges_at_github(n):
+            # they joined here; GitHub cannot do it once an earlier one is in
+            # that this one holds too. next goes into its branch first
+            said("git", "fetch", "-q", "origin", "next")
+            said("git", "checkout", "-q", "--detach", head, where=joined)
+            said("git", "merge", "-q", "--no-ff", "-m", "Merge next into this branch", "origin/next", where=joined)
+            said("git", "push", "-q", "origin", f"HEAD:refs/heads/{one['headRefName']}", where=joined)
+            head = said("git", "rev-parse", "HEAD", where=joined)
+            if not merges_at_github(n, head):
+                no(f"GitHub cannot merge {one['url']}; what was merged before it is in")
+        said("gh", "pr", "merge", n, "-R", REPOSITORY, "--merge", "--match-head-commit", head)
         print(f"merged {one['url']}  {one['title']}", flush=True)
     said("git", "fetch", "-q", "origin", "next")
     if said("git", "rev-parse", "origin/next^{tree}") != tree:

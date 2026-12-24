@@ -1,13 +1,13 @@
 # What a cluster is
 
-Status: **draft for review** (issue #400, with #428, #430, #359). Built so
-far: sections 3, 4 and 7, the one click of section 5, and from section 6 the
-member list, the version, the health verdict, the count, and the jobs,
-waiting reviews, notices and file names, each as much as a person's role
-allows. The rules are in
-`crates/cluster`, the keys and the list are kept by `pipeosd`
-(`membership.rs`), and what goes over the network is in
-`crates/pipeos/src/boxes`. `scripts/check-cluster`,
+Status: **accepted** on 2026-12-24 (#359; before that #400, #428 and #430).
+After W27 come the short code of section 5, and clearing the records of
+removed boxes (#551). Built: sections 3, 4 and 7, the one click of section 5,
+and from section 6 the member list, the version, the health verdict, the
+count, and the jobs, waiting reviews, notices and file names, each as much as
+a person's role allows. The rules are in `crates/cluster`, the keys and the
+list are kept by `pipeosd` (`membership.rs`), and what goes over the network
+is in `crates/pipeos/src/boxes`. `scripts/check-cluster`,
 `scripts/check-cluster-work` and `scripts/check-cluster-back` run such boxes.
 `scripts/check-cluster-mixed` updates a cluster from the version released
 last, a box at a time: what boxes say to each other has to be understood by
@@ -316,7 +316,7 @@ The last two are held by the firewall and `sshd_config`.
 - A box that has not joined never answers `pipeos.local` while a cluster on
   the same network does.
 - **The target is under one minute** from the holder going down to the name
-  answering again from another box. How long a phone or laptop keeps the old
+  answering again from another box. How long a laptop keeps the old
   address is outside the box's control and is to be measured with real
   devices; the timeouts are set from that measurement.
 
@@ -440,7 +440,7 @@ Sam accepted these for now; any of them can be overturned in review.
 Sam, by answering questions.
 
 1. **The takeover mechanism in section 7 is accepted**, with a target of
-   under one minute, to be measured with real phones and laptops (#428).
+   under one minute, to be measured with a real laptop (#159).
 2. **Members sign each other's certificate for `pipeos.local`** (section 8,
    #430). Not chosen: one trust file listing every member's authority, and a
    key for the name copied to every member.

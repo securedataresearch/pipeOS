@@ -16,7 +16,7 @@ Viewer, a Reviewer and an Owner. Each has the tasks that role can do.
       from a computer in the room.
 - [ ] A list of who comes, with a role for each. Two of them are Owners: a box
       has two at most.
-- [ ] Each person has their own computer or phone, on the same network.
+- [ ] Each person has their own computer, on the same network.
 - [ ] A USB drive of 8 GB or more with nothing on it that anyone wants: it is
       erased.
 - [ ] One harmless file, at most 32 MB, on the Reviewer's computer.

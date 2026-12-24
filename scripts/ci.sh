@@ -157,6 +157,7 @@ record() {
 
 ran=0
 failed=0
+broken=''
 skipped=0
 began=$(date +%s)
 # The checks are run side by side where there are processors for it: each
@@ -177,7 +178,12 @@ tell() {
     else
         how=FAILED; failed=$((failed + 1))
     fi
-    echo "-- $1: $took s"
+    if [ "$how" = passed ]; then
+        echo "-- $1: $took s"
+    else
+        echo "-- $1: $took s, FAILED"
+        broken="$broken $1"
+    fi
     echo "| \`$1\` | $took | $how |" >> "$times"
 }
 for c in scripts/check-*; do
@@ -228,5 +234,6 @@ if [ "$together" = yes ]; then
     done
 fi
 
+[ -z "$broken" ] || echo "failed:$broken"
 echo "$ran checks run, $failed failed, $skipped skipped, in $(($(date +%s) - began)) s"
 [ "$failed" -eq 0 ]

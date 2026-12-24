@@ -599,12 +599,12 @@ post sam /cluster/team >/dev/null
 post sam /secrets/remote --data-urlencode 'key=ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIBvV6wZ5dYQ3mX7QkqkqkqkqkqkqkqkqkqkqkqkqkqkqkQ a' >/dev/null
 get sam /cluster >/dev/null
 short=$(sed -n 's/.*name="below" value="\([0-9]*\)">A short try.*/\1/p' "$t/page")
-other=$(sed -n 's/.*<option value="\([0-9a-f]*\)">box-3<.*/\1/p' "$t/page" | head -n 1)
+taken_out=$(sed -n 's/.*<option value="\([0-9a-f]*\)">box-3<.*/\1/p' "$t/page" | head -n 1)
 post sam /cluster/count -d "below=$short" >/dev/null
 get sam /cluster >/dev/null
 post sam /cluster/count/stop >/dev/null
 for path in / /users /secrets /leaving /files /updates /updates/back-everywhere /cluster/now; do get sam "$path" >/dev/null; done
-post sam /cluster/remove -d "id=$other" >/dev/null
+post sam /cluster/remove -d "id=$taken_out" >/dev/null
 get sam /cluster/removed >/dev/null
 # whatever in the table was not shown yet is asked for now; what is a file is
 # no page
