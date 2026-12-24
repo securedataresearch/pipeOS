@@ -21,6 +21,13 @@ use std::time::Duration;
 
 use crate::boxes::Boxes;
 
+/// What the Cluster page says above a measurement that runs, how the one line
+/// of a result begins, and its word for the published answer. The command
+/// that reads that page looks for these three (`commands::pages::measure`).
+pub const HEADING: &str = "Measuring";
+pub const BEGINS: &str = "pipeOS record gaps, ";
+pub const RIGHT: &str = "right";
+
 /// How many may ask at once. One more is not answered.
 const AT_ONCE: usize = 4;
 

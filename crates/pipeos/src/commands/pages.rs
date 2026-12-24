@@ -10,6 +10,7 @@ use std::time::Duration;
 use door::{Request, Response};
 
 use super::Done;
+use crate::measure::{BEGINS, HEADING, RIGHT};
 
 /// How long a button may take: fetching the assistant is the slowest.
 const LONGEST: Duration = Duration::from_secs(1800);
@@ -110,16 +111,16 @@ fn measuring(page: &str) -> (Option<String>, Option<&str>) {
     let mut lines = page.lines();
     let running = lines
         .by_ref()
-        .position(|line| line == "Measuring")
+        .position(|line| line == HEADING)
         .and_then(|_| Some(format!("{}: {}", lines.next()?, lines.next()?)));
-    let result = page.lines().find(|line| line.starts_with("pipeOS record gaps, "));
+    let result = page.lines().find(|line| line.starts_with(BEGINS));
     (running, result)
 }
 
 /// Whether a result's line says the answer was the published one. It is not
 /// always the line's last word: a box that had other work says so after it.
 fn is_right(line: &str) -> bool {
-    line.split(", ").any(|part| part == "right")
+    line.split(", ").any(|part| part == RIGHT)
 }
 
 /// The form as a browser sends it. A value of `-` is what was piped in.

@@ -117,7 +117,8 @@ pub fn answer(request: &Request, state: State) -> Result<Response, String> {
             certificates::take(&cluster.0, authority.clone(), false)?;
         }
         Request::Join { members, authority } => cluster.join(members, authority)?,
-        _ => {}
+        Request::Cluster {} => {}
+        _ => return Err("that is not a request about the cluster".into()),
     }
     cluster.now()
 }
