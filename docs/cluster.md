@@ -9,6 +9,9 @@ allows. The rules are in
 (`membership.rs`), and what goes over the network is in
 `crates/pipeos/src/boxes`. `scripts/check-cluster`,
 `scripts/check-cluster-work` and `scripts/check-cluster-back` run such boxes.
+`scripts/check-cluster-mixed` updates a cluster from the version released
+last, a box at a time: what boxes say to each other has to be understood by
+that version too.
 
 ## 1. In one paragraph
 
