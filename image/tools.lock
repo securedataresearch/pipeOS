@@ -1,7 +1,7 @@
 # Written by scripts/lock-packages from image/tools. Do not edit by hand.
 # Every package the release build runs on the build machine: SHA-256, then where it is fetched from.
 abbfe6ee4a2b2d19a3a7c140c253015deed098d9731a0326db6465740d747846  https://dl-cdn.alpinelinux.org/alpine/v3.24/community/x86_64/ovmf-0.0.202605-r0.apk
-738b11065040b457ec675c3fdcbf0769dd1fd1ca783babbbe804da0f50e6e72d  https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/apk-tools-3.0.14-r0.apk
+3619692824e3496ad65ac5b3a2032e686d96a5442d0f680b7ab298e0710ff4a4  https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/apk-tools-3.0.15-r0.apk
 15682887459d216585feb438bbfb7ec63e1f33e77c453f44637d2d9d8c35977d  https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/binutils-2.45.1-r1.apk
 a3b1ce37f7196f6996a01815b530cbabbef2240880d453302b5a6e5bc9f24dc2  https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/busybox-1.37.0-r35.apk
 be137b9cc3e728ce2535d1f32eaeb7700865e7595562c61a2962913e21bf7b6e  https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/busybox-binsh-1.37.0-r35.apk
@@ -21,7 +21,7 @@ f3d7abb78544ccd0d59abacb80464145e1d5630243392dd5d0d5bd976867a93e  https://dl-cdn
 8ea87ae02fa3b72acc841959d8e1d4b6f376f593da68b8fd877d07d87bd2cc67  https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/kmod-34.2-r1.apk
 d6504eb204a47a35e1dd5eaa1018301b2dc0b1809f84d88fab2fdbadfc9c3c73  https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/kmod-libs-34.2-r1.apk
 f7ae234208dc65f1d27e5a2976909fe4039096adfbd7d725b4e0daba7ef31d2d  https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/lddtree-1.27-r0.apk
-17123fc5c1314a8071644e5bb3a2a13b6a5002f615fd9776963a5f78721cd1cc  https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/libapk-3.0.14-r0.apk
+35e03a8e9f1e27679251efd7b43bd3256adc3cd930d778fbf87a440e39da23ae  https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/libapk-3.0.15-r0.apk
 c5ec550c73dd7b4e81e206fdff3cf4c46b0ae1b29fec1db5cd4e12d88416abbf  https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/libatomic-15.2.0-r5.apk
 2512c2bff496ac2b8561a3c814d21d35ce10cda579b3d410f9f96da93a5aaac1  https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/libblkid-2.42.3-r1.apk
 4723d0fb8e286dc6adb54dd3cdaedcd8db54260f75ee778a5acb4c16922c0f52  https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/libcom_err-1.47.4-r0.apk
