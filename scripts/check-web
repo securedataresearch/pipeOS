@@ -62,6 +62,33 @@ post() { jar_=$1 path_=$2; shift 2; get "$jar_" "$path_" -H "Origin: $site" -X P
 start "$(id -u)"
 open_web
 
+# ---- a save that saves (#419): a new box, before it has an Owner. The clock is
+# not here: it is kept by the machine, not on the data volume
+on_the_volume() { find "$t/data" -type f -exec cksum {} + | LC_ALL=C sort -k 3; }
+printf '#!/bin/sh\ntrue\n' > "$t/early.sh"
+echo 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIBvV6wZ5dYQ3mX7QkqkqkqkqkqkqkqkqkqkqkqkqkqkqkQ a' > "$t/early.pub"
+wrong=''
+ask name early; [ "$rc" = 0 ] || wrong="name: $out;"
+ask name; [ "$out" = early ] || wrong="$wrong the name was not kept: $out;"
+on_the_volume > "$t/before"
+: > "$t/mounts"
+for command in 'name late' "new-job late $t/early.sh" "set-job early $t/early.sh" 'schedule early mon 09:00 UTC' \
+    'remove-job early' 'egress early a.example' 'egress-lan early allow' 'egress-tls12 early allow' \
+    'allow early a.example' 'role builder' 'remote on '"$t/early.pub" 'remote off' 'lab-box on' \
+    'assistant off' 'board off' 'tools off' write-out; do
+    # shellcheck disable=SC2086  # a command and its words
+    ask $command
+    { [ "$rc" != 0 ] && case $out in *'not mounted'*) true ;; *) false ;; esac; } || wrong="$wrong $command: $rc $out;"
+done
+for path in /setup/name /setup/you /setup/back; do
+    got=$(post none "$path" -d 'name=late&password=four+ordinary+words&drive=none&code=none')
+    { [ "$got" = 503 ] && grep -q 'The box could not do that just now' "$t/page"; } || wrong="$wrong $path: $got;"
+done
+mounted rw
+on_the_volume | cmp -s - "$t/before" || wrong="$wrong something was written while the volume was not mounted;"
+[ -z "$wrong" ] && r=ok || { r=no; echo "$wrong"; }
+row "before a box is set up, what it is asked to save is kept, or refused in words" "$r"
+
 # ---- setup, and the recovery code
 # the pages of setup, while the box has no Owner to send them elsewhere
 for path in /setup /setup/you /setup/back; do get none "$path" >/dev/null; done
