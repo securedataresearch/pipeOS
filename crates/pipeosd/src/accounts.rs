@@ -280,9 +280,9 @@ impl Accounts {
         Ok((accounts, saved.recovered, saved.code_kept))
     }
 
-    /// Makes the first account on an unclaimed box, its Owner's. Returns the
-    /// recovery code.
-    pub fn first_owner(&self, name: &str, password: &Secret) -> Result<Secret, String> {
+    /// Makes the first account on an unclaimed box, its Owner's, with `code`
+    /// as its recovery code.
+    pub fn first_owner(&self, name: &str, password: &Secret, code: &Secret) -> Result<(), String> {
         let account = new_account(name, Role::Owner, password)?;
         self.change(|saved| {
             if !saved.accounts.is_empty() {
@@ -291,7 +291,7 @@ impl Accounts {
             let name = account.name.clone();
             saved.accounts.push(account);
             saved.changed(&name)?;
-            new_code(saved)
+            take_code(saved, code)
         })
     }
 
@@ -360,13 +360,13 @@ impl Accounts {
         Ok(())
     }
 
-    /// Makes a new recovery code. The old one is worth nothing from then on.
-    pub fn new_recovery_code(&self) -> Result<Secret, String> {
+    /// Takes a new recovery code. The old one is worth nothing from then on.
+    pub fn change_recovery_code(&self, code: &Secret) -> Result<(), String> {
         self.change(|saved| {
             if saved.accounts.is_empty() {
                 return Err("this box has no Owner yet".into());
             }
-            new_code(saved)
+            take_code(saved, code)
         })
     }
 
@@ -615,17 +615,25 @@ const CODE_WORDS: usize = 24;
 /// Twenty-four words, 264 random bits: the code opens what somebody may
 /// hold in their hands and guess at with machines of their own, so it is as
 /// strong as the key it stands for (`docs/core.md` section 9).
-fn new_code(saved: &mut Saved) -> Result<Secret, String> {
+pub fn new_code() -> Result<Secret, String> {
     let words: Vec<&str> = WORDS.lines().collect();
     let mut code = Vec::new();
     for _ in 0..CODE_WORDS {
         let word = password::below(u32::try_from(words.len()).unwrap_or(0)).map_err(|e| e.to_string())?;
         code.push(words.get(word as usize).copied().unwrap_or_default());
     }
-    let code = code.join(" ");
+    Ok(Secret::new(code.join(" ")))
+}
+
+fn take_code(saved: &mut Saved, code: &Secret) -> Result<(), String> {
     saved.code_kept = false;
-    saved.recovery = password::keep(&code).map_err(|e| e.to_string())?;
-    Ok(Secret::new(code))
+    saved.recovery = password::keep(code.text()).map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+/// Whether a code, as it was made, is of the long kind.
+pub(crate) fn is_strong(code: &str) -> bool {
+    code.split(' ').count() == CODE_WORDS
 }
 
 /// A code as it was made, from one typed off paper: capitals, the numbers
@@ -687,8 +695,14 @@ mod tests {
             accounts.add("Ben", Role::Viewer, &secret(GOOD)).is_err(),
             "before there is an Owner"
         );
-        accounts.first_owner("Sam", &secret(GOOD)).unwrap();
-        assert!(accounts.first_owner("Eve", &secret(GOOD)).is_err());
+        accounts
+            .first_owner("Sam", &secret(GOOD), &new_code().unwrap())
+            .unwrap();
+        assert!(
+            accounts
+                .first_owner("Eve", &secret(GOOD), &new_code().unwrap())
+                .is_err()
+        );
         assert_eq!(
             accounts.sign_in(" sam ", &secret(GOOD), None).unwrap().role,
             Role::Owner
@@ -742,7 +756,9 @@ mod tests {
 
         // through the door: a right password is not looked at during the wait
         let accounts = unclaimed("waits");
-        accounts.first_owner("Sam", &secret(GOOD)).unwrap();
+        accounts
+            .first_owner("Sam", &secret(GOOD), &new_code().unwrap())
+            .unwrap();
         let eve = Some(IpAddr::from([10, 0, 0, 9]));
         for _ in 0..6 {
             accounts.sign_in("Sam", &secret("four ordinary word"), eve).unwrap_err();
@@ -761,7 +777,8 @@ mod tests {
     #[test]
     fn the_code_gives_an_owner_a_new_password_and_a_new_code_ends_the_old() {
         let accounts = unclaimed("code");
-        let code = accounts.first_owner("Sam", &secret(GOOD)).unwrap();
+        let code = new_code().unwrap();
+        accounts.first_owner("Sam", &secret(GOOD), &code).unwrap();
         accounts.add("Ben", Role::Viewer, &secret(GOOD)).unwrap();
         let typed = secret(&code.text().to_uppercase().replace(' ', "  \n").replace('-', " "));
         assert!(
@@ -772,14 +789,16 @@ mod tests {
         assert!(accounts.sign_in("Sam", &secret(GOOD), None).is_err());
         accounts.sign_in("Sam", &secret("another good one"), None).unwrap();
         assert_eq!(accounts.list().unwrap().1.len(), 1, "its use is written down");
-        accounts.new_recovery_code().unwrap();
+        accounts.change_recovery_code(&new_code().unwrap()).unwrap();
         assert!(accounts.recover(&code, "Sam", &secret(GOOD)).is_err());
     }
 
     #[test]
     fn there_is_always_an_owner_and_never_a_third() {
         let accounts = unclaimed("owners");
-        accounts.first_owner("Sam", &secret(GOOD)).unwrap();
+        accounts
+            .first_owner("Sam", &secret(GOOD), &new_code().unwrap())
+            .unwrap();
         assert!(accounts.remove("Sam").is_err());
         assert!(accounts.set_role("Sam", Role::Viewer).is_err());
         accounts.add("Ben", Role::Owner, &secret(GOOD)).unwrap();
@@ -803,7 +822,8 @@ mod tests {
     #[test]
     fn what_is_saved_holds_no_password_and_no_code() {
         let accounts = unclaimed("saved");
-        let code = accounts.first_owner("Sam", &secret(GOOD)).unwrap();
+        let code = new_code().unwrap();
+        accounts.first_owner("Sam", &secret(GOOD), &code).unwrap();
         let before = accounts.list().unwrap().0[0].change;
         accounts.set_password("Sam", &secret(GOOD)).unwrap();
         assert!(accounts.list().unwrap().0[0].change > before);
@@ -822,7 +842,7 @@ mod tests {
         starts.sort_unstable();
         starts.dedup();
         assert_eq!(starts.len(), 2048);
-        let code = new_code(&mut Saved::default()).unwrap();
+        let code = new_code().unwrap();
         let words: Vec<&str> = code.text().split(' ').collect();
         let numbered: Vec<String> = (1..).zip(&words).map(|(n, word)| format!("{n}. {word}")).collect();
         assert_eq!(as_made(&numbered.join("\n")).unwrap(), code.text());

@@ -51,7 +51,7 @@ GPT, four partitions (`scripts/make-stick` makes it):
 | 1 | `PIPEOS-BOOT` | FAT32 | 64 MB | GRUB, its menu, its saved settings | install; one small write per update and per go-back |
 | 2 | `PIPEOS-A` | none (the image itself) | 3 GB | system slot A | install, and when A is the idle slot of an update |
 | 3 | `PIPEOS-B` | none (the image itself) | 3 GB | system slot B | when B is the idle slot of an update |
-| 4 | `PIPEOS-DATA` | ext4 | the rest | data, saved state, backups' working copies | all the time |
+| 4 | `PIPEOS-DATA` | ext4 in an encrypted volume (LUKS2) | the rest | data, saved state, backups' working copies | all the time |
 
 - **The data partition has a name today's sticks do not carry** (Sam,
   2026-12-11, #455). `PIPEOS-DATA` is the proposed name, to match the other
@@ -551,12 +551,14 @@ To be measured on an M920q (#404; needs Sam's hands; the steps are in
       of GRUB's settings.
 - [ ] How long start-up and an update take from the sticks actually used, and
       the sizes of those sticks.
-- [ ] That the TPM is switched on in each box, and whether it is set to the
-      discrete chip or to Intel PTT ("Security Chip" in the firmware
-      settings).
-- [ ] That a stick-started system can seal a key to the TPM and unseal it
-      after a restart, and what happens to the seal when the stick moves to
-      another M920q (`docs/core.md`, section 8).
+- [x] That the TPM is switched on in each box, and which kind it is. It is,
+      in all four, and it is a chip of its own: TPM 2.0 made by Infineon
+      (`IFX`), which seals with AES-128 and not AES-256. (2026-12-24, by
+      `pipeos hardware` of 2026.12.8.)
+- [x] That a stick-started system can seal a value to the TPM and open it
+      after a restart. Shown on one of them (2026-12-24, box-4, two restarts
+      apart). What becomes of a stick in another M920q is shown in virtual
+      machines only (`scripts/check-start`).
 - [ ] The firmware settings to record on each box while it is open: Secure
       Boot on or off, "after power loss" set to power on, whether a "boot
       once" choice exists, and the firmware version.

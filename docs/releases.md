@@ -136,7 +136,7 @@ bring many services and start none of them.
 - `image/system/` holds the system's own files, each where it lies in the
   image. Today that is one service.
 - Devices first: `devfs` and `mdev`.
-- **`pipeos-data` mounts the data volume at `/data`**: partition 4 of the
+- **`pipeos-data` opens the encrypted data volume and mounts it at `/data`**: partition 4 of the
   disk whose partition 1 has the ID in `pipeos.disk=`, the same way the
   start-up image found the slot. It never looks at a name or a label (#455).
   It prints one line (`pipeos-data: disk <ID> partition 4 (/dev/sda4)

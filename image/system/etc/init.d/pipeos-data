@@ -87,16 +87,34 @@ start() {
 	# the security chip (TPM), in the firmware or beside it (#439): a box
 	# that has none, or has it switched off, starts all the same
 	modprobe -a tpm_crb tpm_tis 2>/dev/null
+	modprobe -a dm-mod dm-crypt 2>/dev/null
+	mkdir -p /run/pipeos
+	# what is mounted is the volume inside, once it is open; a new stick's
+	# is made here (crates/pipeosd/src/volume.rs). Without an answer the
+	# partition is tried as it is, and a volume that is not one says so
+	part=${device##*/}
+	whole=$(basename "$(dirname "$(readlink -f "/sys/class/block/$part")")")
+	inside=$(/usr/sbin/pipeosd open-volume "$device" "/dev/$whole" 2>/dev/console) || inside=$device
+	if [ "$inside" = memory ]; then
+		# the box starts, says on its page what is the matter, and keeps
+		# nothing
+		say "the data volume is not open; what is kept until it is, is in memory"
+		mkdir -p /data
+		mount -t tmpfs -o nodev,nosuid,mode=0755,size=64m data /data
+		eend $?
+		return
+	fi
 	mkdir -p /data
-	if ! mount -t ext4 -o nodev,nosuid,noatime "$device" /data; then
+	if ! mount -t ext4 -o nodev,nosuid,noatime "$inside" /data; then
 		say "not mounted: partition 4 of the disk $disk ($device) is not a data volume"
 		eend 1
 		return 1
 	fi
 	say "disk $disk partition 4 ($device) mounted at /data"
+	[ "$inside" = "$device" ] || say "the data volume is encrypted"
 	# the file system up to the end of its partition; nothing, when it is
 	before=$(df -k /data | awk 'NR==2 {print $2}')
-	if resize2fs "$device" >/dev/null 2>&1; then
+	if resize2fs "$inside" >/dev/null 2>&1; then
 		after=$(df -k /data | awk 'NR==2 {print $2}')
 		[ "$after" = "$before" ] || say "the data volume grew from $((before / 1024)) MB to $((after / 1024)) MB"
 	else
@@ -108,5 +126,7 @@ start() {
 stop() {
 	ebegin "Unmounting the data volume"
 	umount /data
-	eend $?
+	stopped=$?
+	[ ! -e /dev/mapper/pipeos-data ] || cryptsetup close pipeos-data
+	eend $stopped
 }

@@ -62,6 +62,30 @@ pub fn in_the_office(site: &str) -> bool {
     rest == "local" || rest.ends_with(".local") || !rest.contains('.')
 }
 
+/// How a box found its data volume when it started (#439).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum VolumeState {
+    /// Encrypted, and this machine's security chip opened it.
+    Encrypted,
+    /// Not encrypted: the stick is from before volumes were.
+    Plain,
+    /// Encrypted, and this machine's chip does not open it: the stick is
+    /// from another machine, or the chip was cleared.
+    Locked,
+    /// New, and not made: the machine has no security chip that works.
+    NoChip,
+}
+
+impl VolumeState {
+    /// Whether the box is without its data volume, so that nothing it is
+    /// given would be kept: it waits for a person, and for nothing else.
+    #[must_use]
+    pub fn is_shut(self) -> bool {
+        matches!(self, Self::Locked | Self::NoChip)
+    }
+}
+
 /// A password or a recovery code on its way through the door. It is not shown
 /// where a request or an answer is printed for a log.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -940,6 +964,14 @@ pub enum Request {
     },
     /// Make a new recovery code, and end the old one.
     NewRecoveryCode {},
+    /// What became of the encrypted data volume at this start (#439).
+    Volume {},
+    /// Open the data volume of a stick that came from another machine, by
+    /// its box's recovery code, and restart.
+    OpenVolume {
+        /// The code typed.
+        code: Secret,
+    },
     /// An Owner has the recovery code on paper.
     RecoveryCodeKept {},
     /// Add an account.
@@ -1143,6 +1175,16 @@ pub enum Response {
     },
     /// The answer to [`Request::BackUp`]: it is on the drive, whole.
     BackedUp {},
+    /// The answer to [`Request::Volume`].
+    Volume {
+        /// How it was found; `None` where nobody looked, as in the installer.
+        state: Option<VolumeState>,
+        /// Whether the recovery code opens it.
+        code: bool,
+    },
+    /// The answer to [`Request::OpenVolume`]: it opens here from now on, and
+    /// the box restarts.
+    VolumeOpened {},
     /// The answer to [`Request::BringBack`]: the box is as it was, and
     /// restarts.
     BroughtBack {

@@ -29,7 +29,15 @@ use super::{Web, pages};
 const WHO: &str = "whoever manages the box";
 
 /// What is a person's, by how its path begins.
-const A_PERSONS: [&str; 6] = ["/setup", "/sign-", "/recover", "/me", "/users", "/recovery-code"];
+const A_PERSONS: [&str; 7] = [
+    "/setup",
+    "/volume",
+    "/sign-",
+    "/recover",
+    "/me",
+    "/users",
+    "/recovery-code",
+];
 
 /// How long one question may take to arrive, and its answer to go.
 const EACH: Duration = Duration::from_secs(30);

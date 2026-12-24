@@ -4,10 +4,10 @@
 use door::{Account, BackupRun, BlankStick, Request, Response, Secret};
 
 use super::Web;
-use super::html::{alone, esc, field, group, icon, page_link, problem, row};
+use super::html::{alone, esc, group, icon, page_link, problem, row};
 use super::http::{Answer, Asked};
 use super::jobs::size;
-use super::pages::{form, hero, moment};
+use super::pages::{code_field, form, hero, moment};
 use crate::asks::NOT_AN_ANSWER;
 
 /// What a drive is called for people.
@@ -111,13 +111,7 @@ impl Web {
         if rows.is_empty() {
             rows = row(&icon("down", ""), "No drive is plugged in", NO_DRIVE, "");
         }
-        let code = field(
-            "Recovery code",
-            "code",
-            "text",
-            "",
-            r#"autocomplete="off" autocapitalize="none" spellcheck="false" required"#,
-        );
+        let code = code_field("required");
         let inside = problem(why)
             + &group("The drive with the backup", &rows, "")
             + &group(
