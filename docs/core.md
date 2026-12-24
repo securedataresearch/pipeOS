@@ -313,12 +313,13 @@ Sam, by answering questions.
    - **There is no second way of sealing.** On a box whose TPM is off or
      missing, setup stops and shows how to turn it on in the firmware
      settings. (This replaces the fallback proposed earlier the same day.)
-   - The TPM is on in the firmware of all four boxes (read 2026-12-24).
-     That it seals and opens across a restart is tried at every start, by
-     `crates/pipeosd/src/chip.rs`, and told by `pipeos hardware`: a value it
-     closed at one start is opened at the next. Shown in a virtual machine
-     (`scripts/check-start`); what the four boxes say goes in
-     `docs/boot-and-update.md`, section 10.
+   - The TPM is on in the firmware of all four boxes (read 2026-12-24). They
+     are Infineon chips, which seal with AES-128 and not AES-256.
+   - **Being tried on them: the chip works a secret out, and nothing sealed is
+     kept.** It answers a random question with HMAC-SHA-256 under a key that
+     never leaves it, 256 bits. A box asks its chip the same at every start
+     (`crates/pipeosd/src/chip.rs`), `pipeos hardware` says whether the answer
+     was the same, and nothing rests on it yet.
 6. **Add-ons** (#444), which shape what the core must leave room for:
    - An add-on is one signed, read-only bundle on the data volume, with its
      own data folder. No containers, and no system packages.
