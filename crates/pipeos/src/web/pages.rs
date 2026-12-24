@@ -194,6 +194,7 @@ impl Web {
             }
             ("GET", "/backup", Some(who)) => self.backup(who, ""),
             ("POST", "/backup/now", Some(who)) => self.back_up(who, asked.typed("drive")),
+            ("POST", "/backup/time", Some(who)) => self.set_backup_time(who, asked),
             ("GET", "/leaving", Some(who)) => self.leaving(who),
             ("GET", "/updates", Some(who)) => self.updates(who, ""),
             ("GET", "/updates/back", Some(who)) => self.before_going_back(who),
@@ -573,13 +574,9 @@ impl Web {
             );
         }
         let mut no_backup = false;
-        if let Ok((
-            _,
-            Some(door::BackupRun {
-                at, problem: Some(why), ..
-            }),
-            _,
-        )) = self.backups()
+        if let Ok(Some(door::BackupRun {
+            at, problem: Some(why), ..
+        })) = self.backups().map(|found| found.last)
         {
             no_backup = true;
             let end = if is_owner(who) {

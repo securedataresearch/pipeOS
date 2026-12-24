@@ -886,6 +886,15 @@ pub enum Request {
         /// Which, as [`Request::Backup`] named it.
         drive: String,
     },
+    /// Have the box back itself up each day at this time, from now on.
+    SetBackupTime {
+        /// The hour there, 0 to 23.
+        hour: u8,
+        /// The minute.
+        minute: u8,
+        /// Where: a time zone, such as `Europe/London`.
+        zone: String,
+    },
     /// Whose box the newest backup on a drive is of, and when it was made.
     /// Nothing is changed.
     LookAtBackup {
@@ -1315,7 +1324,12 @@ pub enum Response {
         last: Option<BackupRun>,
         /// The drives one could be made on, perhaps none.
         drives: Vec<BlankStick>,
+        /// The time of day an Owner chose; `None` if none did.
+        #[serde(default)]
+        time: Option<When>,
     },
+    /// The answer to [`Request::SetBackupTime`].
+    BackupTimeSet {},
     /// The answer to [`Request::BackUp`]: it is on the drive, whole.
     BackedUp {},
     /// The answer to [`Request::Volume`].
@@ -1826,6 +1840,11 @@ mod tests {
             Request::RemoveBuildTools {},
             Request::Backup {},
             Request::BackUp { drive: "sdb-9".into() },
+            Request::SetBackupTime {
+                hour: 2,
+                minute: 30,
+                zone: "Europe/London".into(),
+            },
             Request::LookAtBackup {
                 drive: "sdb-9".into(),
                 code: Secret::new("x".into()),

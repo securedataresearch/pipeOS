@@ -102,6 +102,14 @@ pub const LEFT: Part = Part {
     upgrade: |_, content| content,
 };
 
+/// When an Owner chose to have the box backed up each day (`backup.rs`).
+pub const BACKUP_TIME: Part = Part {
+    name: "backup-time",
+    writes: 1,
+    reads: 1..=1,
+    upgrade: |_, content| content,
+};
+
 /// Every part there is. Anything else in the state directory is not saved
 /// state.
 pub const PARTS: &[&Part] = &[
@@ -113,6 +121,7 @@ pub const PARTS: &[&Part] = &[
     &HEARD_JOBS,
     &GIVEN,
     &LEFT,
+    &BACKUP_TIME,
 ];
 
 /// A part as it lies in its file.
