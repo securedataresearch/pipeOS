@@ -24,6 +24,7 @@ mod starting;
 mod stopping;
 mod trust;
 mod updates;
+mod usage;
 mod volume;
 
 use std::collections::BTreeMap;
