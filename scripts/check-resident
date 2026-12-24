@@ -125,7 +125,7 @@ seen=$(draft)
 left=$(web sam '/jobs/draft/file?name=total.txt')
 [ "$early" = no ] && echo "$before" | grep -q 'hours.csv' && echo "$before" | grep -q 'Send to Anthropic' \
     && echo "$leaves" | grep -q 'are sent when an Owner presses Send: what was typed, and hours.csv' \
-    && echo "$seen" | grep -q 'cp &quot;$OFFICE/hours.csv&quot;' && echo "$seen" | grep -q '<pre>added up, key:</pre>' \
+    && echo "$seen" | grep -q 'cp &quot;$OFFICE/hours.csv&quot;' && echo "$seen" | grep -q '<small>added up, key:</small>' \
     && echo "$seen" | grep -q 'It asked for rates.example.org' && [ "$left" = Ada,7.5 ] \
     && echo "$seen" | grep -q 'Add this job' && [ ! -e "$t/data/jobs/total" ] && ! web sam /results | grep -q total.txt \
     && r=ok || { r=no; echo "$early|$left"; echo "$seen" | tail -40; cat "$writes/draft" "$writes/output" 2>/dev/null; tail -5 "$t/run/log"; }

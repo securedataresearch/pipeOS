@@ -6,15 +6,19 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::mpsc;
+use std::time::Duration;
 
 use door::{Account, Draft, Request, Response, Trial};
 
 use super::Web;
 use super::help::Warning;
-use super::html::{esc, group, icon, problem, row, shown, warning_row};
+use super::html::{
+    Look, alert, answers, button, buttons, choice_at_end, field, form, group, hidden, icon, labelled_link, lines_field,
+    link_button, live, page_link, press, printed_row, problem, row, verdict, warning_row,
+};
 use super::http::{Answer, Asked};
 use super::jobs::a_file;
-use super::pages::verdict;
 use crate::asks::NOT_AN_ANSWER;
 use crate::work::names;
 
@@ -25,12 +29,14 @@ const WRITE: &str = "/jobs/write";
 const DRAFT: &str = "/jobs/draft";
 
 /// A button that is a form of its own.
-fn button(to: &str, hidden: &str, class: &str, says: &str) -> String {
-    format!(r#"<form method="post" action="{to}">{hidden}<button class="btn {class}">{says}</button></form>"#)
+fn press_to(to: &str, hidden: &str, look: Look, words: &str) -> String {
+    press(to, "", hidden, &button(look, words))
 }
 
-fn hidden(name: &str, value: &str) -> String {
-    format!(r#"<input type="hidden" name="{name}" value="{}">"#, esc(value))
+/// The way to the draft's page, from a row about it.
+fn open(draft: &Draft) -> String {
+    let label = format!("Open the new job {}", draft.name);
+    labelled_link(Look::Soft, &label, DRAFT, "Open")
 }
 
 /// Where what the trial left is, and the names of it.
@@ -73,7 +79,6 @@ impl Web {
         };
         let mut body = String::new();
         if let Some(draft) = draft {
-            let end = format!(r#"<a class="btn" href="{DRAFT}">Open</a>"#);
             let second = match (draft.sent, draft.done) {
                 (false, _) => "Not sent yet",
                 (true, false) => "The assistant is writing it",
@@ -81,11 +86,11 @@ impl Web {
             };
             body += &group(
                 "From the assistant",
-                &row(&icon("clock", ""), &draft.name, second, &end),
+                &row(&icon("clock", ""), &draft.name, second, &open(&draft)),
                 "",
             );
         }
-        body + &format!(r#"<div class="go"><a class="btn pill" href="{WRITE}">Describe a job in words</a></div>"#)
+        body + &buttons(&link_button(Look::Wide, WRITE, "Describe a job in words"))
     }
 
     pub(super) fn write_form(&self, who: &Account, asked: Option<&Asked>, why: &str) -> Result<Answer, String> {
@@ -95,13 +100,10 @@ impl Web {
         }
         let typed = |field: &str| asked.map_or("", |asked| asked.typed(field));
         let area = |label: &str, name: &str, most: usize| {
-            format!(
-                // the first line end in a text area is not part of what is in it
-                "<li><label class=\"entry\"><span>{label}</span><textarea name=\"{name}\" rows=\"5\" required maxlength=\"{most}\">\n{}</textarea></label></li>",
-                esc(typed(name))
-            )
+            let more = format!(r#"rows="5" required maxlength="{most}""#);
+            lines_field(label, name, &more, typed(name))
         };
-        let name = super::html::field(
+        let name = field(
             "Name",
             "job",
             "text",
@@ -114,12 +116,8 @@ impl Web {
             .iter()
             .map(|name| {
                 let field = format!("file:{name}");
-                let on = if typed(&field).is_empty() { "" } else { " checked" };
-                format!(
-                    r#"<li><label class="row"><span class="text"><b>{}</b></span><input type="checkbox" name="{}"{on}></label></li>"#,
-                    esc(name),
-                    esc(&field)
-                )
+                let on = if typed(&field).is_empty() { "" } else { "checked" };
+                choice_at_end("checkbox", &field, on, name)
             })
             .collect();
         if files.is_empty() {
@@ -132,25 +130,22 @@ impl Web {
         }
         let mut body = problem(why, Warning::JobRefused);
         if let Some(draft) = draft {
-            let end = format!(r#"<a class="btn" href="{DRAFT}">Open</a>"#);
             let second = "Going on from here forgets it";
-            body += &group("", &row(&icon("clock", ""), &draft.name, second, &end), "");
+            body += &group("", &row(&icon("clock", ""), &draft.name, second, &open(&draft)), "");
         }
-        body += &format!(
-            r#"<form method="post" action="{WRITE}" class="form">{}{}{}<div class="go"><button class="btn main pill">Continue</button></div></form>"#,
-            group("The task", &task, ""),
-            group(
+        let inside = group("The task", &task, "")
+            + &group(
                 "The office's files it reads",
                 &files,
                 "The files you tick are sent to Anthropic, which makes Claude, with what you type here. Text files \
-                 only, such as .txt or .csv. Nothing is sent until you have seen their names again."
-            ),
-            group(
+                 only, such as .txt or .csv. Nothing is sent until you have seen their names again.",
+            )
+            + &group(
                 "The result",
                 &area("What should come out?", "wanted", 2000),
-                "The assistant may ask for another site, which you then allow or not."
-            ),
-        );
+                "The assistant may ask for another site, which you then allow or not.",
+            );
+        body += &form(WRITE, &inside, "Continue");
         Ok(Answer::page(200, self.page(who, "/jobs", "Describe a job", &body)))
     }
 
@@ -182,7 +177,7 @@ impl Web {
         let mut body = self.draft_now(&draft)?;
         // while it is worked on, the page asks again by itself
         if draft.working {
-            body = format!(r#"<div class="live" data-live="{DRAFT}/now" aria-live="polite">{body}</div>"#);
+            body = live(&format!("{DRAFT}/now"), &body);
         }
         let title = format!("A new job: {}", draft.name);
         let body = problem(why, Warning::JobRefused) + &body;
@@ -200,8 +195,8 @@ impl Web {
 
     fn draft_now(&self, draft: &Draft) -> Result<String, String> {
         let id = hidden("id", &draft.id.to_string());
-        let no = button("/jobs/draft/drop", "", "", "Do not");
-        let answers = |yes: String| format!(r#"<div class="answers">{no}{yes}</div>"#);
+        let no = press_to("/jobs/draft/drop", "", Look::Soft, "Do not");
+        let asked_with = |yes: String| answers(&format!("{no}{yes}"));
         if draft.working {
             return Ok(verdict(
                 &icon("clock", "big"),
@@ -215,13 +210,13 @@ impl Web {
             } else {
                 "Sent to Anthropic when you press the button"
             };
-            let send = button("/jobs/draft/send", &id, "main", "Send to Anthropic");
+            let send = press_to("/jobs/draft/send", &id, Look::Main, "Send to Anthropic");
             return Ok(group(
                 title,
                 &sent(draft),
                 "The assistant may ask for another site, which you then allow or not. It is given nothing else: no \
                  password or key, no other job, no accounts.",
-            ) + &answers(send));
+            ) + &asked_with(send));
         }
         let mut body = String::new();
         if let Some(why) = &draft.problem {
@@ -239,7 +234,13 @@ impl Web {
             body += &group("", &said, "");
         }
         if !draft.script.is_empty() {
-            body += &shown("The script", &draft.script, "");
+            let script = lines_field(
+                "What the box will run",
+                "script",
+                r#"rows="12" readonly spellcheck="false""#,
+                &draft.script,
+            );
+            body += &group("The script", &script, "");
         }
         if let Some(tried) = &draft.tried {
             body += &self.trial(tried)?;
@@ -248,10 +249,10 @@ impl Web {
             .asked
             .iter()
             .map(|site| {
-                let end = button(
+                let end = press_to(
                     "/jobs/draft/allow",
                     &format!("{id}{}", hidden("site", site)),
-                    "",
+                    Look::Soft,
                     "Allow, and send again",
                 );
                 let second = "It was refused. What is sent can then go there too.";
@@ -266,11 +267,22 @@ impl Web {
         if !asks.is_empty() {
             body += &group("Needs you", &asks, "");
         }
-        Ok(body
-            + &match draft.tried {
-                Some(_) => answers(button("/jobs/draft/add", &id, "main", "Add this job")),
-                None => answers(String::new()),
-            })
+        let yes = match &draft.tried {
+            // what was typed is kept: it is sent as it is
+            None => press_to("/jobs/draft/send", &id, Look::Main, "Try again"),
+            Some(tried) => {
+                let mut look = Look::Main;
+                if tried.problem.is_some() {
+                    look = Look::Soft;
+                    body += &alert(
+                        "The script did not work when the box tried it. You can still add it as a job, and \
+                         change it before you run it.",
+                    );
+                }
+                press_to("/jobs/draft/add", &id, look, "Add this job")
+            }
+        };
+        Ok(body + &asked_with(yes))
     }
 
     fn trial(&self, tried: &Trial) -> Result<String, String> {
@@ -282,7 +294,7 @@ impl Web {
         let (_, files) = left(&results, tried);
         for name in &files {
             let to = format!("{DRAFT}/file?name={}", super::jobs::encoded(name));
-            rows += &super::html::page_link(&icon("file", ""), name, &to);
+            rows += &page_link(&icon("file", ""), name, &to);
         }
         if files.is_empty() {
             rows += &row(&icon("file", ""), "It left nothing", "", "");
@@ -297,7 +309,7 @@ impl Web {
             "The box ran it as it runs a job, without the assistant, with no site allowed and in an empty folder.",
         );
         if !tried.printed.trim().is_empty() {
-            body += &shown("What it printed", tried.printed.trim(), "");
+            body += &group("What it printed", &printed_row(tried.printed.trim()), "");
         }
         Ok(body)
     }
@@ -323,26 +335,30 @@ impl Web {
     }
 
     /// Sends it, and does not wait: the assistant takes minutes.
-    fn sends(&self, id: u64) -> Result<Answer, String> {
+    fn sends(&self, who: &Account, id: u64) -> Result<Answer, String> {
         let (door, request) = (self.door.clone(), Request::SendDraft { id });
+        let (tell, told) = mpsc::channel();
         let send = move || {
-            // how it went is in the draft
-            let _ = door.ask_within(&request, 2 * door::JOB_LIMIT + 4 * door::TIMEOUT);
+            // how it went is in the draft; nobody hears this after a while
+            let _ = tell.send(door.ask_within(&request, 2 * door::JOB_LIMIT + 4 * door::TIMEOUT));
         };
         std::thread::Builder::new().spawn(send).map_err(|e| e.to_string())?;
-        std::thread::sleep(std::time::Duration::from_millis(700));
-        Ok(Answer::go_to(DRAFT))
+        // what stops it from being sent is said at once
+        match told.recv_timeout(Duration::from_millis(700)) {
+            Ok(Err(why)) => self.draft_page(who, &format!("nothing was sent: {why}")),
+            _ => Ok(Answer::go_to(DRAFT)),
+        }
     }
 
     pub(super) fn draft_pressed(&self, who: &Account, asked: &Asked) -> Result<Answer, String> {
         let id = asked.typed("id").parse().unwrap_or(0);
         let by = who.name.clone();
         match asked.path.as_str() {
-            "/jobs/draft/send" => self.sends(id),
+            "/jobs/draft/send" => self.sends(who, id),
             "/jobs/draft/allow" => {
                 let site = asked.typed("site").into();
                 match self.ask(&Request::AllowDraftSite { id, site, by }) {
-                    Ok(_) => self.sends(id),
+                    Ok(_) => self.sends(who, id),
                     Err(why) => self.draft_page(who, &why),
                 }
             }

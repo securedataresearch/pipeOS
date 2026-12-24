@@ -8,9 +8,11 @@
 
 use door::{Request, Response};
 
-use super::html::{alone, esc, group, icon};
+use super::html::{
+    Look, alone, buttons, esc, group, heading, hero, hint_line, icon, link_button, text_link, words_row,
+};
 use super::http::{Answer, Asked};
-use super::pages::{hero, not_now};
+use super::pages::not_now;
 use super::{SHARED, Web};
 use crate::asks::NOT_AN_ANSWER;
 
@@ -18,7 +20,9 @@ pub const PAGE: &str = "/trust";
 pub const FILE: &str = "/trust/pipeos-authority.crt";
 
 /// The line that leads here, on the pages someone sees first.
-pub const LINK: &str = r#"<p class="hint"><a href="/trust">Stop the browser's warning on this device</a></p>"#;
+pub fn link() -> String {
+    hint_line(&text_link(PAGE, "Stop the browser's warning on this device"))
+}
 
 /// How each kind of device is told, and what tells them apart in what a
 /// browser says of itself. The first that fits is the device's own; the last
@@ -125,13 +129,7 @@ fn page(name: &str, host: &str, browser: &str, in_a_cluster: bool) -> Answer {
         let rows: String = steps
             .iter()
             .enumerate()
-            .map(|(i, step)| {
-                format!(
-                    r#"<li><div class="row"><span class="text">{}. {}</span></div></li>"#,
-                    i + 1,
-                    esc(step)
-                )
-            })
+            .map(|(i, step)| words_row(&format!("{}. {step}", i + 1)))
             .collect();
         group(title, &rows, "")
     };
@@ -139,10 +137,10 @@ fn page(name: &str, host: &str, browser: &str, in_a_cluster: bool) -> Answer {
     let by_number = if host == name {
         String::new()
     } else {
-        format!(
-            r#"<p class="hint">You opened this box by its number. A browser always warns about a number: after this, open <a href="https://{0}/">{0}</a>.</p>"#,
-            esc(name)
-        )
+        hint_line(&format!(
+            "You opened this box by its number. A browser always warns about a number: after this, open {}.",
+            text_link(&format!("https://{name}/"), name)
+        ))
     };
     let body = hero(
         &icon("box", "big"),
@@ -152,19 +150,19 @@ fn page(name: &str, host: &str, browser: &str, in_a_cluster: bool) -> Answer {
         ),
     ) + &by_number
         + &steps(own)
-        + &format!(r#"<div class="go"><a class="btn main pill" href="{FILE}">Get the file</a></div>"#)
-        + &format!(
-            r#"<p class="hint">The file lets this device recognise {} and nothing else: it cannot vouch for any other site.{}</p>"#,
+        + &buttons(&link_button(Look::Big, FILE, "Get the file"))
+        + &hint_line(&format!(
+            "The file lets this device recognise {} and nothing else: it cannot vouch for any other site.{}",
             esc(name),
             if in_a_cluster {
                 " If a box is taken out of your cluster the boxes make a new file, and the warning comes back until you do this again."
             } else {
                 ""
             }
-        )
-        + r#"<h2>On another kind of device</h2>"#
+        ))
+        + &heading("On another kind of device")
         + &others
-        + r#"<div class="go"><a class="btn flat" href="/">Back</a></div>"#;
+        + &buttons(&link_button(Look::Flat, "/", "Back"));
     Answer::page(200, alone("Stop the browser's warning", None, &body))
 }
 

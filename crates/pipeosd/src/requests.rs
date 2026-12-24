@@ -87,6 +87,8 @@ fn carried_out(request: &Request, settings: &Settings) -> Result<Response, Strin
         }
         Request::Name {} => name(settings),
         Request::SetName { name: new } => {
+            // or it is written to the memory the box runs from, and lost
+            mounted()?;
             members().name_this_box(new)?;
             name(settings)
         }

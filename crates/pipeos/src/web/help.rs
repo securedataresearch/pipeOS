@@ -9,7 +9,10 @@
 use door::{Account, Role};
 
 use super::Web;
-use super::html::{alone, esc, group, icon, page_link, paper};
+use super::html::{
+    Look, alone, buttons, group, icon, link_button, manual, named_paragraph, on_screen_only, page_link, paper,
+    paragraph, sheet_task, steps, text_link, title as heading_of_page, what_to_do, what_to_do_line,
+};
 use super::http::{Answer, Asked};
 use super::pages::sorry;
 
@@ -540,12 +543,12 @@ fn address(topic: Topic) -> String {
 /// The link a warning has.
 pub fn link(warning: Warning) -> String {
     let to = address(warning.about().1);
-    format!(r#"<a class="todo" href="{to}">What to do</a>"#)
+    what_to_do(&to)
 }
 
 /// The same on a line of its own, under a verdict.
 pub fn line(warning: Warning) -> String {
-    format!(r#"<p class="go">{}</p>"#, link(warning))
+    what_to_do_line(&link(warning))
 }
 
 fn asked_for(asked: &Asked) -> Option<Topic> {
@@ -559,7 +562,7 @@ fn programs() -> String {
     let (mut kind, mut names) = ("", Vec::new());
     let mut close = |kind: &str, names: &mut Vec<&str>| {
         if !names.is_empty() {
-            out += &format!("<p><b>{}:</b> {}</p>", esc(kind), esc(&names.join(", ")));
+            out += &named_paragraph(kind, &names.join(", "));
             names.clear();
         }
     };
@@ -579,22 +582,17 @@ fn programs() -> String {
 /// What is on the page of `topic`, without its title.
 fn body(topic: Topic) -> String {
     let text = topic.text();
-    let mut out = format!("<p>{}</p>", esc(text.lead));
+    let mut out = paragraph(text.lead);
     if !text.steps.is_empty() {
-        let steps: String = text
-            .steps
-            .iter()
-            .map(|step| format!("<li>{}</li>", esc(step)))
-            .collect();
-        out += &format!(r#"<ol class="steps">{steps}</ol>"#);
+        out += &steps(text.steps);
     }
     for more in text.after {
-        out += &format!("<p>{}</p>", esc(more));
+        out += &paragraph(more);
     }
     if topic == Topic::Tools {
         out += &programs();
     }
-    format!(r#"<div class="manual">{out}</div>"#)
+    manual(&out)
 }
 
 /// The tasks that someone with this role can do.
@@ -616,13 +614,14 @@ pub(super) fn handout(asked: &Asked, box_name: &str) -> Answer {
     let begins = format!("{role:?}:");
     let is = Topic::People.text().after.iter().find(|line| line.starts_with(&begins));
     let tasks: String = tasks_of(role)
-        .map(|topic| format!("<section><h2>{}</h2>{}</section>", esc(topic.text().title), body(topic)))
+        .map(|topic| sheet_task(topic.text().title, &body(topic)))
         .collect();
-    let page = format!(
-        r#"<p class="screen">To put this on paper, use Print in your browser. <a href="{INDEX}">All help</a></p><h1>{}</h1><p>{}</p>{tasks}"#,
-        esc(&title),
-        esc(is.copied().unwrap_or_default()),
+    let on_screen = format!(
+        "To put this on paper, use Print in your browser. {}",
+        text_link(INDEX, "All help")
     );
+    let page =
+        on_screen_only(&on_screen) + &heading_of_page(&title) + &paragraph(is.copied().unwrap_or_default()) + &tasks;
     Answer::page(200, paper(&title, &page))
 }
 
@@ -636,11 +635,8 @@ pub fn without_signing_in(asked: &Asked) -> Option<Answer> {
     if !text.open {
         return None;
     }
-    let body = format!(
-        r#"<h1>{}</h1>{}<div class="go"><a class="btn" href="/">Back to the first page</a></div>"#,
-        esc(text.title),
-        body(topic)
-    );
+    let body =
+        heading_of_page(text.title) + &body(topic) + &buttons(&link_button(Look::Soft, "/", "Back to the first page"));
     Some(Answer::page(200, alone(text.title, None, &body)))
 }
 
@@ -687,9 +683,9 @@ impl Web {
             && super::routes::who_may("GET", path).includes(Some(who.role))
             && (path != "/cluster" || self.boxes.in_a_cluster())
         {
-            page += &format!(r#"<div class="go"><a class="btn" href="{path}">{name}</a></div>"#);
+            page += &buttons(&link_button(Look::Soft, path, name));
         }
-        page += &format!(r#"<div class="go"><a class="btn flat" href="{INDEX}">All help</a></div>"#);
+        page += &buttons(&link_button(Look::Flat, INDEX, "All help"));
         Answer::page(200, self.page(who, INDEX, text.title, &page))
     }
 }

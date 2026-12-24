@@ -4,7 +4,11 @@
 use door::{Account, Request, Response, Role, Secret};
 
 use super::help::{self, Warning};
-use super::html::{Holder, On, alone, esc, field, group, icon, is_owner, page, picture, problem, row, warning_row};
+use super::html::{
+    Holder, Look, On, alone, button, buttons, choice, code_words, entry, esc, field, form, form_of, group, hero,
+    hidden, hint_line, icon, input, is_owner, labelled_button, lines_field, link_button, option, page, picture, press,
+    problem, row, select, small_form, text_link, verdict, warning_row,
+};
 use super::http::{Answer, Asked};
 use super::{Accounts, Web, held, notices};
 use crate::asks::NOT_AN_ANSWER;
@@ -13,7 +17,7 @@ use crate::asks::NOT_AN_ANSWER;
 pub fn sorry(status: u16, why: &str) -> Answer {
     let body = hero("", "That did not work", why)
         + &help::line(Warning::Refused)
-        + r#"<div class="go"><a class="btn" href="/">Back to the first page</a></div>"#;
+        + &buttons(&link_button(Look::Soft, "/", "Back to the first page"));
     Answer::page(status, alone("That did not work", None, &body))
 }
 
@@ -34,39 +38,6 @@ pub fn file(path: &str) -> Option<Answer> {
         _ => return None,
     };
     Some(Answer::file(kind, body.to_vec()).with("Cache-Control", "max-age=300".into()))
-}
-
-/// The same on a page that has its title already.
-pub(super) fn verdict(picture: &str, title: &str, text: &str) -> String {
-    format!(
-        r#"<section class="hero">{picture}<h2>{}</h2><p class="quiet">{}</p></section>"#,
-        esc(title),
-        esc(text)
-    )
-}
-
-pub(super) fn hero(picture: &str, title: &str, text: &str) -> String {
-    format!(
-        r#"<section class="hero">{picture}<h1 class="t">{}</h1><p class="quiet">{}</p></section>"#,
-        esc(title),
-        esc(text)
-    )
-}
-
-/// What is typed, and the page's main button.
-pub(super) fn form(to: &str, inside: &str, button: &str) -> String {
-    form_with("btn main pill", to, inside, button)
-}
-
-/// The same with a quiet button, where a page has more than one form.
-pub(super) fn small_form(to: &str, inside: &str, button: &str) -> String {
-    form_with("btn", to, inside, button)
-}
-
-fn form_with(class: &str, to: &str, inside: &str, button: &str) -> String {
-    format!(
-        r#"<form method="post" action="{to}" class="form">{inside}<div class="go"><button class="{class}">{button}</button></div></form>"#
-    )
 }
 
 const PASSWORD_HINT: &str = "12 characters or more. Four ordinary words work well.";
@@ -326,8 +297,8 @@ impl Web {
             "People reach it by this name on your network.",
         ) + &self.digits_here()
             + &form("/setup/name", &inside, "Continue")
-            + r#"<p class="hint"><a href="/setup/back">Bring this box back from a backup instead</a></p>"#
-            + super::trust::LINK
+            + &hint_line(&text_link("/setup/back", "Bring this box back from a backup instead"))
+            + &super::trust::link()
             + &super::starting::which(super::starting::serial(&self.door).as_deref());
         Answer::page(200, alone("Set up this box", Some((1, STEPS)), &body))
     }
@@ -388,8 +359,8 @@ impl Web {
             + &group("What it does", &does, &format!("Its address is {name}.local"))
             + &group("What it never does", &never, "")
             + &leaves
-            + r#"<div class="go"><a class="btn main pill" href="/">Open the first screen</a></div>"#
-            + r#"<p class="hint"><a href="/help">Help with the box</a></p>"#;
+            + &buttons(&link_button(Look::Big, "/", "Open the first screen"))
+            + &hint_line(&text_link("/help", "Help with the box"));
         Ok(Answer::page(200, alone("Set up this box", Some((STEPS, STEPS)), &body)))
     }
 
@@ -418,8 +389,8 @@ impl Web {
                 "Sign in",
             )
             + &elsewhere
-            + r#"<div class="go"><a class="btn flat" href="/recover">Use the recovery code</a></div>"#
-            + super::trust::LINK;
+            + &buttons(&link_button(Look::Flat, "/recover", "Use the recovery code"))
+            + &super::trust::link();
         Answer::page(200, alone("Sign in", None, &body))
     }
 
@@ -431,10 +402,7 @@ impl Web {
             .iter()
             .filter(|one| !one.is_this && one.up)
             .map(|one| {
-                let end = format!(
-                    r#"<a class="btn" href="https://{}.local/sign-in">Open</a>"#,
-                    esc(&one.name)
-                );
+                let end = link_button(Look::Soft, &format!("https://{}.local/sign-in", one.name), "Open");
                 row(&icon("box", ""), &one.name, "", &end)
             })
             .collect();
@@ -509,22 +477,38 @@ impl Web {
             let last = asked.first().map_or("", |one| one.repository.as_str());
             let branch = asked.first().map_or("", |one| one.branch.as_str());
             let person = if asked.first().is_some_and(|one| one.person_merges) {
-                " checked"
+                "checked"
             } else {
                 ""
             };
-            let fields = format!(
-                r#"<li><label class="entry"><span>What should the team build?</span><textarea name="text" rows="3" required maxlength="4000"></textarea></label></li><li><label class="entry"><span>Repository at GitHub</span><input type="text" name="repository" required placeholder="owner/name" value="{}" autocapitalize="none" autocomplete="off" spellcheck="false"></label></li><li><label class="entry"><span>Branch, if not the main one</span><input type="text" name="branch" maxlength="100" value="{}" autocapitalize="none" autocomplete="off" spellcheck="false"></label></li><li><label class="row"><input type="checkbox" name="person"{person}><span class="text"><b>A person merges</b><small>The tester says when a piece passed and merges nothing. The team goes on once somebody merged it at GitHub.</small></span></label></li>"#,
-                esc(last),
-                esc(branch)
+            let plain = r#"autocapitalize="none" autocomplete="off" spellcheck="false""#;
+            let fields = lines_field(
+                "What should the team build?",
+                "text",
+                r#"rows="3" required maxlength="4000""#,
+                "",
+            ) + &field(
+                "Repository at GitHub",
+                "repository",
+                "text",
+                last,
+                &format!(r#"placeholder="owner/name" {plain}"#),
+            ) + &entry(
+                "Branch, if not the main one",
+                &input("text", "branch", branch, &format!(r#"maxlength="100" {plain}"#)),
+            ) + &choice(
+                "checkbox",
+                "person",
+                person,
+                "A person merges",
+                "The tester says when a piece passed and merges nothing. The team goes on once somebody merged it at GitHub.",
             );
             let hint = "Say it as you would to a colleague. This box splits it into pieces of work, and the other boxes write, test and run them. You can read along on the board.";
-            body += &small_form(
+            body += &form(
                 "/team/ask",
                 &group("Ask the team", &fields, hint),
                 "Hand it to the team",
-            )
-            .replace(r#"class="btn""#, r#"class="btn main pill""#);
+            );
         }
         if !before.is_empty() {
             body += &group("Asked before", &before, "");
@@ -551,8 +535,8 @@ impl Web {
             match wrong {
                 None => checks += &row(&icon("yes", "ok"), "Clock", &time, ""),
                 Some(why) => {
-                    let end = r#"<a class="btn" href="/updates">Set it</a>"#;
-                    let end = if is_owner(who) { end } else { "" };
+                    let end = link_button(Look::Soft, "/updates", "Set it");
+                    let end = if is_owner(who) { end.as_str() } else { "" };
                     needs += &warning_row(
                         &icon("clock", ""),
                         "The clock is wrong",
@@ -574,7 +558,7 @@ impl Web {
                 &icon("key", ""),
                 "The recovery code was used",
                 &format!("Last on {}", moment(*last)),
-                r#"<a class="btn" href="/users">See users</a>"#,
+                &link_button(Look::Soft, "/users", "See users"),
                 Warning::CodeUsed,
             );
         }
@@ -583,7 +567,12 @@ impl Web {
                 &icon("key", ""),
                 "Nobody has confirmed the recovery code",
                 "This is still open. A code is never shown twice: make a new one, and write it down",
-                r#"<form method="post" action="/users/recovery-code"><input type="hidden" name="then" value="home"><button class="btn">Make a new code</button></form>"#,
+                &press(
+                    "/users/recovery-code",
+                    "",
+                    &hidden("then", "home"),
+                    &button(Look::Soft, "Make a new code"),
+                ),
                 Warning::CodeNotConfirmed,
             );
         }
@@ -594,15 +583,15 @@ impl Web {
         {
             no_backup = true;
             let end = if is_owner(who) {
-                r#"<a class="btn" href="/backup">See backup</a>"#
+                link_button(Look::Soft, "/backup", "See backup")
             } else {
-                ""
+                String::new()
             };
             needs += &warning_row(
                 &icon("down", ""),
                 "The last backup did not work",
                 &format!("{}: {why}", moment(at)),
-                end,
+                &end,
                 Warning::BackupFailed,
             );
         }
@@ -629,7 +618,7 @@ impl Web {
                     &icon("key", ""),
                     &format!("{} was taken out", gone.name),
                     "See which accounts and keys it had, and say when that is seen to",
-                    r#"<a class="btn" href="/cluster/removed">See them</a>"#,
+                    &link_button(Look::Soft, "/cluster/removed", "See them"),
                     Warning::BoxTakenOut,
                 );
             }
@@ -641,7 +630,7 @@ impl Web {
                     &icon("boxes", ""),
                     &format!("{} is not answering", gone.name),
                     "Is it switched on, and is its cable in?",
-                    r#"<a class="btn" href="/cluster">See the cluster</a>"#,
+                    &link_button(Look::Soft, "/cluster", "See the cluster"),
                     Warning::BoxSilent,
                 );
             }
@@ -675,15 +664,15 @@ impl Web {
             return String::new();
         };
         let end = if is_owner(who) {
-            r#"<form method="post" action="/cluster/left"><button class="btn">Understood</button></form>"#
+            press("/cluster/left", "", "", &button(Look::Soft, "Understood"))
         } else {
-            ""
+            String::new()
         };
         warning_row(
             &icon("boxes", "bad"),
             "This box was taken out of its cluster",
             "It is by itself now. If another box was restored from its backup, switch this one off: both would run the same jobs.",
-            end,
+            &end,
             Warning::WasTakenOut,
         )
     }
@@ -699,7 +688,7 @@ impl Web {
         let inside = problem(why, Warning::SignInRefused) + &group("Change your password", &fields, PASSWORD_HINT);
         let body = group("", &row(&icon("person", ""), &who.name, role_name(who.role), ""), "")
             + &form("/me/password", &inside, "Change it")
-            + r#"<form method="post" action="/sign-out" class="go"><button class="btn">Sign out</button></form>"#;
+            + &form_of("/sign-out", "", &buttons(&button(Look::Soft, "Sign out")));
         Answer::page(200, self.page(who, "/me", "You", &body))
     }
 
@@ -737,8 +726,13 @@ impl Web {
         let others = members.len() > 1;
         for account in &accounts.people {
             let name = esc(&account.name);
-            let remove = format!(
-                r#"<form method="post" action="/users/remove" data-sure="Remove {name}?" data-lost="They are signed out at once and cannot sign in again."><input type="hidden" name="name" value="{name}"><button class="btn" aria-label="Remove {name}">Remove</button></form>"#
+            let remove = press(
+                "/users/remove",
+                &format!(
+                    r#" data-sure="Remove {name}?" data-lost="They are signed out at once and cannot sign in again.""#
+                ),
+                &hidden("name", &account.name),
+                &labelled_button(Look::Soft, &format!("Remove {}", account.name), "Remove"),
             );
             let mut second = role_name(account.role).to_string();
             let mut end = remove;
@@ -749,42 +743,44 @@ impl Web {
             if let Some(from) = &account.from {
                 second += &format!(". Copied here from {}, and changed there", box_name(from));
             } else if others {
-                let press = |to: &str, more: &str, hidden: &str, button: &str| {
-                    format!(
-                        r#"<form method="post" action="/users/{to}"{more}><input type="hidden" name="name" value="{name}">{hidden}<button class="btn">{button}</button></form>"#
-                    )
+                let copy = |to: &str, more: &str, also: &str, words: &str| {
+                    let sent = hidden("name", &account.name) + also;
+                    press(&format!("/users/{to}"), more, &sent, &button(Look::Soft, words))
                 };
                 if account.copied_to.is_empty() {
-                    let every = r#"<input type="hidden" name="every" value="on">"#;
-                    end = press("copy", "", every, "Copy to every box") + &end;
+                    end = copy("copy", "", &hidden("every", "on"), "Copy to every box") + &end;
                 } else {
                     let on: Vec<&str> = account.copied_to.iter().map(box_name).collect();
                     second += &format!(". Also on {}", on.join(", "));
                     let sure = format!(
                         r#" data-sure="Take {name} off the other boxes?" data-lost="They can still sign in on this one.""#
                     );
-                    let again = r#"<input type="hidden" name="again" value="on">"#;
-                    end = press("copy", "", again, "Copy again")
-                        + &press("uncopy", &sure, "", "Take off the others")
+                    end = copy("copy", "", &hidden("again", "on"), "Copy again")
+                        + &copy("uncopy", &sure, "", "Take off the others")
                         + &end;
                 }
             }
             people += &row(&icon("person", ""), &account.name, &second, &end);
-            names += &format!("<option>{name}</option>");
+            names += &option(None, &account.name);
             if account.from.is_none() {
-                made_here += &format!("<option>{name}</option>");
+                made_here += &option(None, &account.name);
             }
         }
-        let roles = r#"<li><label class="entry"><span>Role</span><select name="role"><option value="viewer">Viewer: sees how the box is</option><option value="reviewer">Reviewer: also approves results</option><option value="owner">Owner: everything</option></select></label></li>"#;
+        let roles = option(Some("viewer"), "Viewer: sees how the box is")
+            + &option(Some("reviewer"), "Reviewer: also approves results")
+            + &option(Some("owner"), "Owner: everything");
+        let roles = select("Role", "role", &roles);
         let add = field("Name", "name", "text", "", r#"autocomplete="off" maxlength="200""#)
             + &field("Password", "password", "password", "", NEW_PASSWORD)
-            + roles;
-        let change = format!(
-            r#"<li><label class="entry"><span>Who</span><select name="name">{names}</select></label></li>{roles}"#
+            + &roles;
+        let change = select("Who", "name", &names) + &roles;
+        let new_code = press("/users/recovery-code", "", "", &button(Look::Soft, "Make a new code"));
+        let mut code = row(
+            &icon("key", ""),
+            "Recovery code",
+            "A new one ends the old one",
+            &new_code,
         );
-        let button =
-            r#"<form method="post" action="/users/recovery-code"><button class="btn">Make a new code</button></form>"#;
-        let mut code = row(&icon("key", ""), "Recovery code", "A new one ends the old one", button);
         for at in accounts.recovered.iter().rev() {
             code += &row(&icon("clock", ""), "The code was used", &moment(*at), "");
         }
@@ -792,17 +788,9 @@ impl Web {
             let boxes: String = members
                 .iter()
                 .filter(|one| !one.is_this)
-                .map(|one| {
-                    format!(
-                        r#"<li><label class="row"><input type="checkbox" name="{}"><span class="text"><b>{}</b></span></label></li>"#,
-                        esc(&one.id),
-                        esc(&one.name)
-                    )
-                })
+                .map(|one| choice("checkbox", &one.id, "", &one.name, ""))
                 .collect();
-            let rows = format!(
-                r#"<li><label class="entry"><span>Who</span><select name="name">{made_here}</select></label></li>{boxes}"#
-            );
+            let rows = select("Who", "name", &made_here) + &boxes;
             let hint = "Tick the boxes they are to sign in on. Nothing is copied until you press Copy.";
             small_form(
                 "/users/copy",
@@ -916,21 +904,14 @@ fn setup_you(name: &str, why: &str) -> Answer {
 
 /// The code, this once. `then` is where the press that confirms it leads.
 fn code_page(code: &Secret, then: &str, step: Option<(usize, usize)>) -> Answer {
-    let words: String = code
-        .text()
-        .split(' ')
-        .map(|word| format!("<li>{}</li>", esc(word)))
-        .collect();
-    let inside = format!(
-        r#"<input type="hidden" name="then" value="{then}"><p class="hint">It is not shown again. Keep it away from the box.</p>"#
-    );
+    let inside = hidden("then", then) + &hint_line("It is not shown again. Keep it away from the box.");
     let body = hero(
         &icon("key", "big"),
         "Keep this code",
         "The only way in if every Owner forgets their password. Nobody else has it, including us. Print this page, or write the 24 words down in their order.",
-    ) + &format!(r#"<div class="list"><ol class="code">{words}</ol></div>"#)
+    ) + &code_words(code.text())
         + &form("/recovery-code/kept", &inside, "I have written it down")
-        + r#"<p class="hint"><a href="/help/one?page=recovery-code">What the code is for</a></p>"#;
+        + &hint_line(&text_link("/help/one?page=recovery-code", "What the code is for"));
     Answer::page(200, alone("Keep this code", step, &body))
 }
 

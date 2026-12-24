@@ -40,27 +40,41 @@ file's contents or a program's output when a person opens it.
 
 ## Parts
 
-Setup and every page use only these. A page that needs another adds it here
-first.
+Setup and every page use only these, and have them from
+`crates/pipeos/src/web/html.rs`. A page that needs another adds it there and
+here first, with the reason.
 
-| Part | What it is | Rules |
-|---|---|---|
-| Header bar | the page's title in the middle | Holds the way back in setup, and the button for the sidebar on a phone |
-| Sidebar | the pages, in three groups, each with an icon | The current page is marked; a number shows what waits |
-| Verdict | the picture of the box, a title, one or two lines, at most one button | First on a page, and only where there is a state to tell: working, failed or busy |
-| List | things of one kind in one rounded box, with a title above it | Never a list inside a list |
-| Row | an icon, a name, a second line, and one thing at the end | The end is a button, a chevron, or a word of status; never two |
-| Folding row | a row that opens to show more | For what most people need not see |
-| Button | soft grey | Says what it does: "Back up now", not "OK" |
-| Main button | teal; the large round-ended form in a verdict and in setup | At most one on a page or in a dialog |
-| Field | a row with its label above what is typed | The help or the error goes under the list |
-| Choice | a row with a round or square mark | The whole row can be pressed |
-| Progress | a bar, with the steps listed below it | Only when the amount done is known |
-| Dialog | a question, what happens, two buttons | The safe answer is first and the action second |
-| Dots | where one is in setup | With "Step 2 of 6" in words in the header bar |
-| Steps | a numbered list of what to do | On a help page, which is one screen: at most 160 words |
-| Handout | a role's tasks on a page of their own, for paper | No sidebar and no buttons; black on white in light and dark; a task is not split over two sheets where it fits on one |
-| What to do | a link under a warning or an error, to its help page | Every warning has one (`crates/pipeos/src/web/help.rs`) |
+"Made of" is the elements and the classes a part is written with. It is the
+one list of what a page may hold: `scripts/check-web` reads it from here and
+fails on a page that has anything else.
+
+| Part | What it is | Rules | Made of |
+|---|---|---|---|
+| Header bar | the page's title in the middle | Holds the way back in setup, and the button for the sidebar on a phone | `header` `h1` `p` `.bar` `.menu` `.flat` |
+| Sidebar | the pages, in three groups, each with an icon | The current page is marked; a number shows what waits | `div` `nav` `ul` `li` `a` `p` `small` `.side` `.name` `.count` |
+| Verdict | the picture of the box, a title, one or two lines, at most one button | First on a page, and only where there is a state to tell: working, failed or busy | `section` `h1` `h2` `p` `svg` `rect` `circle` `g` `path` `.hero` `.t` `.quiet` `.machine` |
+| List | things of one kind in one rounded box, with a title above it | Never a list inside a list | `section` `h2` `ul` `li` `p` `.group` `.list` `.hint` |
+| Row | an icon, a name, a second line, and one thing at the end | The end is a button, a chevron, or a word of status; never two | `li` `div` `span` `b` `small` `br` `a` `.row` `.text` `.quiet` `.ok` `.warn` `.bad` |
+| Folding row | a row that opens to show more | For what most people need not see | `details` `summary` `.turn` |
+| Button | soft grey | Says what it does: "Back up now", not "OK" | `button` `a` `form` `input` `div` `.btn` `.flat` `.go` `.form` `.answers` |
+| Main button | teal; the large round-ended form in a verdict and in setup | At most one on a page or in a dialog | `.main` `.pill` |
+| Field | a row with its label above what is typed | The help or the error goes under the list | `li` `label` `span` `input` `select` `option` `textarea` `.entry` |
+| Choice | a row with a round or square mark | The whole row can be pressed | `li` `label` `input` `span` `b` `small` `.row` `.text` |
+| Progress | a bar, with the steps listed below it | Only when the amount done is known | `progress` |
+| Dialog | a question, what happens, two buttons | The safe answer is first and the action second | `dialog` `.answers` `.warn` |
+| Dots | where one is in setup | With "Step 2 of 6" in words in the header bar | `div` `i` `.dots` `.now` |
+| Steps | a numbered list of what to do | On a help page, which is one screen: at most 160 words | `ol` `li` `div` `p` `b` `.steps` `.manual` |
+| Handout | a role's tasks on a page of their own, for paper | No sidebar and no buttons; black on white in light and dark; a task is not split over two sheets where it fits on one | `main` `section` `h1` `h2` `p` `.paper` `.screen` |
+| What to do | a link under a warning or an error, to its help page | Every warning has one (`crates/pipeos/src/web/help.rs`) | `a` `p` `.todo` `.go` |
+| Page | what every page stands in: the sidebar beside one column, or setup's column alone | The title of a page of words is its `h1` | `main` `div` `h1` `.frame` `.column` `.setup` |
+| Icon | a line drawing in the colour of the text, or of a status | Hidden from a screen reader | `svg` `path` `.i` `.ok` `.bad` `.warn` `.big` |
+| What went wrong | the cause in red, where a person reads next | Announced. A What to do link is in it or under it | `p` `.bad` |
+| Quiet line | a line of help or of fact that belongs to no list | For what none of the other parts holds, such as the other way on from a page of setup | `p` `a` `.hint` `.quiet` |
+| Tick under a field | a square mark with its words, under what is typed in a row | Reason: it says something about that one field, and is sent with it. A Choice would be a row of its own, outside the row's button | `label` `input` `.quiet` |
+| Line to copy | a row of one long line, taken whole when pressed | Reason: a key or a measured result is copied to another machine, and a Row's name is not for that | `li` `p` `.result` |
+| Code words | the words of a recovery code, numbered, in two columns | Reason: they are written on paper in their order, and 24 rows would not fit a screen | `div` `ol` `li` `.list` `.code` |
+| Strip | the pieces of a measurement as a bar, in the colour of the box that did each, with their names under it | Reason: which box did which piece cannot be seen from a list. The names say what the colours do | `li` `div` `svg` `rect` `p` `span` `.strip` `.dot` `.none` `.quiet` `.b0` `.b1` `.b2` `.b3` `.b4` `.b5` `.b6` `.b7` |
+| Live part | a part of a page that changes by itself | Reason: what a box does goes on with nobody pressing. It is announced when it changes | `div` `.live` |
 
 Every part that can be pressed has these states: at rest, under the pointer,
 with the keyboard's focus, and, if it can be unavailable, unavailable. A

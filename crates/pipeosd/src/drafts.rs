@@ -172,14 +172,6 @@ pub fn start(data: &Path, new: &New<'_>, by: &str, working: &Working) -> Result<
     if jobs::role_of(data, name).is_some() {
         return Err(format!("there is a job {name} already"));
     }
-    let typed = |text: &str, longest: usize, what: &str| {
-        let text = text.replace("\r\n", "\n").trim().to_string();
-        if text.is_empty() || text.len() > longest {
-            Err(format!("{what} is 1 to {longest} characters"))
-        } else {
-            Ok(text)
-        }
-    };
     let task = typed(new.task, LONGEST_TASK, "the task")?;
     let wanted = typed(new.wanted, LONGEST_WANTED, "what should come out")?;
     let files = named(data, new.files)?;
@@ -199,6 +191,17 @@ pub fn start(data: &Path, new: &New<'_>, by: &str, working: &Working) -> Result<
         ..Draft::default()
     };
     make(data, draft, &prompt, by, working)
+}
+
+/// What was typed in a box of the form, which holds `longest` characters,
+/// however many bytes each takes.
+fn typed(text: &str, longest: usize, what: &str) -> Result<String, String> {
+    let text = text.replace("\r\n", "\n").trim().to_string();
+    if text.is_empty() || text.chars().count() > longest {
+        Err(format!("{what} is 1 to {longest} characters"))
+    } else {
+        Ok(text)
+    }
 }
 
 /// What the assistant is told before it is told the task.
@@ -254,7 +257,12 @@ fn named(data: &Path, names: &[String]) -> Result<Vec<(String, String)>, String>
         let text = String::from_utf8(bytes)
             .ok()
             .filter(|text| !text.contains('\0'))
-            .ok_or_else(|| format!("{name} is not a text file, such as .txt or .csv, and only those can be sent"))?;
+            .ok_or_else(|| {
+                format!(
+                    "{name} is not a text file, such as .txt or .csv, and only those can be sent. In Excel, save it \
+                     as \"CSV UTF-8\""
+                )
+            })?;
         files.push((name.clone(), jobs::without_keys(data, &text)));
     }
     Ok(files)
@@ -326,17 +334,18 @@ pub fn allow(data: &Path, id: u64, site: &str, by: &str) -> Result<(), String> {
     keep(data, &draft)
 }
 
-/// Asks the assistant, and tries what it answers with.
+/// Asks the assistant, and tries what it answers with. Where that gave no
+/// tried script, it can be asked again.
 pub fn send(data: &Path, id: u64, working: &Working, egress_test: &egress::TestOptions) -> Result<(), String> {
     let _busy = not_busy()?;
     ready(data)?;
     let mut draft = the_draft(data, id)?;
-    if draft.done {
+    if draft.tried.is_some() && draft.done {
         return Err("the assistant has answered this already".into());
     }
     WORKING.store(true, Ordering::SeqCst);
     let _at_work = AtWork;
-    draft.sent = true;
+    (draft.sent, draft.done) = (true, false);
     (draft.script, draft.note, draft.problem, draft.tried) = (String::new(), String::new(), None, None);
     keep(data, &draft)?;
     let ran = jobs::run(data, WRITER, door::JOB_LIMIT, working, egress_test);
@@ -442,6 +451,13 @@ fn script_in(answer: &str) -> (String, Option<String>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_task_is_counted_in_characters_and_not_in_bytes() {
+        let longest = "\u{e5}".repeat(LONGEST_TASK);
+        assert!(typed(&longest, LONGEST_TASK, "the task").is_ok());
+        assert!(typed(&(longest + "a"), LONGEST_TASK, "the task").is_err());
+    }
 
     #[test]
     fn the_script_is_the_block_that_begins_as_one_and_is_whole() {

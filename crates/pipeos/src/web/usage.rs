@@ -3,13 +3,13 @@
 
 use door::{Account, Request, Response, Used};
 
-use super::html::{esc, group, icon, row};
+use super::html::{Look, group, icon, link_button, row, status};
 use super::http::Answer;
 use super::{NOT_AN_ANSWER, Web};
 use crate::usage::{LEFT_OUT, PRICE, amount, cost, role};
 
 fn figure(picture: &str, name: &str, second: &str, used: &Used) -> String {
-    let end = format!("<span>{}</span>", esc(&cost(used)));
+    let end = status("", &cost(used));
     let second = format!("{second}{}", amount(used));
     row(&icon(picture, ""), name, &second, &end)
 }
@@ -28,12 +28,12 @@ impl Web {
         };
         let mut body = String::new();
         if !assistant {
-            let end = r#"<a class="btn" href="/secrets">See secrets</a>"#;
+            let end = link_button(Look::Soft, "/secrets", "See secrets");
             let off = row(
                 &icon("no", ""),
                 "The assistant is off",
                 "An Owner turns it on, on the Secrets page.",
-                end,
+                &end,
             );
             body += &group("", &off, "");
         }

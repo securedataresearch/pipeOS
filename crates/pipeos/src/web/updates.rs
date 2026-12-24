@@ -10,9 +10,12 @@ use std::time::{Duration, Instant};
 use door::{Account, Request, Response, Tried};
 
 use super::help::{self, Warning};
-use super::html::{alone, esc, group, icon, is_owner, picture, problem, row, warning_row};
+use super::html::{
+    Look, alone, button, buttons, form, form_of, group, hero, hidden, icon, is_owner, link_button, live, picture,
+    press, problem, quiet, restarting, row, small_form, status, verdict, warning_row,
+};
 use super::http::Answer;
-use super::pages::{hero, moment, verdict};
+use super::pages::moment;
 use super::{Web, held};
 use crate::asks::{Asks, NOT_AN_ANSWER};
 use crate::boxes::{BackPlan, Boxes};
@@ -344,13 +347,14 @@ impl Web {
                 let text = format!(
                     "This box waits for {why}. It updates by itself when that is over. A box that is switched off is not waited for."
                 );
-                let buttons = if owner {
-                    r#"<form method="post" action="/updates/anyway" class="form"><div class="go"><button class="btn">Update this box anyway</button></div></form><form method="post" action="/updates/not-now" class="form"><div class="go"><button class="btn">Do not update now</button></div></form>"#
+                let choices = if owner {
+                    small_form("/updates/anyway", "", "Update this box anyway")
+                        + &small_form("/updates/not-now", "", "Do not update now")
                 } else {
-                    ""
+                    String::new()
                 };
                 let link = help::line(Warning::UpdateWaits);
-                return Some(verdict(&picture(true), "Waiting to update", &text) + &link + buttons);
+                return Some(verdict(&picture(true), "Waiting to update", &text) + &link + &choices);
             }
             Installing::Fetching(offered) => {
                 let have = std::fs::metadata(&offered.file).map_or(0, |about| about.len());
@@ -374,7 +378,7 @@ impl Web {
             Installing::Failed(why) => {
                 return Some(
                     problem(&why, Warning::UpdateFailed)
-                        + r#"<div class="go"><a class="btn" href="/updates">Back to Updates</a></div>"#,
+                        + &buttons(&link_button(Look::Soft, "/updates", "Back to Updates")),
                 );
             }
         };
@@ -438,9 +442,7 @@ impl Web {
         };
         let why = failed.as_deref().or(stopped.as_deref()).unwrap_or(why);
         if let Some(now) = self.installing_now(is_owner(who)) {
-            let body = format!(
-                r#"<div data-restarts><div class="live" data-live="/updates/now" aria-live="polite">{now}</div></div>"#
-            );
+            let body = restarting(&live("/updates/now", &now));
             return Ok(Answer::page(200, self.page(who, "/updates", "Updates", &body)));
         }
 
@@ -499,10 +501,7 @@ impl Web {
             body += &group(&format!("What is new in {newer}"), &lines, "");
         }
         if let (None, None, Some(newer), true) = (&waiting, rejected, &newer, is_owner(who)) {
-            body += &format!(
-                r#"<form method="post" action="/updates/install" class="form"><div class="go"><button class="btn main pill">Install {}</button></div></form>"#,
-                esc(newer)
-            );
+            body += &form("/updates/install", "", &format!("Install {newer}"));
         }
         // one press for every box, where another is behind this one or would
         // be after it
@@ -513,17 +512,15 @@ impl Web {
             .iter()
             .any(|one| !one.is_this && one.version != aim);
         if behind && waiting.is_none() && is_owner(who) {
-            body += &format!(
-                r#"<form method="post" action="/updates/everywhere" class="form"><div class="go"><button class="btn pill">Update every box to {}</button></div><p class="quiet">{EVERY_BOX}</p></form>"#,
-                esc(&aim)
-            );
+            let all = button(Look::Wide, &format!("Update every box to {aim}"));
+            body += &form_of("/updates/everywhere", "", &(buttons(&all) + &quiet(EVERY_BOX)));
         }
 
-        let mut versions = row(&icon("yes", "ok"), &running, "", r#"<span class="ok">Running</span>"#);
+        let mut versions = row(&icon("yes", "ok"), &running, "", &status("ok", "Running"));
         // what there is to go back to; that there is nothing is no problem
         if let Ok(Response::GoBackPlan { version, .. }) = self.ask(&Request::GoBackPlan {}) {
-            let end = r#"<a class="btn" href="/updates/back">Go back</a>"#;
-            let end = if is_owner(who) { end } else { "" };
+            let end = link_button(Look::Soft, "/updates/back", "Go back");
+            let end = if is_owner(who) { end.as_str() } else { "" };
             versions += &row(
                 &icon("down", ""),
                 &version,
@@ -540,8 +537,11 @@ impl Web {
         body += &group("Versions on this box", &versions, "");
         // another box may have a version to go back to when this one has none
         if self.boxes.in_a_cluster() && waiting.is_none() && is_owner(who) {
-            body +=
-                r#"<div class="go"><a class="btn pill" href="/updates/back-everywhere">Go back on every box</a></div>"#;
+            body += &buttons(&link_button(
+                Look::Wide,
+                "/updates/back-everywhere",
+                "Go back on every box",
+            ));
         }
 
         // with a list that is out of date the clock may be what is wrong
@@ -549,8 +549,13 @@ impl Web {
             None => (moment(now), unknown.is_some()),
             Some(why) => (format!("{}: {why}", moment(now)), true),
         };
-        let set = r#"<form method="post" action="/updates/clock" data-clock><input type="hidden" name="seconds"><button class="btn">Set it from this device</button></form>"#;
-        let end = if odd && is_owner(who) { set } else { "" };
+        let set = press(
+            "/updates/clock",
+            " data-clock",
+            &hidden("seconds", ""),
+            &button(Look::Soft, "Set it from this device"),
+        );
+        let end = if odd && is_owner(who) { set.as_str() } else { "" };
         let mark = if wrong.is_none() {
             icon("yes", "ok")
         } else {
@@ -562,7 +567,7 @@ impl Web {
         };
         body += &group("The clock", &clock, "");
 
-        let look = r#"<form method="post" action="/updates/look"><button class="btn">Look now</button></form>"#;
+        let look = press("/updates/look", "", "", &button(Look::Soft, "Look now"));
         let listed = signed.map_or("The box has no list yet".into(), |day| {
             format!("The box has the list of {day}")
         });
@@ -577,7 +582,7 @@ impl Web {
                 &icon("down", ""),
                 "Looked for once a day",
                 &listed,
-                if is_owner(who) { look } else { "" },
+                if is_owner(who) { &look } else { "" },
             ),
             hint,
         );
@@ -597,15 +602,12 @@ impl Web {
         } else {
             group("Lost", &lost, "These are as they were before the update.")
         };
-        let version = esc(&version);
         let body = verdict(
             "",
             &format!("Go back to {version}?"),
             "The box restarts once and is away for a few minutes. People, jobs and files stay.",
         ) + &lost
-            + &format!(
-                r#"<form method="post" action="/updates/back" class="form"><input type="hidden" name="version" value="{version}"><div class="go"><a class="btn" href="/updates">Stay</a> <button class="btn main">Go back</button></div></form>"#
-            );
+            + &form_of("/updates/back", "", &(hidden("version", &version) + &stay_or_go_back()));
         Ok(Answer::page(200, self.page(who, "/updates", "Updates", &body)))
     }
 
@@ -625,7 +627,7 @@ impl Web {
                     &format!("Going back to {version}"),
                     "The box restarts now. This page goes on by itself when the box is back, and you sign in again.",
                 );
-                let body = format!("<div data-restarts>{body}</div>");
+                let body = restarting(&body);
                 Ok(Answer::page(200, alone("Restarting", None, &body)))
             }
             Ok(_) => Err(NOT_AN_ANSWER.into()),
@@ -657,13 +659,11 @@ impl Web {
         parts += &what_going_back_does(&mine, &own);
         let can = !agreed.is_empty() || own.is_ok();
         let form = if can {
-            format!(
-                r#"<form method="post" action="/updates/back-everywhere" class="form"><input type="hidden" name="boxes" value="{}"><input type="hidden" name="version" value="{}"><div class="go"><a class="btn" href="/updates">Stay</a> <button class="btn main">Go back</button></div></form>"#,
-                esc(&agreed.join(" ")),
-                esc(own.as_ref().map_or("", |(version, _)| version)),
-            )
+            let sent = hidden("boxes", &agreed.join(" "))
+                + &hidden("version", own.as_ref().map_or("", |(version, _)| version));
+            form_of("/updates/back-everywhere", "", &(sent + &stay_or_go_back()))
         } else {
-            r#"<div class="go"><a class="btn" href="/updates">Back to Updates</a></div>"#.into()
+            buttons(&link_button(Look::Soft, "/updates", "Back to Updates"))
         };
         let (title, text) = if can {
             (
@@ -758,6 +758,12 @@ impl Web {
     }
 }
 
+/// The two buttons under what going back would do.
+fn stay_or_go_back() -> String {
+    let stay = link_button(Look::Soft, "/updates", "Stay");
+    buttons(&format!("{stay} {}", button(Look::Main, "Go back")))
+}
+
 /// A row for each part of what was saved that going back would lose.
 fn lost_rows(lost: &[String]) -> String {
     lost.iter()
@@ -795,7 +801,7 @@ fn not_kept(one: &Tried) -> String {
         &icon("no", "bad"),
         &one.version,
         why,
-        r#"<span class="bad">Rejected</span>"#,
+        &status("bad", "Rejected"),
         Warning::VersionRejected,
     )
 }

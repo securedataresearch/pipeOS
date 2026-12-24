@@ -89,8 +89,9 @@ fn saved(answer: Response) -> Done {
 
 /// Every job, in a line each.
 pub fn list(socket: &Path) -> Done {
-    let Response::Jobs { jobs, .. } = ask(socket, &Request::Jobs {})? else {
-        return Err(ExitCode::FAILURE);
+    let jobs = match ask(socket, &Request::Jobs {})? {
+        Response::Jobs { jobs, .. } => jobs,
+        other => return Err(unexpected(other)),
     };
     for job in jobs {
         let next = job.next.unwrap_or_else(|| "no schedule".into());
@@ -165,8 +166,9 @@ pub fn egress_tls12(socket: &Path, job: String, mode: &str) -> Result<Done, Stri
 
 /// What jobs wait to be allowed, a line each.
 pub fn asked(socket: &Path) -> Done {
-    let Response::Jobs { jobs, .. } = ask(socket, &Request::Jobs {})? else {
-        return Err(ExitCode::FAILURE);
+    let jobs = match ask(socket, &Request::Jobs {})? {
+        Response::Jobs { jobs, .. } => jobs,
+        other => return Err(unexpected(other)),
     };
     for wanted in jobs.iter().flat_map(crate::wanted::of) {
         println!("{}", wanted.sentence());
@@ -176,8 +178,9 @@ pub fn asked(socket: &Path) -> Done {
 
 /// Lets a job reach a site, as the dashboard's button does.
 pub fn allow(socket: &Path, job: &str, site: &str) -> Done {
-    let Response::Jobs { jobs, .. } = ask(socket, &Request::Jobs {})? else {
-        return Err(ExitCode::FAILURE);
+    let jobs = match ask(socket, &Request::Jobs {})? {
+        Response::Jobs { jobs, .. } => jobs,
+        other => return Err(unexpected(other)),
     };
     let Some(job) = jobs.iter().find(|one| one.name == job) else {
         eprintln!("pipeos: there is no job {job}");

@@ -7,9 +7,13 @@ use door::{Account, HeardJobs};
 
 use super::Web;
 use super::help::{self, Warning};
-use super::html::{alone, esc, group, icon, is_owner, page_link, problem, row, warning_row};
+use super::html::{
+    self, Look, alone, buttons, choice, choosing_button, copy_line, field, first_in_form, form, form_of, group, hero,
+    hidden, icon, is_owner, link_button, option, page_link, problem, row, select, small_form, status, verdict,
+    warning_row,
+};
 use super::http::{Answer, Asked};
-use super::pages::{hero, moment, not_now, small_form, verdict};
+use super::pages::{moment, not_now};
 use crate::boxes::{Measured, SHORT, STANDARD, Share, Shown, Theirs};
 use crate::work::{Work, same_person};
 
@@ -17,10 +21,7 @@ impl Web {
     /// The boxes, as they are this moment. The page asks for it again every
     /// few seconds.
     pub(super) fn live(&self, who: &Account) -> String {
-        format!(
-            r#"<div class="live" data-live="/cluster/now" aria-live="polite">{}</div>"#,
-            self.cluster_now(who)
-        )
+        html::live("/cluster/now", &self.cluster_now(who))
     }
 
     pub(super) fn cluster_now(&self, who: &Account) -> String {
@@ -79,25 +80,17 @@ impl Web {
         let rows: String = waiting
             .iter()
             .map(|one| {
-                format!(
-                    r#"<li><label class="row"><input type="checkbox" name="{id}" checked><span class="text"><b>{model}</b><small>Box {short}, check {digits}</small></span></label></li>"#,
-                    id = esc(&one.id),
-                    model = esc(&one.model),
-                    short = esc(&one.id[..4]),
-                    digits = six(one.digits),
-                )
+                let second = format!("Box {}, check {}", &one.id[..4], six(one.digits));
+                choice("checkbox", &one.id, "checked", &one.model, &second)
             })
             .collect();
-        let (title, button) = match waiting.len() {
+        let (title, accept) = match waiting.len() {
             1 => ("A new box is waiting", "Accept it"),
             _ => ("New boxes are waiting", "Accept them"),
         };
         let hint = "The same six digits are on the new box’s own screen. If you do not compare them, somebody on your \
                     network could pass another machine off as yours.";
-        format!(
-            r#"<form method="post" action="/cluster/accept" class="form">{}<div class="go"><button class="btn main pill">{button}</button></div></form>"#,
-            group(title, &rows, hint)
-        )
+        form("/cluster/accept", &group(title, &rows, hint), accept)
     }
 
     /// The measurement that runs, or the last result.
@@ -127,7 +120,7 @@ impl Web {
     /// The button that starts a measurement, or stops it.
     fn count_form(&self) -> String {
         if self.boxes.count_now().0.is_some() {
-            return r#"<form method="post" action="/cluster/count/stop" class="form"><div class="go"><button class="btn">Stop</button></div></form>"#.into();
+            return small_form("/cluster/count/stop", "", "Stop");
         }
         let hint = format!(
             "The same sum each time: the record gaps between the primes below {}, on this box alone and then on \
@@ -135,10 +128,11 @@ impl Web {
              computing, and nothing about the network or the storage.",
             words(STANDARD)
         );
-        format!(
-            r#"<form method="post" action="/cluster/count" class="form">{}<div class="go"><button class="btn" name="below" value="{STANDARD}">Measure</button> <button class="btn" name="below" value="{SHORT}">A short try</button></div></form>"#,
-            group("Measure", "", &hint)
-        )
+        let tries = choosing_button(Look::Soft, "below", &STANDARD.to_string(), "Measure")
+            + " "
+            + &choosing_button(Look::Soft, "below", &SHORT.to_string(), "A short try");
+        let inside = group("Measure", "", &hint) + &buttons(&tries);
+        form_of("/cluster/count", "", &inside)
     }
 
     pub(super) fn cluster(&self, who: &Account, why: &str) -> Answer {
@@ -163,27 +157,24 @@ impl Web {
             // three that are a team become four when a fourth has joined
             let a_team = cluster::Role::are_a_team(&held) && (all.len() < 4 || held.len() >= 4);
             if !a_team && all.len() >= cluster::Role::FEWEST {
-                body += &format!(
-                    r#"<form method="post" action="/cluster/team" class="form">{}<div class="go"><button class="btn main pill">Make this cluster a team</button></div></form>"#,
-                    group(
+                body += &form(
+                    "/cluster/team",
+                    &group(
                         "A team",
                         "",
                         "Boxes that build something together: one hands out the work, one writes it, one tests it, and one runs it. The first four boxes get the four roles. With three boxes, the third tests and runs.",
-                    )
+                    ),
+                    "Make this cluster a team",
                 );
             }
             if all.iter().any(|one| one.role.is_some()) {
-                let boxes: String = all
-                    .iter()
-                    .map(|one| format!(r#"<option value="{}">{}</option>"#, esc(&one.id), esc(&one.name)))
-                    .collect();
+                let boxes: String = all.iter().map(|one| option(Some(&one.id), &one.name)).collect();
                 let roles: String = cluster::Role::EVERY
                     .iter()
-                    .map(|role| format!(r#"<option value="{}">{}</option>"#, role.name(), role.called()))
+                    .map(|role| option(Some(role.name()), role.called()))
                     .collect();
-                let rows = format!(
-                    r#"<li><label class="entry"><span>Box</span><select name="id">{boxes}</select></label></li><li><label class="entry"><span>Role</span><select name="role">{roles}<option value="">No role</option></select></label></li>"#
-                );
+                let rows =
+                    select("Box", "id", &boxes) + &select("Role", "role", &(roles + &option(Some(""), "No role")));
                 body += &small_form(
                     "/cluster/role",
                     &group(
@@ -194,36 +185,39 @@ impl Web {
                     "Give it",
                 );
             }
-            let choice = |boxes: &[Shown]| -> String {
-                let options: String = boxes
-                    .iter()
-                    .map(|one| format!(r#"<option value="{}">{}</option>"#, esc(&one.id), esc(&one.name)))
-                    .collect();
-                format!(r#"<li><label class="entry"><span>Box</span><select name="id">{options}</select></label></li>"#)
+            let a_box = |boxes: &[Shown]| -> String {
+                let options: String = boxes.iter().map(|one| option(Some(&one.id), &one.name)).collect();
+                select("Box", "id", &options)
             };
-            let name = r#"<li><label class="entry"><span>New name</span><input type="text" name="name" required maxlength="63" autocapitalize="none" autocomplete="off" spellcheck="false"></label></li>"#;
+            let name = field(
+                "New name",
+                "name",
+                "text",
+                "",
+                r#"maxlength="63" autocapitalize="none" autocomplete="off" spellcheck="false""#,
+            );
             body += &small_form(
                 "/cluster/rename",
                 &group(
                     "Give a box a name",
-                    &(choice(&self.boxes.members()) + name),
+                    &(a_box(&self.boxes.members()) + &name),
                     "Small letters, numbers and dashes. A box named desk is at desk.local",
                 ),
                 "Give it",
             );
-            body += &small_form(
+            let remove = small_form(
                 "/cluster/remove",
                 &group(
                     "Take a box out",
-                    &choice(&others),
+                    &a_box(&others),
                     &format!("It keeps its own data. {TRUST_AGAIN}"),
                 ),
                 "Take it out",
-            )
-            .replace(
-                "<form ",
+            );
+            body += &first_in_form(
+                &remove,
                 &format!(
-                    r#"<form data-sure="Take this box out of the cluster?" data-lost="{TRUST_AGAIN} To have this box back, it has to be accepted again." "#
+                    r#"data-sure="Take this box out of the cluster?" data-lost="{TRUST_AGAIN} To have this box back, it has to be accepted again.""#
                 ),
             );
         }
@@ -260,21 +254,21 @@ impl Web {
                 name = gone.name
             );
             body += &group(&format!("{} was taken out", gone.name), &rows, &hint);
-            body += &format!(
-                r#"<form method="post" action="/cluster/removed/done" class="form"><input type="hidden" name="id" value="{}"><div class="go"><button class="btn">{} is done</button></div></form>"#,
-                esc(&gone.id),
-                esc(&gone.name)
+            body += &small_form(
+                "/cluster/removed/done",
+                &hidden("id", &gone.id),
+                &format!("{} is done", gone.name),
             );
         }
         if taken.is_empty() {
             let row = row(&icon("yes", "ok"), "Nothing is left to see to", "", "");
             body = group("", &row, "");
         } else if !silent.is_empty() {
-            body = format!(
-                r#"<p class="bad" role="alert">The list may not be whole: {} did not answer. Read it again when every box answers. {}</p>"#,
-                esc(&silent.join(", ")),
-                help::link(Warning::BoxTakenOut)
-            ) + &body;
+            let why = format!(
+                "the list may not be whole: {} did not answer. Read it again when every box answers.",
+                silent.join(", ")
+            );
+            body = problem(&why, Warning::BoxTakenOut) + &body;
         }
         Ok(Answer::page(200, self.page(who, "/cluster", "Taken out", &body)))
     }
@@ -325,8 +319,7 @@ impl Web {
             .iter()
             .filter(|one| !one.is_this)
             .map(|one| {
-                let name = esc(&one.name);
-                let end = format!(r#"<a class="btn" href="https://{name}.local/">Open</a>"#);
+                let end = link_button(Look::Soft, &format!("https://{}.local/", one.name), "Open");
                 let second = if one.up { "" } else { "Not answering" };
                 row(&icon("box", ""), &one.name, second, if one.up { &end } else { "" })
             })
@@ -418,7 +411,7 @@ fn one_list(work: &[(Shown, Theirs<Work>)]) -> String {
         } else {
             format!("https://{}.local", one.name)
         };
-        format!(r#"<a class="btn" href="{}">Open</a>"#, esc(&(at + path)))
+        link_button(Look::Soft, &(at + path), "Open")
     };
     let each = || {
         work.iter().filter_map(|(one, work)| match work {
@@ -501,14 +494,15 @@ fn member(one: &Shown, empty: bool) -> String {
         _ => icon("yes", "ok"),
     };
     let end = if one.is_this {
-        r#"<span class="quiet">This box</span>"#.to_string()
+        status("quiet", "This box")
     } else if one.up && empty {
-        format!(
-            r#"<a class="btn" href="https://{}.local/setup/back">Restore a box onto it</a>"#,
-            esc(&one.name)
+        link_button(
+            Look::Soft,
+            &format!("https://{}.local/setup/back", one.name),
+            "Restore a box onto it",
         )
     } else if one.up {
-        format!(r#"<a class="btn" href="https://{}.local/">Open</a>"#, esc(&one.name))
+        link_button(Look::Soft, &format!("https://{}.local/", one.name), "Open")
     } else {
         String::new()
     };
@@ -570,7 +564,7 @@ fn measured(one: &Measured) -> String {
         );
     }
     rows += &strip(&one.shares, &one.pieces);
-    rows += &format!(r#"<li><p class="result">{}</p></li>"#, esc(&one.line()));
+    rows += &copy_line(&one.line());
     let hint = if one.limit == STANDARD {
         "The line at the end is the whole result, to hold beside another cluster’s."
     } else {
@@ -582,25 +576,12 @@ fn measured(one: &Measured) -> String {
 /// The numbers from nothing to the limit as a strip, each piece in the
 /// colour of the box that sieved it, and under it which box has which.
 fn strip(shares: &[Share], pieces: &[Option<usize>]) -> String {
-    let piece = |(at, who): (usize, &Option<usize>)| {
-        let class = who.map_or_else(|| "none".into(), |who| format!("b{}", who % 8));
-        format!(r#"<rect class="{class}" x="{at}" width="1.05" height="1"/>"#)
-    };
-    let bars: String = pieces.iter().enumerate().map(piece).collect();
-    let name = |(at, share): (usize, &Share)| {
+    let said = |share: &Share| {
         let lost = if share.lost { ", stopped answering" } else { "" };
-        format!(
-            r#"<span><svg class="dot" viewBox="0 0 1 1" aria-hidden="true"><rect class="b{}" width="1" height="1"/></svg>{}: {} pieces{lost}</span>"#,
-            at % 8,
-            esc(&share.name),
-            share.pieces
-        )
+        format!("{}: {} pieces{lost}", share.name, share.pieces)
     };
-    let names: String = shares.iter().enumerate().map(name).collect();
-    format!(
-        r#"<li><div class="strip"><svg viewBox="0 0 {} 1" preserveAspectRatio="none" role="img" aria-label="Which box sieved which piece"><rect class="none" width="100%" height="1"/>{bars}</svg><p class="quiet">{names}</p></div></li>"#,
-        pieces.len().max(1)
-    )
+    let boxes: Vec<String> = shares.iter().map(said).collect();
+    html::strip("Which box sieved which piece", pieces, &boxes)
 }
 
 fn seconds(took: Duration) -> String {

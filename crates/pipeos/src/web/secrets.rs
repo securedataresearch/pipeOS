@@ -5,7 +5,10 @@ use door::{Account, Program, Request, Response, Secret};
 
 use super::Web;
 use super::help::Warning;
-use super::html::{esc, group, icon, problem, row};
+use super::html::{
+    Look, aside, button, copy_line, empty_input, esc, group, hidden, hint_line, icon, press, problem, row, tick_under,
+    typed_row,
+};
 use super::http::{Answer, Asked};
 use crate::asks::NOT_AN_ANSWER;
 
@@ -21,9 +24,7 @@ impl Web {
         let held = self.keys_held(&Request::Keys {})?;
         let mut body = problem(why, Warning::KeyRefused);
         let ask = |request: &Request, limit| self.door.ask_within(request, limit);
-        let press = |to: &str, more: &str, button: &str| {
-            format!(r#"<form method="post" action="{to}"{more}><button class="btn main">{button}</button></form>"#)
-        };
+        let act = |to: &str, more: &str, words: &str| press(to, more, "", &button(Look::Main, words));
         for program in Program::ALL {
             let (version, _) = crate::fetched::state(&ask, program)?;
             let (what, called) = (program.folder(), program.called());
@@ -34,12 +35,12 @@ impl Web {
                         &icon("yes", "ok"),
                         &format!("The {what} is on"),
                         &format!("{called} {version}, fetched from {}", program.by()),
-                        &press(&to, "", "Get the newest"),
+                        &act(&to, "", "Get the newest"),
                     ) + &row(
                         &icon("no", ""),
                         "Turn it off",
                         "",
-                        &press(
+                        &act(
                             &format!("{to}/off"),
                             &format!(
                                 r#" data-sure="Turn the {what} off?" data-lost="Its program is removed from this box. Jobs that use it stop working until it is on again.""#
@@ -52,7 +53,7 @@ impl Web {
                     &icon("no", ""),
                     &format!("The {what} is off"),
                     "",
-                    &press(&to, "", &format!("Turn the {what} on")),
+                    &act(&to, "", &format!("Turn the {what} on")),
                 ),
             };
             let (title, hint) = match program {
@@ -79,7 +80,7 @@ impl Web {
                     &icon("no", ""),
                     "Turn them off",
                     "",
-                    &press(
+                    &act(
                         "/secrets/tools/off",
                         r#" data-sure="Turn the build tools off?" data-lost="They are removed from this box. A job that builds a program stops working until they are on again.""#,
                         "Turn off",
@@ -90,7 +91,7 @@ impl Web {
                     &icon("no", ""),
                     "The build tools are off",
                     "",
-                    &press("/secrets/tools", "", "Turn the build tools on"),
+                    &act("/secrets/tools", "", "Turn the build tools on"),
                 )
             };
             let hint = "For a box whose assistant writes programs: a C compiler, make and Rust. Turning them on \
@@ -101,29 +102,34 @@ impl Web {
         }
         let together = self.boxes.in_a_cluster();
         let everywhere = if together {
-            r#"<label class="quiet"><input type="checkbox" name="everywhere" checked> On every box of the cluster</label>"#
+            tick_under("everywhere", "On every box of the cluster")
         } else {
-            ""
+            String::new()
         };
         for (name, called) in door::KEYS {
-            let hidden = format!(r#"<input type="hidden" name="name" value="{name}">"#);
+            let sent = hidden("name", name);
             let is_held = held.iter().any(|one| one == name);
-            let (mark, how, button) = if is_held {
+            let (mark, how, keeps) = if is_held {
                 (icon("yes", "ok"), "The box has it. It is not shown again.", "Replace")
             } else {
                 (icon("key", ""), "The box has none", "Keep")
             };
             let mut rows = row(&mark, &format!("The {called} key"), how, "");
-            rows += &format!(
-                r#"<li><form class="row" method="post" action="/secrets/keep">{hidden}<span class="text"><input type="password" name="value" required autocomplete="off" aria-label="The {} key">{everywhere}</span><button class="btn main">{button}</button></form></li>"#,
-                esc(called)
+            let typed = format!(r#"required autocomplete="off" aria-label="The {} key""#, esc(called));
+            rows += &typed_row(
+                "/secrets/keep",
+                "",
+                &sent,
+                &(empty_input("password", "value", &typed) + &everywhere),
+                &button(Look::Main, keeps),
             );
             if is_held {
-                let forget = format!(
-                    r#"<form method="post" action="/secrets/forget" data-sure="Forget the {} key?" data-lost="Jobs that are handed it will be without{}.">{hidden}<button class="btn">Forget</button></form>"#,
+                let sure = format!(
+                    r#" data-sure="Forget the {} key?" data-lost="Jobs that are handed it will be without{}.""#,
                     esc(called),
                     if together { ", on every box of the cluster" } else { "" }
                 );
+                let forget = press("/secrets/forget", &sure, &sent, &button(Look::Soft, "Forget"));
                 rows += &row(&icon("no", ""), "Forget it", "", &forget);
             }
             if name == "PIPE_RELAY_TOKEN" {
@@ -132,16 +138,20 @@ impl Web {
                 } else {
                     "this box"
                 };
-                rows += &format!(
-                    r#"<li><form class="row" method="post" action="/secrets/pipe"><span class="text"><input type="password" name="value" required autocomplete="off" aria-label="A cluster key from pipe"><span class="quiet">Or a cluster key, made at pipe.online under your names: {whom} then gets a name of its own at pipe, and its own pipe key.</span></span><button class="btn main">Sign in</button></form></li>"#
-                );
+                let typed = empty_input(
+                    "password",
+                    "value",
+                    r#"required autocomplete="off" aria-label="A cluster key from pipe""#,
+                ) + &aside(&format!(
+                    "Or a cluster key, made at pipe.online under your names: {whom} then gets a name of its own at pipe, and its own pipe key."
+                ));
+                rows += &typed_row("/secrets/pipe", "", "", &typed, &button(Look::Main, "Sign in"));
             }
             body += &group(called, &rows, "");
         }
-        body +=
-            r#"<p class="hint">A key is handed to the jobs you choose, on each job's page, and to nothing else.</p>"#;
+        body += &hint_line("A key is handed to the jobs you choose, on each job's page, and to nothing else.");
         body += &self.resident()?;
-        body += &self.remote(everywhere)?;
+        body += &self.remote(&everywhere)?;
         Ok(Answer::page(200, self.page(who, "/secrets", "Secrets", &body)))
     }
 
@@ -156,12 +166,12 @@ impl Web {
                     accept a box, update, start a job. It cannot see passwords, the recovery code or the box's own \
                     keys, and it is not the administrator of the system underneath.";
         let rows = if on {
-            let off =
-                r#"<form method="post" action="/secrets/resident/off"><button class="btn">No longer</button></form>"#;
-            row(&icon("yes", "ok"), "The assistant may manage this box", "", off)
+            let off = press("/secrets/resident/off", "", "", &button(Look::Soft, "No longer"));
+            row(&icon("yes", "ok"), "The assistant may manage this box", "", &off)
         } else {
-            let allow = r#"<form method="post" action="/secrets/resident" data-sure="Let the assistant manage this box?" data-lost="Whoever may write to this box on the board can then have it do what an Owner does on these pages."><button class="btn main">Allow</button></form>"#;
-            row(&icon("no", ""), "The assistant may not manage this box", "", allow)
+            let sure = r#" data-sure="Let the assistant manage this box?" data-lost="Whoever may write to this box on the board can then have it do what an Owner does on these pages.""#;
+            let allow = press("/secrets/resident", sure, "", &button(Look::Main, "Allow"));
+            row(&icon("no", ""), "The assistant may not manage this box", "", &allow)
         };
         Ok(group("What this box's own assistant may do", &rows, hint))
     }
@@ -176,26 +186,35 @@ impl Web {
                     the recovery code or the box's own keys. It is not the administrator of the system underneath.";
         let rows = match key {
             Some(key) => {
-                let off = format!(
-                    r#"<form method="post" action="/secrets/remote/off" data-sure="Turn ssh off?" data-lost="Nobody can manage this box from another computer until it is on again.{}"><button class="btn">Turn off</button></form>"#,
+                let sure = format!(
+                    r#" data-sure="Turn ssh off?" data-lost="Nobody can manage this box from another computer until it is on again.{}""#,
                     if self.boxes.in_a_cluster() {
                         " It is turned off on every box of the cluster."
                     } else {
                         ""
                     }
                 );
+                let off = press("/secrets/remote/off", &sure, "", &button(Look::Soft, "Turn off"));
                 row(
                     &icon("yes", "ok"),
                     "It is on, for one key",
                     &format!("ssh manage@{name}.local"),
                     "",
-                ) + &format!(r#"<li><p class="quiet code">{}</p></li>"#, esc(&key))
+                ) + &copy_line(&key)
                     + &row(&icon("no", ""), "Turn it off", "", &off)
             }
             None => {
                 row(&icon("no", ""), "It is off", "", "")
-                    + &format!(
-                        r#"<li><form class="row" method="post" action="/secrets/remote"><span class="text"><input type="text" name="key" required autocomplete="off" spellcheck="false" placeholder="ssh-ed25519 AAAA…" aria-label="A public key">{everywhere}</span><button class="btn main">Turn on</button></form></li>"#
+                    + &typed_row(
+                        "/secrets/remote",
+                        "",
+                        "",
+                        &(empty_input(
+                            "text",
+                            "key",
+                            r#"required autocomplete="off" spellcheck="false" placeholder="ssh-ed25519 AAAA…" aria-label="A public key""#,
+                        ) + everywhere),
+                        &button(Look::Main, "Turn on"),
                     )
             }
         };
