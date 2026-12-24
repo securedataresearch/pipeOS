@@ -1,5 +1,5 @@
 #!/bin/sh
-# inputs: @programs scripts/door-stand-ins
+# inputs: @programs scripts/door-stand-ins scripts/rows
 #
 # The two programs, end to end, as built for the box: pipeos asks pipeosd
 # through the door and prints the answer; a user who is not the allowed one

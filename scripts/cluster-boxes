@@ -11,8 +11,7 @@ chmod 0755 "$d"
 # pipeosd and its pages; folderN, set with `runs`. A check sets drive_options.
 # Every other name set here begins with _ and is this file's alone
 # (scripts/check-ci compares).
-n=0; fail=0
-row() { n=$((n + 1)); if [ "$2" = ok ]; then echo "PASS $n $1"; else echo "FAIL $n $1"; fail=1; fi; }
+. scripts/rows
 _programs=''
 # shellcheck disable=SC2329  # run by the trap
 finish() {

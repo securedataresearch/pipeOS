@@ -1,5 +1,5 @@
 #!/bin/sh
-# inputs: @programs docs/style.md scripts/door-stand-ins scripts/in-firefox image/services image/outside image/toolbox image/system/etc/pipeos/clock.conf image/trial-keys/
+# inputs: @programs docs/style.md scripts/door-stand-ins scripts/in-firefox image/services image/outside image/toolbox image/system/etc/pipeos/clock.conf image/trial-keys/ scripts/rows
 #
 # The dashboard, as built for the box and asked over the network as a browser
 # asks it (#361, #391). Needs curl, openssl, python3, firefox, ip and unshare, and

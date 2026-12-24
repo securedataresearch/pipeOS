@@ -1,5 +1,5 @@
 #!/bin/sh
-# inputs: @image docs/core.md
+# inputs: @image docs/core.md scripts/rows
 # (Not crates/: a change to the programs alone is not run through this
 # check until it is merged, when every check runs. scripts/ci.sh.)
 #
@@ -28,8 +28,7 @@ grep -q "/rust-$channel-x86_64-unknown-linux-musl\.tar\.xz\$" image/build-tools.
 t=$(mktemp -d)
 trap 'rm -rf "$t"' EXIT
 
-n=0; fail=0
-row() { n=$((n + 1)); if [ "$2" = ok ]; then echo "PASS $n $1"; else echo "FAIL $n $1"; fail=1; fi; }
+. scripts/rows
 
 # built twice by scripts/build-trial: this checkout as it stands, as a tag
 # on a scratch repository. The first is the run's one build when

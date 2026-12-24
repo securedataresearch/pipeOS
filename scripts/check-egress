@@ -1,5 +1,5 @@
 #!/bin/sh
-# inputs: @programs image/system/etc/pipeos/firewall.nft scripts/door-stand-ins scripts/as-root
+# inputs: @programs image/system/etc/pipeos/firewall.nft scripts/door-stand-ins scripts/as-root scripts/rows
 #
 # What a job may reach on the network (#571), tried with jobs as their own
 # users, the box's own firewall rules, and sites that speak real TLS, all in
@@ -114,8 +114,7 @@ until curl -sk -o /dev/null --max-time 1 https://198.51.100.2/; do
     sleep 0.1
 done
 
-n=0; fail=0
-row() { n=$((n + 1)); if [ "$2" = ok ]; then echo "PASS $n $1"; else echo "FAIL $n $1"; fail=1; fi; }
+. scripts/rows
 as() { user=$1; shift; setpriv --reuid "$user" --regid "$user" --clear-groups "$@"; }
 ask() { out=$(as 800 "$t/pipeos" --socket "$t/run/door.sock" "$@" 2>&1) && rc=0 || rc=$?; }
 

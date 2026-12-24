@@ -1,5 +1,5 @@
 #!/bin/sh
-# inputs: @programs scripts/door-stand-ins scripts/next-version-list scripts/as-root image/trial-keys/
+# inputs: @programs scripts/door-stand-ins scripts/next-version-list scripts/as-root image/trial-keys/ scripts/rows
 #
 # An update, a version being tried, and going back, on a stand-in box: the
 # things a virtual machine cannot show cheaply, such as that no other
@@ -24,10 +24,10 @@ stand_in() { # stand_in DISK ID: a disk with four partitions of 2 MB, in $t
 # the rows with a job, run again by the end of this file as root. DIR has the
 # image with its signature file, and two versions of pipeosd
 if [ "${1:-}" = as-root ]; then
+    . scripts/rows
     t=$2 bin=$3 n=$4 fail=0 pid=''
     trap 'kill -KILL $pid 2>/dev/null || true; rm -rf "$t"' EXIT
     ip link set lo up
-    row() { n=$((n + 1)); if [ "$2" = ok ]; then echo "PASS $n $1"; else echo "FAIL $n $1"; fail=1; fi; }
     ask() { out=$("$bin/pipeos" --socket "$t/door.sock" "$@" 2>&1) && rc=0 || rc=$?; }
     stop() { kill "$pid" 2>/dev/null || true; wait "$pid" 2>/dev/null || true; pid=; }
     made=crates/release/tests/grubenv

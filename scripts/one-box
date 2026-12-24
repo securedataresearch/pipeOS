@@ -24,8 +24,7 @@ cp "$3/pipeos" "$3/pipeosd" "$t/"
 mkdir "$t/data"
 chmod 0755 "$t" "$t/data"
 echo "/dev/sda4 $t/data ext4 rw,nosuid,nodev,noatime 0 0" > "$t/mounts"
-n=0; fail=0
-row() { n=$((n + 1)); if [ "$2" = ok ]; then echo "PASS $n $1"; else echo "FAIL $n $1"; fail=1; fi; }
+. scripts/rows
 as() { _user=$1; shift; setpriv --reuid "$_user" --regid "$_user" --clear-groups "$@"; }
 ask() { out=$(as 800 "$t/pipeos" --socket "$t/run/door.sock" "$@" 2>&1) && rc=0 || rc=$?; }
 # within SECONDS COMMAND: until it is so. The command is asked again and

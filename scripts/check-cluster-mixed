@@ -1,5 +1,5 @@
 #!/bin/sh
-# inputs: @programs scripts/door-stand-ins scripts/as-root scripts/cluster-boxes image/trial-keys/
+# inputs: @programs scripts/door-stand-ins scripts/as-root scripts/cluster-boxes image/trial-keys/ scripts/rows
 #
 # A cluster while it is updated (#432): three boxes on the version released
 # last, which get the one built here one after another, as an update does it,

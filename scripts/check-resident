@@ -1,5 +1,5 @@
 #!/bin/sh
-# inputs: @programs scripts/one-box scripts/door-stand-ins scripts/as-root scripts/team-stand-ins
+# inputs: @programs scripts/one-box scripts/door-stand-ins scripts/as-root scripts/team-stand-ins scripts/rows
 #
 # A box's own assistant, and what is done on a box without a browser (#440):
 # the real programs and a real job, with stand-ins for pipe and Claude Code

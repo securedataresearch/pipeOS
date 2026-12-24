@@ -1,5 +1,5 @@
 #!/bin/sh
-# inputs: @programs scripts/door-stand-ins scripts/as-root
+# inputs: @programs scripts/door-stand-ins scripts/as-root scripts/rows
 #
 # The working set (#520), with the real programs and a real memory that is
 # too small: what could not be read at the start stays on the stick (the
@@ -20,8 +20,7 @@ fi
 t=$2 bin=$3 pid=''
 # all that is made here is root's, and only root can be sure to remove it
 trap 'kill -KILL $pid 2>/dev/null || true; umount "$t/memory" 2>/dev/null || true; rm -rf "$t/data" "$t/before" "$t/memory" "$t/memory.known" "$t/daemon.log" "$t/door.sock"' EXIT
-n=0; fail=0
-row() { n=$((n + 1)); if [ "$2" = ok ]; then echo "PASS $n $1"; else echo "FAIL $n $1"; fail=1; fi; }
+. scripts/rows
 ask() { out=$("$bin/pipeos" --socket "$t/door.sock" "$@" 2>&1) && rc=0 || rc=$?; }
 start() { # start SIZE [more options]: with a memory of that size, empty
     umount "$t/memory" 2>/dev/null || true

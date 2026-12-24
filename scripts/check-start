@@ -1,5 +1,5 @@
 #!/bin/sh
-# inputs: @image scripts/try-in-vm scripts/make-broken-image scripts/next-version-list
+# inputs: @image scripts/try-in-vm scripts/make-broken-image scripts/next-version-list scripts/rows
 # (Not crates/: starting machines is the slowest thing here, so a change to
 # the programs alone starts none until it is merged, when every check runs.
 # A change to how pipeosd updates, goes back or meets its slots is tried
@@ -25,11 +25,10 @@ export PIPEOS_PACKAGE_CACHE
 t=$(mktemp -d)
 trap 'rm -rf "$t"' EXIT
 
-n=0; fail=0
 # the end of a machine's log, for a row that failed; the log may not end in a
 # new line, and the row's own line must start one
 show() { tail -n 5 "$@" 2>/dev/null || true; echo; }
-row() { n=$((n + 1)); if [ "$2" = ok ]; then echo "PASS $n $1"; else echo "FAIL $n $1"; fail=1; fi; }
+. scripts/rows
 
 trial=${PIPEOS_TRIAL:-$t/trial}
 if ! "$here/scripts/build-trial" --once "$trial" 2027.03 >"$t/build.log" 2>&1; then

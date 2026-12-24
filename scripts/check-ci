@@ -10,8 +10,7 @@ cd "$(dirname "$0")/.."
 here=$PWD
 t=$(mktemp -d)
 trap 'rm -rf "$t"' EXIT
-n=0; fail=0
-row() { n=$((n + 1)); if [ "$2" = ok ]; then echo "PASS $n $1"; else echo "FAIL $n $1"; fail=1; fi; }
+. scripts/rows
 unset PIPEOS_CI_ALL GITHUB_STEP_SUMMARY
 export PIPEOS_CI_BASE=base
 # what passed is remembered here, and forgotten with each fresh repository

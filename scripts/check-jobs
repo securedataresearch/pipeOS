@@ -1,5 +1,5 @@
 #!/bin/sh
-# inputs: @programs scripts/door-stand-ins scripts/as-root image/build-tools.lock
+# inputs: @programs scripts/door-stand-ins scripts/as-root image/build-tools.lock scripts/rows
 #
 # Jobs and the assistant are not root (#438), tried with the real programs and
 # real users: pipeosd runs as root (scripts/as-root), the dashboard's user
@@ -36,8 +36,7 @@ cp -r "$2/build-tools" "$2/build-tools.lock" "$t/"
 mkdir "$t/data"
 chmod 0755 "$t" "$t/data"
 echo "/dev/sda4 $t/data ext4 rw,nosuid,nodev,noatime 0 0" > "$t/mounts"
-n=0; fail=0
-row() { n=$((n + 1)); if [ "$2" = ok ]; then echo "PASS $n $1"; else echo "FAIL $n $1"; fail=1; fi; }
+. scripts/rows
 as() { user=$1; shift; setpriv --reuid "$user" --regid "$user" --clear-groups "$@"; }
 ask() { out=$(as 800 "$t/pipeos" --socket "$t/run/door.sock" "$@" 2>&1) && rc=0 || rc=$?; }
 refusals() { echo "$1" | grep -c 'Permission denied' || true; }
