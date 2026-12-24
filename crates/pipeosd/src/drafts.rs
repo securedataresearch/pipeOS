@@ -227,9 +227,12 @@ fn asked_of_it() -> String {
          - It reaches no site unless an Owner allows that site later. Use none unless the task needs it.\n\
          - It ends with 0 only if it did what was asked. Otherwise it says why in plain words and ends with \
          another number.\n\
+         - A date or a time it writes is by the box's clock, which is UTC: the result says so beside it.\n\
          These programs are on the box: {}.\n\n\
          Answer with two or three plain sentences that say what the script does, and then the whole script \
-         between a line ```sh and a line ```. You cannot run it: the box tries it, so do not say that it works.\n",
+         between a line ```sh and a line ```. The sentences are for that person: no word of Linux or of \
+         programming in them (not \"symbolic link\", \"hidden file\", \"server\", \"exit\"), and if the script \
+         writes a date, they say that it is in UTC, which can be a day off near midnight. You cannot run it: the box tries it, so do not say that it works.\n",
         programs.join(" ")
     )
 }

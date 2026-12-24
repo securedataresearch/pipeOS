@@ -49,6 +49,21 @@ fn left(results: &Path, tried: &Trial) -> (PathBuf, Vec<String>) {
     (folder, files)
 }
 
+/// What a small file of words holds, to be shown under its name: nobody
+/// should have to fetch a file to read two lines. None for a longer one, or
+/// one that is not words.
+fn short_text(path: &Path) -> Option<String> {
+    /// The longest file that is shown, in bytes, and the most lines of it.
+    const MOST: u64 = 2_000;
+    const LINES: usize = 12;
+    if fs::symlink_metadata(path).ok().filter(fs::Metadata::is_file)?.len() > MOST {
+        return None;
+    }
+    let holds = String::from_utf8(fs::read(path).ok()?).ok()?;
+    let words = !holds.trim().is_empty() && !holds.chars().any(|c| c.is_control() && c != '\n' && c != '\t');
+    (words && holds.lines().count() <= LINES).then_some(holds)
+}
+
 /// What is sent to Anthropic for a draft, each in a row.
 fn sent(draft: &Draft) -> String {
     let file = |name: &str, second: &str| row(&icon("file", ""), name, second, "");
@@ -288,13 +303,16 @@ impl Web {
     fn trial(&self, tried: &Trial) -> Result<String, String> {
         let (_, results) = self.the_jobs()?;
         let mut rows = match &tried.problem {
-            None => row(&icon("yes", "ok"), "It ran to its end", "", ""),
+            None => row(&icon("yes", "ok"), "It worked", "", ""),
             Some(why) => warning_row(&icon("no", "bad"), "It did not work", why, "", Warning::JobFailed),
         };
-        let (_, files) = left(&results, tried);
+        let (folder, files) = left(&results, tried);
         for name in &files {
             let to = format!("{DRAFT}/file?name={}", super::jobs::encoded(name));
             rows += &page_link(&icon("file", ""), name, &to);
+            if let Some(holds) = short_text(&folder.join(name)) {
+                rows += &printed_row(&holds);
+            }
         }
         if files.is_empty() {
             rows += &row(&icon("file", ""), "It left nothing", "", "");

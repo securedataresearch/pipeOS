@@ -41,9 +41,10 @@ impl Web {
         body += &group("This box", &of_box, PRICE);
         let of_jobs: String = jobs
             .iter()
-            .map(|one| {
-                let second = format!("{}: ", role(&one.role));
-                figure("person", &one.job, &second, &one.month)
+            .map(|one| match one.role.as_str() {
+                // the job that writes scripts is the box's own: its name is nobody's
+                "writer" => figure("person", role(&one.role), "", &one.month),
+                _ => figure("person", &one.job, &format!("{}: ", role(&one.role)), &one.month),
             })
             .collect();
         let of_jobs = if of_jobs.is_empty() {
