@@ -123,7 +123,7 @@ impl Web {
             + &group(
                 "",
                 &code,
-                "The four words and numbers that were written down for the box the backup is of.",
+                "The words that were kept on paper for the box the backup is of, in their order.",
             );
         let body = hero(
             &icon("box", "big"),

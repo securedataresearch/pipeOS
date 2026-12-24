@@ -549,7 +549,7 @@ fn bring_back(drive: &str, code: &str, settings: &Settings) -> Result<String, St
         data: &settings.data_volume,
     };
     // typed off paper: as the box wrote it when it made the key
-    let head = backup::bring_back(&mut drive, places, &accounts::as_made(code))?;
+    let head = backup::bring_back(&mut drive, places, &accounts::as_made(code)?)?;
     eprintln!(
         "pipeosd: brought back the box {} from its backup of {}",
         head.name, head.at

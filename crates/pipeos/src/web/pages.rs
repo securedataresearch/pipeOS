@@ -734,15 +734,17 @@ fn setup_you(name: &str, why: &str) -> Answer {
 
 /// The code, this once. The box has to be ticked before the page goes on.
 fn code_page(code: &Secret, then: &str, step: Option<(usize, usize)>) -> Answer {
-    let words: Vec<&str> = code.text().split(' ').collect();
-    let lines: Vec<String> = words.chunks(2).map(|two| esc(&two.join(" "))).collect();
+    let words: String = code
+        .text()
+        .split(' ')
+        .map(|word| format!("<li>{}</li>", esc(word)))
+        .collect();
     let body = hero(
         &icon("key", "big"),
         "Keep this code",
-        "The only way in if every Owner forgets their password. Nobody else has it, including us.",
+        "The only way in if every Owner forgets their password. Nobody else has it, including us. Print this page, or write the 24 words down in their order.",
     ) + &format!(
-        r#"<p class="list code">{}</p><form method="post" action="/recovery-code/kept" class="form"><input type="hidden" name="then" value="{then}"><ul class="list"><li><label class="row"><input type="checkbox" required><span class="text"><b>I have written it on paper</b><small>It is not shown again. Keep it away from the box.</small></span></label></li></ul><div class="go"><button class="btn main pill">Continue</button></div></form>"#,
-        lines.join("<br>")
+        r#"<div class="list"><ol class="code">{words}</ol></div><form method="post" action="/recovery-code/kept" class="form"><input type="hidden" name="then" value="{then}"><ul class="list"><li><label class="row"><input type="checkbox" required><span class="text"><b>I have it on paper</b><small>It is not shown again. Keep it away from the box.</small></span></label></li></ul><div class="go"><button class="btn main pill">Continue</button></div></form>"#
     );
     Answer::page(200, alone("Keep this code", step, &body))
 }
