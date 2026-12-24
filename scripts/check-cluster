@@ -958,7 +958,7 @@ get 1 /cluster >/dev/null; grep -q '<b>box-3</b><small>' "$t/page" || r=no
 switch_off "$dead"
 within 60 silent || r=no
 # the first box hands over what it had copied there only once it is silent too
-silent_to_first() { get 1 / >/dev/null && grep -q '<b>box-3</b><small>Not answering' "$t/page"; }
+silent_to_first() { get 1 / >/dev/null && grep -q 'box-3 is not answering' "$t/page"; }
 within 60 silent_to_first || r=no
 look
 grep -q 'The backup was made on [0-9-]* [0-9:]* UTC, less than a day ago\.' "$t/page" \

@@ -296,14 +296,15 @@ impl Web {
                 if old.is_some() {
                     self.boxes.replaced(&backed.id, &backed.name);
                 }
-                let mut then = String::from("The box restarts now. Then sign in as you did before.");
-                if !not_said.is_empty() {
+                let then = if not_said.is_empty() {
+                    "The box restarts now. Then sign in as you did before.".into()
+                } else {
                     let from = not_said.join(", ");
-                    then += &format!(
-                        " The people who came from {from} were not brought back: copy them to this box again on \
-                         the Users page of {from}."
-                    );
-                }
+                    format!(
+                        "The box restarts now. The people who came from {from} were not brought back: copy them \
+                         to this box again on the Users page of {from}. Everybody else signs in as before."
+                    )
+                };
                 let body = hero(&icon("box", "big"), &format!("{name} is back"), &esc(&then));
                 Answer::page(200, alone(TITLE, None, &format!("<div data-restarts>{body}</div>")))
             }
