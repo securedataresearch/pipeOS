@@ -131,17 +131,31 @@ pub fn updates(socket: &Path, file: Option<String>) -> Done {
             }
         }
     };
-    let (running, newer, signed, problem) = match ask(socket, &request)? {
+    say_offer(ask(socket, &request)?)
+}
+
+/// Makes this box one of the lab's, or an ordinary one again.
+pub fn lab_box(socket: &Path, on: bool) -> Done {
+    // that there is no list yet is no failure of this
+    say_offer(ask(socket, &Request::LabBox { on })?).map(|_| ExitCode::SUCCESS)
+}
+
+fn say_offer(offer: Response) -> Done {
+    let (lab, running, newer, signed, problem) = match offer {
         Response::Offer {
+            lab,
             running,
             newer,
             signed,
             problem,
             ..
-        } => (running, newer, signed, problem),
+        } => (lab, running, newer, signed, problem),
         other => return Err(unexpected(other)),
     };
     println!("running   {running}");
+    if lab {
+        println!("list      the lab's: versions on it may still be being tried");
+    }
     if let Some(why) = problem {
         println!("updates   not known: {why}");
         return Ok(ExitCode::FAILURE);
