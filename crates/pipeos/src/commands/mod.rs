@@ -62,7 +62,11 @@ pub fn run(command: &str, socket: &Path, given: Vec<String>, yes: bool) -> Resul
                 Some("short") => crate::boxes::SHORT,
                 Some(other) => return Err(format!("measure takes `short` or nothing, not '{other}'")),
             };
-            Ok(crate::measure::ask(socket, limit))
+            if crate::measure::is_ours(socket) {
+                Ok(crate::measure::ask(socket, limit))
+            } else {
+                pages::measure(socket, limit)
+            }
         }
         "pages" => {
             crate::web::print_table();

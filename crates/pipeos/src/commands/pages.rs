@@ -52,6 +52,70 @@ pub fn ask(door: &Path, path: &str, form: Option<Vec<String>>) -> Done {
     })
 }
 
+/// `pipeos measure` for whoever is not the dashboard's own user, as the one
+/// who manages the box over ssh is not: the Cluster page's button is
+/// pressed, and the page read until the measurement is done. What is
+/// printed is the same.
+pub fn measure(door: &Path, limit: u64) -> Done {
+    let page = |path: &str, form: Option<String>| {
+        let asked = Request::Page {
+            path: path.into(),
+            form,
+        };
+        match super::ask_within(door, &asked, LONGEST)? {
+            Response::Page { said } => Ok(said),
+            other => Err(super::unexpected(other)),
+        }
+    };
+    let begun = page("/cluster/count", Some(format!("below={limit}")))?;
+    if !begun.starts_with("HTTP/1.1 303") {
+        let (_, why) = begun.split_once("\r\n\r\n").unwrap_or((&begun, ""));
+        print!("{}", words(why));
+        return Ok(ExitCode::FAILURE);
+    }
+    let mut said = String::new();
+    loop {
+        let now = page("/cluster/now", None)?;
+        let now = words(now.split_once("\r\n\r\n").map_or("", |(_, page)| page));
+        let (running, result) = measuring(&now);
+        match (running, result) {
+            (Some(how), _) => {
+                if how != said {
+                    eprintln!("{how}");
+                    said = how;
+                }
+            }
+            (None, Some(line)) => {
+                println!("{line}");
+                return Ok(if line.ends_with(", right") {
+                    ExitCode::SUCCESS
+                } else {
+                    ExitCode::FAILURE
+                });
+            }
+            (None, None) => {
+                // the page shows a measurement only in a cluster
+                let _ = page("/cluster/count/stop", Some(String::new()));
+                eprintln!("pipeos: the Cluster page shows no measurement: this box is in no cluster");
+                return Ok(ExitCode::FAILURE);
+            }
+        }
+        std::thread::sleep(Duration::from_secs(1));
+    }
+}
+
+/// Of the Cluster page's words: how far a measurement that runs is, and the
+/// one line of the last result.
+fn measuring(page: &str) -> (Option<String>, Option<&str>) {
+    let mut lines = page.lines();
+    let running = lines
+        .by_ref()
+        .position(|line| line == "Measuring")
+        .and_then(|_| Some(format!("{}: {}", lines.next()?, lines.next()?)));
+    let result = page.lines().find(|line| line.starts_with("pipeOS record gaps, "));
+    (running, result)
+}
+
 /// The form as a browser sends it. A value of `-` is what was piped in.
 fn typed(fields: &[String]) -> Result<String, String> {
     let mut body = String::new();
@@ -168,6 +232,21 @@ fn words(page: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    use super::measuring;
+
+    #[test]
+    fn a_measurement_that_runs_is_told_from_the_result_of_the_one_before() {
+        let before = "Right: it is what is published\npipeOS record gaps, version 0: below 10^10, 4 boxes, right\n";
+        assert_eq!(measuring(before).0, None);
+        assert!(measuring(before).1.is_some_and(|line| line.ends_with(", right")));
+        let now = format!("Measuring\nEvery box together\n40 percent, 3 seconds\n{before}");
+        assert_eq!(
+            measuring(&now).0.as_deref(),
+            Some("Every box together: 40 percent, 3 seconds")
+        );
+        assert_eq!(measuring("Cluster\n"), (None, None));
+    }
+
     #[test]
     fn a_page_is_shown_as_its_words_and_what_its_forms_take() {
         let page = r#"<html><style>p{}</style><h1>Cluster</h1><p>Three <b>boxes</b> &amp; one</p><form method="post" action="/cluster/team"><input type="hidden" name="go" value="on"><button>Make a team</button></form>"#;
