@@ -223,13 +223,13 @@ fn carried_out(request: &Request, settings: &Settings) -> Result<Response, Strin
         }
         Request::LookAtBackup { drive, code } => look_at_backup(drive, code.text(), settings)?,
         Request::BringBack { drive, code, copies } => {
-            let name = bring_back(drive, code.text(), copies, settings)?;
+            let back = bring_back(drive, code.text(), copies, settings)?;
             // what this pipeosd holds in memory is the box that was here
             thread::spawn(|| {
                 thread::sleep(Duration::from_secs(2));
                 restart("a backup was brought back");
             });
-            Response::BroughtBack { name }
+            back
         }
         Request::Offer {} => the_offer(settings),
         Request::LabBox { on } => {

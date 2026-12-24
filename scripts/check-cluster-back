@@ -87,6 +87,8 @@ within 40 there || r=no
 # it answers still: said, and pressing on without the tick changes nothing
 look -d sure=yes
 grep -q '<h2>box-3 still answers</h2>' "$t/page" && grep -q 'name="answers"' "$t/page" || r=no
+# who would not come, and the Owner who stays, as no other could be had
+grep -q 'These people are not brought back: [^<]*Uma' "$t/page" && grep -q 'Sam stays an Owner' "$t/page" || r=no
 get 1 /cluster >/dev/null; grep -q '<b>box-3</b><small>' "$t/page" || r=no
 switch_off "$dead"
 within 60 silent || r=no
@@ -96,7 +98,7 @@ within 60 silent_to_first || r=no
 look
 grep -q 'The backup was made on [0-9-]* [0-9:]* UTC, less than a day ago\.' "$t/page" \
     && grep -q 'What was made on box-3 from [0-9-]* [0-9:]* UTC until [0-9-]* [0-9:]* UTC is lost' "$t/page" \
-    && ! grep -q 'still answers' "$t/page" && [ ! -e "$d/box5/jobs/takings" ] || r=no
+    && ! grep -q 'still answers' "$t/page" && ! grep -q 'not brought back\|stays an Owner' "$t/page" && [ ! -e "$d/box5/jobs/takings" ] || r=no
 [ "$r" = ok ] || sed 's/<[^>]*>/ /g' "$t/page" | tr -s ' \n' ' ' | cut -c1-900
 row "before the Owner confirms, the dashboard says when the backup was made and from when until when what was made is lost, and if the box still answers" "$r"
 
