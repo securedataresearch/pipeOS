@@ -157,6 +157,7 @@ fn parse_args(mut args: impl Iterator<Item = String>) -> Result<Option<Settings>
             "--working-dir" => working_dir = Some(PathBuf::from(value("--working-dir")?)),
             "--watchdog" => watchdog = Some(PathBuf::from(value("--watchdog")?)),
             "--egress-test-loopback" => egress_test.allow_loopback = true,
+            "--egress-test-roots" => egress_test.roots = Some(value("--egress-test-roots")?.into()),
             "--egress-test-host" => {
                 let spec = value("--egress-test-host")?;
                 let (host, ip) = spec

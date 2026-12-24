@@ -35,8 +35,8 @@ use rustls::server::{AlwaysResolvesServerRawPublicKeys, ClientHello, NoServerSes
 use rustls::sign::CertifiedKey;
 use rustls::version::TLS13;
 use rustls::{
-    ClientConfig, ClientConnection, DigitallySignedStruct, DistinguishedName, ServerConfig, ServerConnection,
-    SignatureScheme, StreamOwned,
+    ClientConfig, ClientConnection, DigitallySignedStruct, DistinguishedName, RootCertStore, ServerConfig,
+    ServerConnection, SignatureScheme, StreamOwned,
 };
 
 use crate::password::{hex, unhex};
@@ -184,6 +184,53 @@ impl Browsers {
             ServerConnection::new(self.config.clone()).map_err(other)?,
             stream,
         ))
+    }
+}
+
+// ---- the box and a site on the Internet
+
+/// What the box opens to a site: TLS 1.3, with the site's certificate checked
+/// against those who may vouch for one.
+#[derive(Debug, Clone)]
+pub struct Web(Arc<ClientConfig>);
+
+/// A connection to a site.
+pub type ToSite = StreamOwned<ClientConnection, TcpStream>;
+
+impl Web {
+    /// `roots` is the certificates of those who may vouch, as PEM text.
+    ///
+    /// # Errors
+    ///
+    /// When there is none in it that can be read, or the library refuses.
+    pub fn new(roots: &[u8]) -> Result<Self, Failed> {
+        let failed = Failed("set up encrypted connections");
+        let mut vouching = RootCertStore::empty();
+        vouching.add_parsable_certificates(CertificateDer::pem_slice_iter(roots).flatten());
+        if vouching.is_empty() {
+            return Err(failed);
+        }
+        let config = ClientConfig::builder_with_provider(Arc::new(with_aws_lc::default_provider()))
+            .with_protocol_versions(&[&TLS13])
+            .map_err(|_| failed)?
+            .with_root_certificates(vouching)
+            .with_no_client_auth();
+        Ok(Web(Arc::new(config)))
+    }
+
+    /// The connection to `name` over `stream`, once the site has shown that
+    /// it is `name`. The stream's own limits hold.
+    ///
+    /// # Errors
+    ///
+    /// When it does not show that, or the connection fails.
+    pub fn open(&self, name: &str, mut stream: TcpStream) -> io::Result<ToSite> {
+        let name = ServerName::try_from(name.to_string()).map_err(other)?;
+        let mut connection = ClientConnection::new(self.0.clone(), name).map_err(other)?;
+        while connection.is_handshaking() {
+            connection.complete_io(&mut stream)?;
+        }
+        Ok(StreamOwned::new(connection, stream))
     }
 }
 
