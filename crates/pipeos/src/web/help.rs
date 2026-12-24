@@ -3,12 +3,13 @@
 //!
 //! A warning names its page by [`Topic`], so one that leads to a page that
 //! is not there does not build. The pages are for somebody in an office:
-//! one screen each, in the words the buttons have.
+//! one screen each, in the words the buttons have. A handout is the same
+//! tasks, those one role can do, laid out for paper.
 
-use door::Account;
+use door::{Account, Role};
 
 use super::Web;
-use super::html::{alone, esc, group, icon, page_link};
+use super::html::{alone, esc, group, icon, page_link, paper};
 use super::http::{Answer, Asked};
 use super::pages::sorry;
 
@@ -16,6 +17,15 @@ use super::pages::sorry;
 pub const INDEX: &str = "/help";
 /// Where one page is, named by `page`.
 pub const ONE: &str = "/help/one";
+/// Where one role's handout is, named by `role`.
+pub const PRINT: &str = "/help/print";
+
+/// The roles there is a handout for, by the name in the address.
+const HANDOUTS: &[(&str, &str, Role)] = &[
+    ("viewer", "For a Viewer", Role::Viewer),
+    ("reviewer", "For a Reviewer", Role::Reviewer),
+    ("owner", "For an Owner", Role::Owner),
+];
 
 /// The list of the box's programs, as a release tries them (#440).
 const TOOLBOX: &str = include_str!("../../../../image/toolbox");
@@ -30,6 +40,11 @@ pub struct Text {
     pub open: bool,
     /// The page of the dashboard where it is done.
     pub at: Option<(&'static str, &'static str)>,
+    /// What a task asks of the box, as a method and a path: a role's handout
+    /// has the task if `routes` lets that role ask it. A page one may open is
+    /// not enough: a Viewer opens Results and approves nothing. Those that
+    /// need the recovery code ask for what makes one. `None`: not a task.
+    pub does: Option<(&'static str, &'static str)>,
     pub lead: &'static str,
     pub steps: &'static [&'static str],
     pub after: &'static [&'static str],
@@ -59,6 +74,7 @@ topics! {
     // ---- the tasks, in the order of the list
     Setup {
         slug: "set-up", title: "Set the box up", open: true, at: None,
+        does: Some(("POST", "/recovery-code/kept")),
         lead: "A new box asks for this the first time you open it.",
         steps: &[
             "Plug the box into the office network and switch it on.",
@@ -72,6 +88,7 @@ topics! {
     }
     People {
         slug: "people", title: "Add a person", open: false, at: Some(("/users", "Open Users")),
+        does: Some(("POST", "/users/add")),
         lead: "Only an Owner can do this.",
         steps: &[
             "Open Users.",
@@ -88,6 +105,7 @@ topics! {
     }
     AddJob {
         slug: "add-a-job", title: "Add a job", open: false, at: Some(("/jobs", "Open Jobs")),
+        does: Some(("POST", "/jobs/save")),
         lead: "A job is a list of steps, called a script, that the box runs for you. An Owner adds it.",
         steps: &[
             "Open Jobs and press New job.",
@@ -103,6 +121,7 @@ topics! {
     }
     Review {
         slug: "review", title: "Review a result", open: false, at: Some(("/results", "Open Results")),
+        does: Some(("POST", "/results/approve")),
         lead: "A Reviewer or an Owner looks at what a job made before others see it.",
         steps: &[
             "Open Results.",
@@ -117,6 +136,7 @@ topics! {
     }
     Ask {
         slug: "ask-for-a-job", title: "Ask for a job", open: false, at: Some(("/requests", "Open Requests")),
+        does: Some(("POST", "/requests/ask")),
         lead: "A Reviewer asks, and an Owner answers.",
         steps: &[
             "Open Requests.",
@@ -131,6 +151,7 @@ topics! {
     }
     Files {
         slug: "files", title: "Put a file on the box", open: false, at: Some(("/files", "Open Files")),
+        does: Some(("POST", "/files/put")),
         lead: "A Reviewer or an Owner can do this. Jobs can read these files and cannot change them.",
         steps: &[
             "Open Files.",
@@ -146,6 +167,7 @@ topics! {
     }
     Backup {
         slug: "back-up", title: "Back up to a USB drive", open: false, at: Some(("/backup", "Open Backup")),
+        does: Some(("POST", "/backup/now")),
         lead: "Only an Owner can do this. You need a USB drive of 8 GB or more, used for nothing else.",
         steps: &[
             "Plug the drive into the box.",
@@ -161,6 +183,7 @@ topics! {
     }
     BringBack {
         slug: "bring-a-box-back", title: "Bring a box back", open: true, at: None,
+        does: Some(("POST", "/users/recovery-code")),
         lead: "Use this when a box is broken or lost. You need a new box, the backup drive and the old box's recovery code.",
         steps: &[
             "Switch the new box on, with the backup drive plugged in.",
@@ -179,6 +202,7 @@ topics! {
     }
     Update {
         slug: "update", title: "Update, and go back", open: false, at: Some(("/updates", "Open Updates")),
+        does: Some(("POST", "/updates/install")),
         lead: "Nothing is installed by itself. Only an Owner can do this.",
         steps: &[
             "Open Updates and press Look now.",
@@ -194,6 +218,7 @@ topics! {
     }
     Code {
         slug: "recovery-code", title: "The recovery code", open: false, at: Some(("/users", "Open Users")),
+        does: Some(("POST", "/users/recovery-code")),
         lead: "24 words that open the box when nothing else does. Nobody else has them. Without them, a broken box or a forgotten password can mean your files are lost.",
         steps: &[
             "Open Users.",
@@ -208,6 +233,7 @@ topics! {
     }
     AddBox {
         slug: "add-a-box", title: "Add a box", open: false, at: None,
+        does: Some(("POST", "/cluster/accept")),
         lead: "Several boxes work together and share one address. Only an Owner can do this.",
         steps: &[
             "Get a pipeOS stick for the new machine from whoever looks after your boxes.",
@@ -223,6 +249,7 @@ topics! {
     }
     BoxDown {
         slug: "a-box-is-down", title: "A box is down", open: true, at: Some(("/cluster", "Open Cluster")),
+        does: Some(("GET", "/cluster")),
         lead: "Its jobs do not run until it is back. The Cluster page lists them.",
         steps: &[
             "Check that the box has power and is switched on.",
@@ -239,6 +266,7 @@ topics! {
     }
     Locked {
         slug: "locked", title: "A box says it is locked", open: true, at: None,
+        does: Some(("POST", "/users/recovery-code")),
         lead: "Your files are still there, and nobody can read them. It happens when the stick is in another machine, or the machine's security chip was cleared.",
         steps: &[
             "Find the paper with the 24 words of this box's recovery code.",
@@ -253,6 +281,7 @@ topics! {
     }
     Trust {
         slug: "trust", title: "Trust the box in a browser", open: false, at: Some(("/trust", "Stop the browser's warning")),
+        does: Some(("GET", "/trust")),
         lead: "A browser warns you the first time, because it has not met this box. Do this once on each computer and phone.",
         steps: &[
             "Press Stop the browser's warning, below or on the sign-in page.",
@@ -264,6 +293,7 @@ topics! {
     }
     Tools {
         slug: "programs", title: "Programs on the box", open: false, at: None,
+        does: Some(("POST", "/jobs/save")),
         lead: "Jobs can use these programs. You do not need them for the pages. Whoever writes a job may ask which there are.",
         steps: &[],
         after: &[],
@@ -271,6 +301,7 @@ topics! {
     // ---- what only a warning leads to
     SignIn {
         slug: "sign-in", title: "You cannot sign in", open: true, at: None,
+        does: None,
         lead: "Check your name and password. Capital letters count in a password.",
         steps: &[
             "After several wrong passwords the box makes you wait. The page says how long.",
@@ -281,6 +312,7 @@ topics! {
     }
     Keys {
         slug: "keys", title: "A key is missing", open: false, at: Some(("/secrets", "Open Secrets")),
+        does: None,
         lead: "A key is like a password that a job uses at another service. Only an Owner can type it in.",
         steps: &[
             "Get the key from that service, or from whoever set the job up.",
@@ -294,6 +326,7 @@ topics! {
     }
     Clock {
         slug: "clock", title: "The clock is wrong", open: false, at: Some(("/updates", "Open Updates")),
+        does: None,
         lead: "Jobs run at the wrong time, and the list of versions may be refused.",
         steps: &[
             "Check that the clock of your own computer is right.",
@@ -304,6 +337,7 @@ topics! {
     }
     FullDisk {
         slug: "full-disk", title: "The disk is full", open: false, at: Some(("/files", "Open Files")),
+        does: None,
         lead: "There is little room left, and jobs may stop working.",
         steps: &[
             "Open Results and press Choose next to Clear old results.",
@@ -316,6 +350,7 @@ topics! {
     }
     JobFailed {
         slug: "job-did-not-work", title: "A job did not work", open: false, at: Some(("/jobs", "Open Jobs")),
+        does: None,
         lead: "Only an Owner can put it right.",
         steps: &[
             "Open Jobs, then Open next to the job.",
@@ -327,6 +362,7 @@ topics! {
     }
     NeedsYou {
         slug: "box-needs-you", title: "The box says it needs you", open: false, at: Some(("/", "Open Home")),
+        does: None,
         lead: "A check of the box itself did not pass. The line under Health says which and why.",
         steps: &[
             "Write that line down.",
@@ -338,6 +374,7 @@ topics! {
     }
     Rejected {
         slug: "new-version-failed", title: "An update did not work", open: false, at: Some(("/updates", "Open Updates")),
+        does: None,
         lead: "The box is still on a version that works. Your people and files are still here.",
         steps: &[
             "Open Updates and read why under Versions on this box.",
@@ -351,6 +388,7 @@ topics! {
     }
     Waiting {
         slug: "update-waits", title: "An update waits", open: false, at: Some(("/updates", "Open Updates")),
+        does: None,
         lead: "The box waits while another box is updating or not well, so that they are not all away at once.",
         steps: &[
             "Do nothing: it updates by itself when that is over.",
@@ -360,6 +398,7 @@ topics! {
     }
     TakenOut {
         slug: "box-taken-out", title: "A box was taken out", open: false, at: Some(("/cluster/removed", "Open Taken out")),
+        does: None,
         lead: "Whoever has that box may be able to read what was copied to it.",
         steps: &[
             "Press See them on the first page.",
@@ -371,6 +410,7 @@ topics! {
     }
     ByItself {
         slug: "out-of-the-cluster", title: "This box was taken out", open: false, at: None,
+        does: None,
         lead: "An Owner took this box out of the cluster, or another box took its place. It works by itself now.",
         steps: &[
             "Ask the other Owner whether another box took its place.",
@@ -381,6 +421,7 @@ topics! {
     }
     Plain {
         slug: "not-encrypted", title: "Files are not encrypted", open: false, at: Some(("/backup", "Open Backup")),
+        does: None,
         lead: "Whoever takes this box's stick can read what is on it.",
         steps: &[
             "Keep the box in a locked room until this is put right.",
@@ -392,6 +433,7 @@ topics! {
     }
     Measure {
         slug: "measurement", title: "A measurement looks wrong", open: false, at: Some(("/cluster", "Open Cluster")),
+        does: None,
         lead: "A measurement only tries how the boxes work together. It changes nothing of yours.",
         steps: &[
             "If it says the box had other work, press Measure again when the boxes are quiet.",
@@ -402,6 +444,7 @@ topics! {
     }
     NotReady {
         slug: "not-ready", title: "The box is not ready", open: true, at: None,
+        does: None,
         lead: "It has started and cannot show its pages yet.",
         steps: &[
             "Wait five minutes. The page looks again by itself.",
@@ -412,6 +455,7 @@ topics! {
     }
     Refused {
         slug: "did-not-work", title: "Something did not work", open: true, at: None,
+        does: None,
         lead: "The red line says what the box could not do. Nothing was changed unless it says so.",
         steps: &[
             "Read the line. It often says what to do.",
@@ -550,6 +594,35 @@ fn body(topic: Topic) -> String {
     format!(r#"<div class="manual">{out}</div>"#)
 }
 
+/// The tasks that someone with this role can do.
+fn tasks_of(role: Role) -> impl Iterator<Item = Topic> {
+    Topic::ALL[..TASKS].iter().copied().filter(move |topic| {
+        let may = |(method, path)| super::routes::who_may(method, path).includes(Some(role));
+        topic.text().does.is_some_and(may)
+    })
+}
+
+/// One role's handout: its tasks, with no menu and nothing to press.
+pub(super) fn handout(asked: &Asked, box_name: &str) -> Answer {
+    let named = asked.typed("role");
+    let Some(&(_, said, role)) = HANDOUTS.iter().find(|(name, ..)| *name == named) else {
+        return sorry(404, "There is no such page.");
+    };
+    let title = format!("{said} of {box_name}");
+    // what the role is, in the words of the page about adding a person
+    let begins = format!("{role:?}:");
+    let is = Topic::People.text().after.iter().find(|line| line.starts_with(&begins));
+    let tasks: String = tasks_of(role)
+        .map(|topic| format!("<section><h2>{}</h2>{}</section>", esc(topic.text().title), body(topic)))
+        .collect();
+    let page = format!(
+        r#"<p class="screen">To put this on paper, use Print in your browser. <a href="{INDEX}">All help</a></p><h1>{}</h1><p>{}</p>{tasks}"#,
+        esc(&title),
+        esc(is.copied().unwrap_or_default()),
+    );
+    Answer::page(200, paper(&title, &page))
+}
+
 /// A page for someone who is not signed in, if they may read it.
 pub fn without_signing_in(asked: &Asked) -> Option<Answer> {
     if asked.method != "GET" || asked.path != ONE {
@@ -582,7 +655,17 @@ impl Web {
                 page_link(&icon("no", ""), said, &address(topic))
             })
             .collect();
-        let body = group("How to", &rows(&Topic::ALL[..TASKS]), "") + &group("When the box warns you", &warnings, "");
+        let sheets: String = HANDOUTS
+            .iter()
+            .map(|(name, said, _)| page_link(&icon("file", ""), said, &format!("{PRINT}?role={name}")))
+            .collect();
+        let body = group("How to", &rows(&Topic::ALL[..TASKS]), "")
+            + &group(
+                "Print",
+                &sheets,
+                "One handout for each role, with the tasks that role can do.",
+            )
+            + &group("When the box warns you", &warnings, "");
         Answer::page(200, self.page(who, INDEX, "Help", &body))
     }
 
@@ -611,6 +694,7 @@ impl Web {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::web::routes;
 
     #[test]
     fn each_page_is_one_screen_of_plain_words() {
@@ -630,6 +714,12 @@ mod tests {
         slugs.dedup();
         assert_eq!(slugs.len(), Topic::ALL.len());
         assert_eq!(Topic::ALL[TASKS], Topic::SignIn, "the tasks come first");
+        // one that names nothing, or nothing that is listed, is in no handout
+        // or in the Owner's alone without anybody having said so
+        for topic in &Topic::ALL[..TASKS] {
+            let listed = |(method, path)| routes::TABLE.iter().any(|line| line.0 == method && line.1 == path);
+            assert!(topic.text().does.is_some_and(listed), "{topic:?}");
+        }
         assert!(programs().contains("github-cli"));
     }
 

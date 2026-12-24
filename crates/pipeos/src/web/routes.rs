@@ -47,6 +47,8 @@ pub const TABLE: &[(&str, &str, Who)] = &[
     ("GET", "/help", Viewer),
     // some pages say what to do about what is shown before anyone signs in
     ("GET", "/help/one", Anyone),
+    // the manual again, for paper (#422)
+    ("GET", "/help/print", Viewer),
     ("GET", "/cluster", Viewer),
     ("GET", "/cluster/now", Viewer),
     ("POST", "/cluster/accept", Owner),
