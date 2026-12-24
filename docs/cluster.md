@@ -224,8 +224,10 @@ press "Update this box anyway", or call it off. When the update was asked for
 by another box it does not wait, and that box is told why. A box that is
 switched off is not waited for. One that said it was restarting for another
 version is, for at most 15 minutes. A box on a version from before this one
-is judged by its last health verdict. `pipeos upgrade`, typed on the box,
-does not wait.
+is judged by its last health verdict. `pipeos upgrade` over ssh has the
+pages install, and waits as their button does. Where it fetches by itself
+(typed as root, or with an address to fetch from) it does not wait, but the
+others wait for its box as for any that is updating.
 
 ## 7. The name `pipeos.local` (#428)
 

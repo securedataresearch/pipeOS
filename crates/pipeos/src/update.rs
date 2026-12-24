@@ -8,9 +8,10 @@
 //! not matter here who answered. Nothing about the box is sent; the other
 //! side sees the address the request came from, as with any.
 
-use std::fs;
+use std::fs::{self, File, TryLockError};
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::time::Duration;
 
 use door::{Request, Response};
 
@@ -65,6 +66,8 @@ pub fn once(ask: Ask, from: Option<&str>, fetching: impl FnOnce(&Offered)) -> Re
     let Some(offered) = offered(ask)? else {
         return Err("there is no newer version to install".into());
     };
+    // held until this returns, for the dashboard to see (`on_its_way`)
+    let _at_it = offered.file.parent().and_then(at_it);
     fetching(&offered);
     let (version, image) = (&offered.version, &offered.file);
     let at = format!("{}/v{version}/pipeos-{version}.squashfs", from.unwrap_or(RELEASES));
@@ -89,6 +92,33 @@ pub fn once(ask: Ask, from: Option<&str>, fetching: impl FnOnce(&Offered)) -> Re
     }
 }
 
+/// Takes the lock on the folder an image is fetched into. It goes with
+/// whoever holds it, so a command that was stopped leaves nothing behind.
+fn at_it(incoming: &Path) -> Option<File> {
+    let folder = File::open(incoming).ok()?;
+    folder.lock().ok()?;
+    Some(folder)
+}
+
+/// Whether this box is on its way to another version, whoever began it: the
+/// pages, or a command typed on the box (#432). That is while one fetches,
+/// and from the version being written until the box has restarted into it.
+pub fn on_its_way(ask: Ask) -> bool {
+    // asked while the box stops too, which is not to be delayed
+    const SOON: Duration = Duration::from_secs(1);
+    let fetching = match ask(&Request::Offer {}, SOON) {
+        Ok(Response::Offer { incoming, .. }) => {
+            File::open(incoming).is_ok_and(|folder| matches!(folder.try_lock_shared(), Err(TryLockError::WouldBlock)))
+        }
+        _ => false,
+    };
+    fetching
+        || matches!(
+            ask(&Request::Versions {}, SOON),
+            Ok(Response::Versions { running, waiting: Some(waiting), .. }) if waiting != running
+        )
+}
+
 fn fetch(url: &str, encrypted_only: bool, largest: u64, to: &Path) -> Result<(), String> {
     let _ = fs::remove_file(to);
     let mut curl = Command::new("curl");
@@ -107,5 +137,48 @@ fn fetch(url: &str, encrypted_only: bool, largest: u64, to: &Path) -> Result<(),
         Ok(())
     } else {
         Err(String::from_utf8_lossy(&said.stderr).trim().to_string())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use door::{Request, Response};
+
+    use super::{at_it, on_its_way};
+
+    #[test]
+    fn a_box_is_on_its_way_while_a_command_fetches_and_until_it_has_restarted() {
+        let incoming = std::env::temp_dir().join(format!("pipeos-on-its-way-{}", std::process::id()));
+        std::fs::create_dir_all(&incoming).unwrap();
+        let on_its_way = |waiting: Option<&str>| {
+            on_its_way(&|request, _| {
+                Ok(match request {
+                    Request::Offer {} => Response::Offer {
+                        running: "2027.03".into(),
+                        newer: None,
+                        size: None,
+                        incoming: incoming.display().to_string(),
+                        signed: None,
+                        problem: None,
+                    },
+                    _ => Response::Versions {
+                        running: "2027.03".into(),
+                        slot: None,
+                        good: None,
+                        waiting: waiting.map(Into::into),
+                        tried: Vec::new(),
+                    },
+                })
+            })
+        };
+        assert!(!on_its_way(None));
+        let fetching = at_it(&incoming);
+        assert!(on_its_way(None));
+        drop(fetching);
+        assert!(!on_its_way(None));
+        assert!(on_its_way(Some("2027.04")));
+        // restarted into it: how it is judged is the health check's to say
+        assert!(!on_its_way(Some("2027.03")));
+        std::fs::remove_dir(&incoming).unwrap();
     }
 }

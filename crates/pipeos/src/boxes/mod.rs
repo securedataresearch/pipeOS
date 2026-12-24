@@ -771,6 +771,13 @@ impl Boxes {
         self.updating.store(updating, Ordering::SeqCst);
     }
 
+    /// Whether this box is on its way to another version: its pages said so,
+    /// or it was begun by a command, which they are not told of.
+    fn is_updating(&self) -> bool {
+        self.updating.load(Ordering::SeqCst)
+            || crate::update::on_its_way(&|request, limit| self.door.ask_within(request, limit))
+    }
+
     /// Why this box's update is to wait (#432): every other box that is
     /// updating or is not healthy, as "box-2, which is updating". Each that
     /// answers is asked now. One that is switched off is not waited for.
@@ -820,7 +827,8 @@ impl Boxes {
             state.has_name = false;
             state.said = None;
         }
-        let updating = self.updating.load(Ordering::SeqCst);
+        let until = Instant::now() + TO_LEAVE;
+        let updating = self.is_updating();
         let (done, heard) = mpsc::channel();
         let mut told = 0;
         for (id, _, at) in self.others() {
@@ -835,7 +843,6 @@ impl Boxes {
             });
             told += usize::from(begun);
         }
-        let until = Instant::now() + TO_LEAVE;
         for _ in 0..told {
             if heard
                 .recv_timeout(until.saturating_duration_since(Instant::now()))
@@ -1430,7 +1437,7 @@ impl Boxes {
                 }
             }
             Ask::Updating {} if member && !leaving => Ok(Told::Updating {
-                updating: self.updating.load(Ordering::SeqCst),
+                updating: self.is_updating(),
                 well: held(&self.state).well,
             }),
             Ask::Leaving { updating } if member => {

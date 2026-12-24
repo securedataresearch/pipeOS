@@ -421,11 +421,22 @@ second_serves() { [ "$(get "$second" /sign-in)" = 200 ]; }
 within 20 second_serves && r=ok || r=no
 sign_in "$second"
 within 40 page_has 1 / 'is not answering' 0 || r=no
+waits() { get 1 /updates >/dev/null; grep -q 'This box waits for box-2, which is updating' "$t/page"; }
+# begun by a command typed on it, which its pages do not hear of
+rm -f "$t/fetching"
+eval "holder=\$holder$second"
+nsenter -t "$holder" -n env PATH="$t/slow:$PATH" "$bin/pipeos" --socket "$t/box$second/door.sock" upgrade >"$t/typed" 2>&1 &
+typed=$!; programs="$programs $typed"
+within 60 [ -e "$t/fetching" ] || { r=no; cat "$t/typed"; }
+get 1 /updates/install -X POST >/dev/null
+within 30 waits || r=no
+get 1 /updates/not-now -X POST >/dev/null
+kill "$typed"; wait "$typed" 2>/dev/null || true
+# and begun on its pages
 rm -f "$t/fetching"
 a=$(get "$second" /updates/install -X POST)
 within 60 [ -e "$t/fetching" ] || r=no
 b=$(get 1 /updates/install -X POST)
-waits() { get 1 /updates >/dev/null; grep -q 'This box waits for box-2, which is updating' "$t/page"; }
 within 30 waits || r=no
 # and goes on waiting, with nothing fetched
 sleep 7
