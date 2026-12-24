@@ -23,9 +23,13 @@ one=$t/board/1.json two=$t/board/2.json
 tools="git --git-dir $t/remote/acme/tools.git"
 was=$($tools rev-parse next)
 # GitHub refuses the push at first: the builder says so, keeps what it
-# wrote, and sends that when a person has put it right and sent it back
+# wrote, and sends that when a person has put it right and sent it back. Sent
+# back and refused again, it writes on from what it has
 chmod -R a-w "$t/remote/acme/tools.git"
 ask role builder; within 90 grep -q '"text": "could-not: it is written, and GitHub did not take' "$one" || true
+echo "sent-back: leave the workflow alone" | PIPE_RELAY_TOKEN=board-key ROLE=sam "$t/pipe" cohorts board 7 reply 1 -F -
+refused_twice() { [ "$(grep -o '"text": "could-not: it is written' "$one" | wc -l)" = 2 ]; }
+within 90 refused_twice && grep -q 'leave the workflow alone' "$t/data/jobs/team/files/claude-was-asked" && again=1 || again=0
 chmod -R a+rwX "$t/remote/acme/tools.git"
 echo "sent-back: the key can write now" | PIPE_RELAY_TOKEN=board-key ROLE=sam "$t/pipe" cohorts board 7 reply 1 -F -
 within 90 grep -q '"text": "offered ' "$one" || true
@@ -57,13 +61,13 @@ ask role runner; within 90 grep -q 'not put out: acme/tools' "$t/data/jobs/team/
 c=$(grep -c 'not put out: acme/tools' "$t/data/jobs/team/output" || true)
 ask role builder; within 90 grep -q '"text": "offered ' "$two" || true
 grep -q '"text": "repository: acme/tools\\nbranch: next\\nmerges: a person\\nasked by: Sam\\n' "$one" \
-    && [ "$a" = 1 ] && $tools merge-base --is-ancestor "$was" piece-1 && [ "$($tools show piece-1:hours.html | grep -c 'Nine to five')" = 1 ] \
+    && [ "$a$again" = 11 ] && $tools merge-base --is-ancestor "$was" piece-1 && [ "$($tools show piece-1:hours.html | grep -c 'Nine to five')" = 1 ] \
     && replies 1 | grep -q 'could-not: it is written.*sent-back: the key can write now.*offered .*It was written before, and is sent now' && [ "$b" = "$was next " ] \
     && replies 1 | grep -q '"nick": "tester", "text": "passed https://github.com/acme/tools/pull/[0-9]*\\n\\nI opened the page.*"nick": "tester", "text": "merged https://github.com/acme/tools/pull/[0-9]*\\n\\nA person merged it' \
     && [ "$c" = 1 ] && ! replies 1 | grep -q '"text": "running' \
     && replies 2 | grep -q '"nick": "builder", "text": "offered ' \
     && replies 3 | grep -q '"nick": "builder", "text": "offered ' && [ "$d" = '"text": "passed|"replies": []}|1' ] && r=ok \
-    || { r=no; echo "$a|$b|$was|$c|$d"; cat "$one" "$two" "$third" "$t/prs/piece-1" || true; cat "$t/data/jobs/team/output" 2>/dev/null; tail -4 "$t/run/log"; }
+    || { r=no; echo "$a$again|$b|$was|$c|$d"; cat "$one" "$two" "$third" "$t/prs/piece-1" || true; cat "$t/data/jobs/team/output" 2>/dev/null; tail -4 "$t/run/log"; }
 row "a request that names a branch and says a person merges: the builder offers against that branch, the tester passes it and merges nothing, and the team goes on once a person merged; while it waits the builder writes another request's piece, and none that a person dropped; what is no website the runner leaves alone" "$r"
 
 ended
