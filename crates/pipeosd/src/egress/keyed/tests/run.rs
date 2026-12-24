@@ -146,6 +146,19 @@ fn a_run_uses_a_key_it_never_holds_until_the_key_is_forgotten() {
         refused.starts_with("HTTP/1.1 403") && refused.contains("POST /graphql\"}"),
         "{refused}"
     );
+    // a named request with something after its `?` that is not: said so
+    let followed = ask("/repos/o/r/pulls?head=x", &word);
+    assert!(
+        followed.contains("POST /repos/o/r/pulls asked with ?head=x\"}"),
+        "{followed}"
+    );
+    // of a long one, the end is kept
+    let long = ask(
+        &format!("/repos/o/{}/actions/runners/registration-token", "r".repeat(150)),
+        &word,
+    );
+    assert!(long.contains("POST /repos/o/rrr") && long.contains("...rr"), "{long}");
+    assert!(long.contains("/actions/runners/registration-token\"}"), "{long}");
     let moved = ask("/repos/o/redirect/pulls", &word);
     assert!(
         moved.starts_with("HTTP/1.1 403") && moved.contains("redirect") && !moved.contains("elsewhere"),

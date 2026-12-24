@@ -260,6 +260,16 @@ fn picks_pulls(query: &str) -> bool {
         .all(|one| one.starts_with("head=") || one.starts_with("state="))
 }
 
+/// What a list of issues may be asked by: the state, the labels, and which
+/// page of how many.
+fn picks_issues(query: &str) -> bool {
+    query.split('&').all(|one| {
+        ["state=", "labels=", "per_page=", "page="]
+            .iter()
+            .any(|by| one.starts_with(by))
+    })
+}
+
 /// The one list of what is passed on. `path` begins with a slash and `query`
 /// is what followed a `?`. None for anything else.
 fn route(name: &str, via: Via, github: bool, method: &str, path: &str, query: Option<&str>) -> Option<Route> {
@@ -294,23 +304,31 @@ fn route(name: &str, via: Via, github: bool, method: &str, path: &str, query: Op
             _ => None,
         },
         // of GitHub's API, what a team's roles do with a pull request: list a
-        // branch's, open one, read one, merge one. Nothing of GraphQL
+        // branch's, open one, read one, merge one; and the reading of
+        // issues, a list or one. Nothing of GraphQL
         (GH_TOKEN, Via::Socket, false) => {
-            let ["repos", owner, repo, "pulls", under @ ..] = parts.as_slice() else {
+            let ["repos", owner, repo, what @ ("pulls" | "issues"), under @ ..] = parts.as_slice() else {
                 return None;
             };
             let named = name_at_github(owner)
                 && name_at_github(repo)
-                && match (method, under) {
-                    ("GET", []) => query.is_none_or(picks_pulls),
-                    ("POST", []) => query.is_none(),
-                    ("GET", [pull]) | ("PUT", [pull, "merge"]) => number(pull) && query.is_none(),
+                && match (*what, method, under) {
+                    ("pulls", "GET", []) => query.is_none_or(picks_pulls),
+                    ("pulls", "POST", []) => query.is_none(),
+                    ("pulls", "GET", [pull]) | ("pulls", "PUT", [pull, "merge"]) => number(pull) && query.is_none(),
+                    ("issues", "GET", []) => query.is_none_or(picks_issues),
+                    ("issues", "GET", [issue]) => number(issue) && query.is_none(),
                     _ => false,
                 };
             if named { to(GITHUB_API) } else { None }
         }
         _ => None,
     }
+}
+
+/// Whether a request is one that is passed on when nothing follows a `?`.
+fn route_named(name: &str, via: Via, github: bool, method: &str, path: &str) -> bool {
+    route(name, via, github, method, path, None).is_some()
 }
 
 /// The parts of what was asked for: whether it is for `github.com` as a
@@ -518,16 +536,44 @@ fn refuse(job: &mut impl Write, status: u16, reason: &str, why: &str) {
 
 /// Refuses a request that is not named, in words that say which it was: to
 /// the job, and in the run's record, where an Owner sees what to ask for.
-fn not_named(job: &mut impl Write, via: Via, site: &str, head: &ParsedHead, keys: &Keys, shared: &Shared) {
-    // without what follows a `?`, which may be long
-    let asked = format!("{} {}", head.method, head.target.split('?').next().unwrap_or(""));
+///
+/// `for_what_follows` when the request is named and what follows its `?` is
+/// not: the words then say that, or they would call a named request refused.
+fn not_named(
+    job: &mut impl Write,
+    via: Via,
+    site: &str,
+    head: &ParsedHead,
+    for_what_follows: bool,
+    keys: &Keys,
+    shared: &Shared,
+) {
+    /// How much of a request the words hold.
+    const MOST: usize = 120;
+    /// How much of that is its beginning, when it is longer: the rest is
+    /// its end, which is where a request says what it is after.
+    const BEGINNING: usize = 30;
+    let (path, follows) = match head.target.split_once('?') {
+        Some((path, follows)) => (path, Some(follows)),
+        None => (head.target.as_str(), None),
+    };
+    let asked = match follows {
+        Some(follows) if for_what_follows => format!("{} {path} asked with ?{follows}", head.method),
+        // without what follows a `?`, which may be long
+        _ => format!("{} {path}", head.method),
+    };
     // a job has a say in these words, and could put its own word there
-    let asked: String = keys
+    let asked: Vec<char> = keys
         .without_words(asked)
         .chars()
         .filter(|c| c.is_ascii_graphic() || *c == ' ')
-        .take(70)
         .collect();
+    let asked: String = if asked.len() > MOST {
+        let end = &asked[asked.len() - (MOST - BEGINNING - 3)..];
+        asked[..BEGINNING].iter().chain(&['.'; 3]).chain(end).collect()
+    } else {
+        asked.into_iter().collect()
+    };
     shared.record_blocked(format!("{site} (not passed on: {asked})"));
     let why = format!("pipeOS does not pass this request on with a key: {asked}");
     if via == Via::Socket {
@@ -564,13 +610,17 @@ pub(super) fn answer<S: FromJob>(
         return refuse(job, 503, "Service Unavailable", "too many sites at once");
     };
     let site = site_of(key.name).unwrap_or_default();
-    let route = parts_of(&head, via, address)
-        .and_then(|(github, path, query)| route(key.name, via, github, &head.method, path, query));
+    let parts = parts_of(&head, via, address);
+    let route = parts.and_then(|(github, path, query)| route(key.name, via, github, &head.method, path, query));
+    let for_what_follows = route.is_none()
+        && parts.is_some_and(|(github, path, query)| {
+            query.is_some() && route_named(key.name, via, github, &head.method, path)
+        });
     let length = length_of(&head.headers);
     let upgrade = header_value(&head.headers, "upgrade").is_some();
     let (Some(route), Some(length), false) = (route, length, upgrade) else {
         let site = if via == Via::Socket { GITHUB_API } else { site };
-        return not_named(job, via, site, &head, keys, shared);
+        return not_named(job, via, site, &head, for_what_follows, keys, shared);
     };
     if !host_is_allowlisted(route.site, &shared.policy) {
         shared.record_blocked(route.site);

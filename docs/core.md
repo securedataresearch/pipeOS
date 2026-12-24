@@ -425,9 +425,10 @@ Sam, by answering questions.
      against the site, if that site is also on the job's list. Only listed
      requests go (`crates/pipeosd/src/egress/keyed.rs`): Claude's
      messages, git's fetch and push, of GitHub's API the list of a
-     branch's pull requests and the opening, reading and merging of one
-     (nothing of GraphQL, so no `gh pr` or `gh repo`: the roles ask with
-     `gh api`), and reading and posting on pipe's boards. A refusal says
+     branch's pull requests, the opening, reading and merging of one, and
+     the reading of issues (nothing of GraphQL, so no `gh pr`, `gh repo`
+     or `gh issue`: the roles ask with `gh api`), and reading and posting
+     on pipe's boards. A refusal says
      which request it was. An answer comes back with few of its
      headers, never as a redirect, and is cut off if the key is in it. A
      job can still use a key for all of that while it runs. A script that
