@@ -367,6 +367,62 @@ b=$(get 1 /secrets/forget -X POST -d name=ANTHROPIC_API_KEY)
 [ "$r" = ok ] || { echo "$a $b"; sed -n 's/.*role="alert">\([^<]*\).*/\1/p' "$t/page"; ls "$t"/box?/data/vault/; tail -2 "$t"/box?/daemon.log; }
 row "an Owner types a key in once and every box holds it, unreadable on the way; forgotten on one, it is gone from all" "$r"
 
+# back on every box (#432). The first box and box-2 are given a stick with two
+# slots, the one they did not start from holding the version they ran before,
+# as the stand-in mount says it; the other two have none
+for number in 1 2 3 4; do
+    mkdir -p "$t/sys/devices/sdb/sdb$number" "$t/sys/class/block" "$t/dev"
+    echo "$number" > "$t/sys/devices/sdb/sdb$number/partition"
+    printf 'PARTN=%s\nPARTUUID=2222bbbb-0%s\n' "$number" "$number" > "$t/sys/devices/sdb/sdb$number/uevent"
+    ln -sfn "$t/sys/devices/sdb/sdb$number" "$t/sys/class/block/sdb$number"
+    : > "$t/dev/sdb$number"
+done
+echo "console=ttyS0 pipeos.disk=2222BBBB-01 pipeos.slot=b" > "$t/cmdline-back"
+with_slots() { # with_slots N: box N again, on slot b with 2027.02 in slot a
+    switch_off "$1"
+    mkdir -p "$t/box$1/boot/EFI/pipeos" "$d/box$1/system"
+    cp crates/release/tests/grubenv/good-b-try-cleared "$t/box$1/boot/EFI/pipeos/grubenv"
+    echo '{"format":1,"good":"b","trying":null,"repairs":0,"previous":{"slot":"a","version":"2027.02"}}' > "$d/box$1/system/slots"
+    drive_options="--dev-root $t/dev --command-line $t/cmdline-back --boot-dir $t/box$1/boot"
+    export MOUNT_SAYS=2027.02; switch_on "$1"; unset MOUNT_SAYS
+    drive_options=''
+}
+all_there() {
+    for number in 1 "$second"; do [ "$(get "$number" /sign-in)" = 200 ] || return 1; done
+    sign_in 1; sign_in "$second"
+    page_has 1 / 'is not answering' 0
+}
+with_slots 1; with_slots "$second"
+within 40 all_there && r=ok || r=no
+get 1 /updates/back-everywhere >/dev/null
+[ "$(grep -o 'Goes back to 2027.02' "$t/page" | wc -l)" = 2 ] && [ "$(grep -o 'Stays as it is' "$t/page" | wc -l)" = 2 ] \
+    && grep -q '<h2>box-2</h2>' "$t/page" && grep -q 'this box, last</h2>' "$t/page" && grep -q 'Nothing is lost' "$t/page" || r=no
+cp "$t/page" "$t/asks"
+boxes=$(sed -n 's/.*name="boxes" value="\([^"]*\)".*/\1/p' "$t/page")
+own=$(sed -n 's/.*name="version" value="\([^"]*\)".*/\1/p' "$t/page")
+[ ! -e "$t/restarts" ] || r=no
+a=$(get 1 /updates/back-everywhere -X POST --data-urlencode "boxes=$boxes" -d "version=$own")
+within 60 [ -e "$t/restarts" ] || r=no
+# box-2 goes away, as for its restart, and is back on the version it had
+switch_off "$second"
+within 40 page_has 1 / 'is not answering' 1 || r=no
+sleep 10
+rm -f "$d/box$second/system/slots"
+switch_on "$second"
+stayed() {
+    get 1 /updates >/dev/null
+    grep -q 'role="alert">Box-2: it restarted and is still on [^<]*The boxes after it were left as they are' "$t/page"
+}
+within 60 stayed || r=no
+# one box restarted: the one pressed on did not go back
+[ "$a" = 303 ] && [ "$(wc -l < "$t/restarts")" = 1 ] || r=no
+[ "$r" = ok ] || { echo "$a $boxes $own"; sed 's/<[^>]*>/ /g' "$t/asks" "$t/page" | tr -s ' \n' ' ' | cut -c1-1500; }
+row "\"Go back\" for every box says for each which version it goes back to and what is lost, leaves one that cannot, and stops at the first that does not come back on it, this box last" "$r"
+# as they were, for the rows below
+rm -f "$t/restarts"
+switch_off 1; rm -f "$d/box1/system/slots"; switch_on 1
+within 40 all_there || true
+
 # every box at once (#376): one press on one box has the others install the
 # newest version their lists offer, one after another, and that box last.
 # Here every box is offered a version that is nowhere to fetch, so the first
@@ -375,6 +431,15 @@ row "an Owner types a key in once and every box holds it, unreadable on the way;
 echo "{\"format\":1,\"number\":1,\"signed\":\"$(date -u -d yesterday +%Y-%m-%d)\",\"stale-after\":\"$(date -u -d '+89 days' +%Y-%m-%d)\",\"versions\":[{\"version\":\"2099.01\",\"size\":1,\"sha512\":\"$(printf '%0128d' 0)\"}]}" > "$t/list"
 PIPEOS_RELEASE_KEY_ED25519=$(cat image/trial-keys/ed25519.seed) PIPEOS_RELEASE_KEY_ML_DSA_87=$(cat image/trial-keys/ml-dsa-87.seed) "$bin/pipeos-sign" sign version-list "$t/list"
 for number in 1 2 3 4; do "$bin/pipeos" --socket "$t/box$number/door.sock" updates "$t/list" >"$t/offered" 2>&1 || true; done
+# what is new comes beside the list, signed (#432), and is text
+printf 'The clock is set <b>by itself</b>.\n' > "$t/changes"
+"$bin/pipeos-sign" words 2099.01 "$t/changes" "$t/pipeos-2099.01.words"
+PIPEOS_RELEASE_KEY_ED25519=$(cat image/trial-keys/ed25519.seed) PIPEOS_RELEASE_KEY_ML_DSA_87=$(cat image/trial-keys/ml-dsa-87.seed) "$bin/pipeos-sign" sign release-words "$t/pipeos-2099.01.words"
+"$bin/pipeos" --socket "$t/box1/door.sock" look "file://$t/list" >>"$t/offered" 2>&1 || true
+get 1 /updates >/dev/null
+grep -q '2099.01 is ready' "$t/page" && grep -q '<h2>What is new in 2099.01</h2>.*The clock is set &lt;b&gt;by itself&lt;/b&gt;\.' "$t/page" \
+    && ! grep -q '<b>by itself</b>' "$t/page" && r=ok || r=no
+row "the notice of a newer version names it and lists what changes, as text, in words signed as the release is" "$r"
 get 1 /updates >/dev/null; grep -q 'Update every box to 2099.01' "$t/page" && r=ok || r=no
 a=$(get 1 /updates/everywhere -X POST)
 stopped() { get 1 /updates >/dev/null; grep -q 'role="alert">[^<]*could not be fetched[^<]*The boxes after it were left as they are' "$t/page"; }

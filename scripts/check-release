@@ -52,6 +52,8 @@ PIPEOS_PACKAGE_CACHE=${PIPEOS_PACKAGE_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/pip
     scripts/fetch-packages image/tools.lock "$t/tools" >/dev/null
 unset PIPEOS_PACKAGE_CACHE
 grep -v '^#' image/tools.lock | while read -r sum url; do echo "$sum  file://$t/tools/${url##*/}"; done > "$t/repo/image/tools.lock"
+# and what is new, without which there is no release
+for v in 2027.03 2027.04; do mkdir -p "$t/repo/changes"; echo "What is new in it." > "$t/repo/changes/$v"; done
 g() { git -C "$t/repo" -c user.name=check -c user.email=check@invalid -c init.defaultBranch=next "$@"; }
 g init -q
 g checkout -q -b next 2>/dev/null || true
@@ -70,7 +72,7 @@ g checkout -q next
 echo "this is not Rust" >> "$t/repo/crates/pipeos/src/main.rs"
 echo "left lying about" > "$t/repo/stray.txt"
 
-if build v2027.03 "$t/out" >"$t/out.log" 2>&1; then r=ok; else r=no; cat "$t/out.log"; fi
+if build v2027.03 "$t/out" >"$t/out.log" 2>&1 && grep -q 'What is new in it' "$t/out/pipeos-2027.03.words"; then r=ok; else r=no; cat "$t/out.log"; fi
 row "a tag on the release branch is built" "$r"
 
 [ "$("$t/out/pipeosd" --version 2>&1)" = "pipeosd 2027.03" ] \

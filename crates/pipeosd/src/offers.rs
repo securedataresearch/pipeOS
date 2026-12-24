@@ -19,6 +19,7 @@ use std::path::{Path, PathBuf};
 use release::Version;
 use release::list::{Day, VersionList};
 use release::signature::{Keys, Purpose, SignatureFile, measure};
+use release::words::Words;
 use serde::{Deserialize, Serialize};
 
 use crate::clock;
@@ -27,6 +28,9 @@ use crate::clock;
 fn kept_as(lab: bool) -> &'static str {
     if lab { "lab-version-list" } else { "version-list" }
 }
+
+/// The words of the version that was last offered, as they were fetched.
+const WORDS: &str = "release-words";
 
 /// There on a box of the lab's, beside the lists and not in the saved state:
 /// no backup and no going back makes a box one.
@@ -75,6 +79,8 @@ pub struct Offer {
     pub signed: Option<Day>,
     /// Why nothing can be said: there is no list, or it is out of date.
     pub problem: Option<String>,
+    /// What is new in `newer`, if the box has its words.
+    pub changes: Vec<String>,
 }
 
 /// Takes a list, if both release keys signed it and it is not older than
@@ -107,6 +113,35 @@ pub fn accept(state_dir: &Path, keys: &Keys, list: &str, signature: &str) -> Res
     save(state_dir, lab, &kept).map_err(|e| format!("the version list could not be kept: {e}"))
 }
 
+/// Takes the words of the version `running` is offered, if both release keys
+/// signed them. They change what is said and nothing that is installed.
+pub fn accept_words(
+    state_dir: &Path,
+    keys: &Keys,
+    running: Option<Version>,
+    words: &str,
+    signature: &str,
+) -> Result<(), String> {
+    let not_signed = |why: &dyn std::fmt::Display| format!("the words are not signed ones: {why}");
+    let (size, sha512) = measure(words.as_bytes()).map_err(|e| not_signed(&e))?;
+    SignatureFile::parse(signature.as_bytes(), Purpose::Words)
+        .and_then(|signature| signature.check(keys, size, &sha512))
+        .map_err(|e| not_signed(&e))?;
+    let read = Words::parse(words.as_bytes())?;
+    if look(state_dir, running).newer != Some(read.version) {
+        return Err("the words are about a version that is not the one offered".into());
+    }
+    write_whole(state_dir, WORDS, words.as_bytes()).map_err(|e| format!("the words could not be kept: {e}"))
+}
+
+/// The lines kept for `version`, or none.
+fn words_of(state_dir: &Path, version: Version) -> Vec<String> {
+    let kept = fs::read(state_dir.join(WORDS)).ok();
+    kept.and_then(|bytes| Words::parse(&bytes).ok())
+        .filter(|words| words.version == version)
+        .map_or_else(Vec::new, |words| words.changes)
+}
+
 /// What `running` may be offered, by the list this box has.
 pub fn look(state_dir: &Path, running: Option<Version>) -> Offer {
     let Some(kept) = kept(state_dir, is_lab(state_dir)) else {
@@ -115,6 +150,7 @@ pub fn look(state_dir: &Path, running: Option<Version>) -> Offer {
             image: None,
             signed: None,
             problem: Some("this box has no version list yet".into()),
+            changes: Vec::new(),
         };
     };
     let list = VersionList::parse(kept.list.as_bytes()).and_then(|list| {
@@ -130,6 +166,7 @@ pub fn look(state_dir: &Path, running: Option<Version>) -> Offer {
                 image: newest.map(|entry| (entry.size, entry.sha512.clone())),
                 signed,
                 problem: None,
+                changes: newest.map_or_else(Vec::new, |entry| words_of(state_dir, entry.version)),
             }
         }
         Err(why) => Offer {
@@ -137,6 +174,7 @@ pub fn look(state_dir: &Path, running: Option<Version>) -> Offer {
             image: None,
             signed,
             problem: Some(why.to_string()),
+            changes: Vec::new(),
         },
     }
 }
@@ -175,13 +213,17 @@ fn kept(state_dir: &Path, lab: bool) -> Option<Kept> {
         .ok()
 }
 
-/// Whole or not at all, whenever the power goes.
 fn save(state_dir: &Path, lab: bool, kept: &Kept) -> io::Result<()> {
+    write_whole(state_dir, kept_as(lab), &serde_json::to_vec(kept)?)
+}
+
+/// Whole or not at all, whenever the power goes.
+fn write_whole(state_dir: &Path, name: &str, bytes: &[u8]) -> io::Result<()> {
     fs::create_dir_all(state_dir)?;
-    let beside = file(state_dir, lab).with_extension("new");
+    let beside = state_dir.join(name).with_extension("new");
     let mut new = File::create(&beside)?;
-    new.write_all(&serde_json::to_vec(kept)?)?;
+    new.write_all(bytes)?;
     new.sync_all()?;
-    fs::rename(&beside, file(state_dir, lab))?;
+    fs::rename(&beside, state_dir.join(name))?;
     File::open(state_dir)?.sync_all()
 }

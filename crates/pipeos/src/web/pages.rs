@@ -199,6 +199,10 @@ impl Web {
             ("GET", "/updates", Some(who)) => self.updates(who, ""),
             ("GET", "/updates/back", Some(who)) => self.before_going_back(who),
             ("POST", "/updates/back", Some(who)) => self.go_back(who, asked.typed("version")),
+            ("GET", "/updates/back-everywhere", Some(who)) => self.before_going_back_everywhere(who),
+            ("POST", "/updates/back-everywhere", Some(who)) => {
+                self.go_back_everywhere(who, asked.typed("boxes"), asked.typed("version"))
+            }
             ("POST", "/updates/clock", Some(who)) => self.set_clock(who, asked.typed("seconds")),
             ("GET", "/updates/now", Some(who)) => {
                 let now = self.installing_now(is_owner(who)).unwrap_or_default();

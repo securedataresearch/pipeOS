@@ -160,6 +160,8 @@ out only that it was. The last three are for a box that waits.
 | `take-key` | a key an Owner typed in for every box, or its being forgotten |
 | `update` | the newest version that box's own list offers, installed there |
 | `updating` | whether it is updating, and its last health verdict, asked before a box updates itself |
+| `back-plan` | the version it would go back to, and which parts of what it saved would be lost |
+| `back` | it goes back to that version, as its own button does; refused if that is not the one |
 | `leaving` | it is told that the asking box is about to restart (section 7) |
 | `compare`, `reveal` | the six digits; only a box that waits answers |
 | `join` | the membership, for a box that waits, from one it worked out digits with |
@@ -167,6 +169,8 @@ out only that it was. The last three are for a box that waits.
 What is read, and only this:
 
 - its health verdict, version and whether an update is under way;
+- the version it would go back to and the names of what would be lost, for
+  the page that asks an Owner whether every box goes back (#432);
 - for the cluster page (#429): its jobs and next runs, what is waiting for
   review, its notices;
 - for the Files page (#429, #220): the names and sizes of its files, never
@@ -231,6 +235,18 @@ back on the new version and healthy, so a version that is not good reaches one
 box. A box on a version from before this one does not know the question and
 is updated by itself. One that is switched off when its turn comes is left
 out.
+
+**An Owner goes back on every box** (#432) from one box's Updates page. Before
+they confirm, the box asks each other one which version it would go back to and
+what would be lost there (`back-plan`), and the page says it for each. A box
+that cannot go back is named and left as it is, as is one that does not answer
+or runs a version from before these two questions. Then, one box at a time and
+the asking box last, each is told to go back to the version that was read for
+it (`back`), by the same checks as its own button, and it stops at the first
+box that is not back on that version and healthy. One that is switched off when
+its turn comes is left out. Going back loses what was saved in a newer format
+since the update, so a member somebody got hold of could do that to the others:
+only to the version each box itself ran before.
 
 **A box waits for the others before it updates** (#432), when one box is
 updated as when all are. Just before it would fetch, it asks each box that

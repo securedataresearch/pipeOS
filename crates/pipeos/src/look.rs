@@ -1,6 +1,6 @@
 //! Looks for a newer version list, once a day (#456).
 //!
-//! It fetches two small public files and hands them to `pipeosd`, which
+//! It fetches two small public files, and two more with what is new (#432), and hands them to `pipeosd`, which
 //! takes the list only if both release keys signed it and it is no older
 //! than the one the box has. So it does not matter here who answered.
 //! Nothing is installed: that is the Owner's to ask for.
@@ -50,7 +50,24 @@ pub fn newest(ask: impl Fn(&Request) -> Result<Response, String>, from: Option<&
     let at = from.unwrap_or(&published);
     let list = fetch(at, from.is_none())?;
     let signature = fetch(&format!("{at}.sig"), from.is_none())?;
-    of_offer(ask(&Request::AcceptList { list, signature })?).map(drop)
+    let offer = ask(&Request::AcceptList { list, signature })?;
+    if let Response::Offer {
+        newer: Some(newer),
+        changes,
+        ..
+    } = &offer
+        && changes.is_empty()
+        && let (Some((beside, _)), Ok(newer)) = (at.rsplit_once('/'), newer.parse())
+    {
+        // a release without words is offered by its number, and that they
+        // cannot be had is no failure of the look
+        let words = format!("{beside}/{}", release::words::file_name(newer));
+        let _ = fetch(&words, from.is_none()).and_then(|text| {
+            let signature = fetch(&format!("{words}.sig"), from.is_none())?;
+            ask(&Request::AcceptWords { words: text, signature })
+        });
+    }
+    of_offer(offer).map(drop)
 }
 
 /// Looks once a day until it is stopped: first within the hour after the

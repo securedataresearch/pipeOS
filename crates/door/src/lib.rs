@@ -921,6 +921,15 @@ pub enum Request {
         /// Its signature file, whole.
         signature: String,
     },
+    /// Keep what is new in the version that is offered, which whoever asks
+    /// fetched from beside the version list: refused unless both release
+    /// keys signed it and it is about that version.
+    AcceptWords {
+        /// The words' file, whole.
+        words: String,
+        /// Its signature file, whole.
+        signature: String,
+    },
     /// Is there a newer version this box may be offered?
     Offer {},
     /// Make this box one of the lab's, which reads a version list of its own
@@ -1377,6 +1386,8 @@ pub enum Response {
         /// Why nothing can be said about newer versions: there is no list,
         /// or it is out of date.
         problem: Option<String>,
+        /// What is new in `newer`, one line each, if the box has its words.
+        changes: Vec<String>,
     },
     /// The answer to [`Request::Clock`] and [`Request::SetClock`]. Times are
     /// seconds since 1970-01-01, UTC.
@@ -1856,6 +1867,10 @@ mod tests {
             },
             Request::AcceptList {
                 list: "{}".into(),
+                signature: "{}".into(),
+            },
+            Request::AcceptWords {
+                words: "{}".into(),
                 signature: "{}".into(),
             },
             Request::SetClock { seconds: 1 },

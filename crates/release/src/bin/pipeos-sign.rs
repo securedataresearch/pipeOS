@@ -19,8 +19,11 @@
 //! LIST]`: writes the version list that follows LIST, or the first one.
 //! Used by `scripts/next-version-list`, which checks and signs.
 //!
+//! `pipeos-sign words VERSION TEXT OUT`: writes the words of release VERSION
+//! (`release::words`) from the lines in TEXT, to be signed as any file.
+//!
 //! PURPOSE is `image`, `version-list`, `lab-version-list`,
-//! `add-on` or `installer`.
+//! `release-words`, `add-on` or `installer`.
 
 use std::fs::{self, File};
 use std::io::Write as _;
@@ -32,6 +35,7 @@ use crypto::{Algorithm, SigningKey};
 use release::Version;
 use release::list::{Entry, VersionList};
 use release::signature::{self, Keys, Purpose, SignatureFile};
+use release::words::Words;
 
 fn main() -> ExitCode {
     let arguments: Vec<String> = std::env::args().skip(1).collect();
@@ -42,11 +46,12 @@ fn main() -> ExitCode {
         ["check", purpose, file, keys] => {
             purpose_named(purpose).and_then(|purpose| check(purpose, Path::new(file), Path::new(keys)))
         }
+        ["words", version, text, out] => words(version, Path::new(text), Path::new(out)),
         ["next-list", out, change @ .., "from", list] => next_list(Path::new(out), change, Some(Path::new(list))),
         ["next-list", out, change @ ..] => next_list(Path::new(out), change, None),
         _ => {
             eprintln!(
-                "usage: pipeos-sign keys DIRECTORY | sign PURPOSE FILE | check PURPOSE FILE KEYS | next-list OUT [add VERSION IMAGE | withdraw VERSION] [from LIST]"
+                "usage: pipeos-sign keys DIRECTORY | sign PURPOSE FILE | check PURPOSE FILE KEYS | words VERSION TEXT OUT | next-list OUT [add VERSION IMAGE | withdraw VERSION] [from LIST]"
             );
             return ExitCode::from(2);
         }
@@ -58,6 +63,13 @@ fn main() -> ExitCode {
             ExitCode::FAILURE
         }
     }
+}
+
+fn words(version: &str, text: &Path, out: &Path) -> Result<(), String> {
+    let version = version.parse::<Version>().map_err(|e| e.to_string())?;
+    let lines = fs::read_to_string(text).map_err(|e| format!("{}: {e}", text.display()))?;
+    let words = Words::from_lines(version, &lines).map_err(|e| format!("{}: {e}", text.display()))?;
+    fs::write(out, words.write()?).map_err(|e| format!("{}: {e}", out.display()))
 }
 
 fn next_list(out: &Path, change: &[&str], from: Option<&Path>) -> Result<(), String> {
@@ -94,12 +106,15 @@ fn purpose_named(name: &str) -> Result<Purpose, String> {
         Purpose::Image,
         Purpose::VersionList,
         Purpose::LabVersionList,
+        Purpose::Words,
         Purpose::AddOn,
         Purpose::Installer,
     ]
     .into_iter()
     .find(|purpose| purpose.name() == name)
-    .ok_or_else(|| format!("'{name}' is not a purpose (image, version-list, lab-version-list, add-on or installer)"))
+    .ok_or_else(|| {
+        format!("'{name}' is not a purpose (image, version-list, lab-version-list, release-words, add-on or installer)")
+    })
 }
 
 /// The name of the signature file beside `file`.

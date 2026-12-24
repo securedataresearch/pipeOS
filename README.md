@@ -31,6 +31,7 @@ update from that branch's releases.
   `cluster` is the rules that several boxes keep together by.
   `crypto` is all the cryptography, and the only crate that may name a
   cryptography library.
+- `changes/` says, for each release, what is new in it, in words for an office.
 - `vendor/` holds the source of every outside library, and
   `docs/libraries.md` says why each is allowed. A build fetches no library.
 - `scripts/check-*` are the tests CI runs; `sh scripts/ci.sh` runs the ones

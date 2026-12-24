@@ -51,6 +51,10 @@ keys=$t/repo/image/system/etc/pipeos/release-keys
 rm -rf "$keys"
 mkdir -p "$keys"
 cp image/trial-keys/ed25519 image/trial-keys/ml-dsa-87 "$keys/"
+# a release says what is new, and a trial of a version that has no words yet
+# says that it is one
+mkdir -p "$t/repo/changes"
+[ -s "$t/repo/changes/$version" ] || echo "A trial build of this version." > "$t/repo/changes/$version"
 g init -q
 g checkout -q -b next 2>/dev/null || true
 g add -A

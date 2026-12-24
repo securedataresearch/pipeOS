@@ -203,11 +203,28 @@ enum Asked {
     Failed(String),
 }
 
+/// What going back would do on a box: the version and the parts of what it
+/// saved that would be lost, or why it cannot be said or done.
+pub type BackPlan = Result<(String, Vec<String>), String>;
+
+/// What became of another box's asking this one to go back.
+#[derive(Debug, Default)]
+enum Back {
+    #[default]
+    Not,
+    /// Under way: the box restarts.
+    Going,
+    /// Why not, until the box that asked has heard it.
+    Failed(String),
+}
+
 /// This box among the others.
 #[derive(Debug)]
 pub struct Boxes {
     /// Whether a box of the cluster asked this one to update.
     update: Mutex<Asked>,
+    /// Whether a box of the cluster asked this one to go back.
+    back: Mutex<Back>,
     /// Whether this box is on its way to another version.
     updating: AtomicBool,
     /// Whether it is about to stop, and has let the others know.
@@ -257,6 +274,7 @@ impl Boxes {
         let id = me.known_by().id();
         let boxes = Arc::new(Boxes {
             update: Mutex::default(),
+            back: Mutex::default(),
             updating: AtomicBool::default(),
             leaving: AtomicBool::default(),
             door,
@@ -784,6 +802,85 @@ impl Boxes {
             return Ok(false);
         };
         talk.ask(&Ask::Update {}).map(|_| true)
+    }
+
+    /// For each other box, what going back would do there.
+    pub fn back_plans(&self) -> Vec<(Shown, BackPlan)> {
+        let others = self.members().into_iter().filter(|one| !one.is_this).collect();
+        self.of_each(others, |one, at| {
+            let known = |who: &KnownBy| who.id() == one.id;
+            let mut talk = at
+                .filter(|_| one.up)
+                .and_then(|at| self.open(at, known).ok())
+                .ok_or("it does not answer")?;
+            match talk.ask(&Ask::BackPlan {}) {
+                Ok(Told::BackPlan { version, lost }) => Ok((version, lost)),
+                Ok(_) => Err(NOT_AN_ANSWER.into()),
+                Err(why) if why == talk::NOT_ON_THE_LIST => {
+                    Err("it runs a version that cannot be asked from here; go back on that box itself".into())
+                }
+                Err(why) => Err(why),
+            }
+        })
+    }
+
+    /// Asks another box to go back to `version`. False when it does not
+    /// answer; an error is its own reason for not going.
+    pub fn ask_to_go_back(&self, id: &str, version: &str) -> Result<bool, String> {
+        let at = self.others().into_iter().find(|(other, ..)| other == id);
+        let Some((_, _, Some(at))) = at else {
+            return Ok(false);
+        };
+        let Ok(mut talk) = self.open(at, |who: &KnownBy| who.id() == id) else {
+            return Ok(false);
+        };
+        let version = version.into();
+        talk.ask(&Ask::Back { version }).map(|_| true)
+    }
+
+    /// The version this box would go back to, and what would be lost.
+    fn back_plan(&self) -> BackPlan {
+        match self.door.ask(&Request::GoBackPlan {})? {
+            Response::GoBackPlan { version, lost, .. } => Ok((version, lost)),
+            _ => Err(NOT_AN_ANSWER.into()),
+        }
+    }
+
+    /// Another box asked this one to go back to `version`. It is begun on a
+    /// thread: the restart would cut off the answer.
+    fn go_back_if_asked(self: &Arc<Self>, version: &str) -> Result<(), String> {
+        let mut back = held(&self.back);
+        match std::mem::take(&mut *back) {
+            Back::Going => {
+                *back = Back::Going;
+                return Ok(());
+            }
+            Back::Failed(why) => return Err(why),
+            Back::Not => {}
+        }
+        if self.updating.load(Ordering::SeqCst) {
+            return Err("it is updating".into());
+        }
+        if self.back_plan()?.0 != version {
+            return Err("the version it can go back to is another one now".into());
+        }
+        let begun = self.on_a_thread(|boxes| {
+            // the others wait for it, as for an update
+            boxes.set_updating(true);
+            let why = match boxes.door.ask_within(&Request::GoBack {}, door::UPDATE_LIMIT) {
+                Ok(Response::GoingBack { .. }) => return Ok(()),
+                Ok(_) => NOT_AN_ANSWER.into(),
+                Err(why) => why,
+            };
+            boxes.set_updating(false);
+            *held(&boxes.back) = Back::Failed(why);
+            Ok(())
+        });
+        if !begun {
+            return Err("the box is busy".into());
+        }
+        *back = Back::Going;
+        Ok(())
     }
 
     /// Whether a box of the cluster asked this one to update and nothing was
@@ -1330,7 +1427,7 @@ impl Boxes {
         state.known && !state.claimed && state.members.now().len() == 1
     }
 
-    fn converse(&self, stream: TcpStream, from: Ipv4Addr) -> io::Result<()> {
+    fn converse(self: &Arc<Self>, stream: TcpStream, from: Ipv4Addr) -> io::Result<()> {
         stream.set_nodelay(true)?;
         let stream = Timed::new(stream, Instant::now() + TO_ANSWER);
         let waits = self.waits();
@@ -1346,7 +1443,7 @@ impl Boxes {
                 Ok(ask) => ask,
                 Err(e) if e.kind() == io::ErrorKind::InvalidData => {
                     return talk.say(&Told::No {
-                        why: "that is not something one box may ask another".into(),
+                        why: talk::NOT_ON_THE_LIST.into(),
                     });
                 }
                 Err(_) => return Ok(()),
@@ -1368,7 +1465,7 @@ impl Boxes {
     /// The answer to one question. Which questions a box may ask depends on
     /// what it is: this is the whole table.
     fn told(
-        &self,
+        self: &Arc<Self>,
         ask: Ask,
         link: &Link,
         from: Ipv4Addr,
@@ -1476,6 +1573,14 @@ impl Boxes {
                         Ok(Told::Done {})
                     }
                 }
+            }
+            Ask::BackPlan {} if member => {
+                let (version, lost) = self.back_plan()?;
+                Ok(Told::BackPlan { version, lost })
+            }
+            Ask::Back { version } if member => {
+                self.go_back_if_asked(&version)?;
+                Ok(Told::Done {})
             }
             Ask::Updating {} if member && !leaving => Ok(Told::Updating {
                 updating: self.updating.load(Ordering::SeqCst),
