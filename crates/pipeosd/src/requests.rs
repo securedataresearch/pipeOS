@@ -9,9 +9,9 @@ use door::{Request, Response};
 
 use crate::{
     Settings, accounts, back_up, backup, bring_back, certificates, clock, close_directories, fetched, given, hardware,
-    health, installer, job_requests, jobs, keep_backup_key, look_at_backup, make_stick, membership, name, offers,
-    places, remote, resident, restart, results, run_dir, screen, state, team, the_chip, the_clock, the_offer, tools,
-    updating, volume, with_code_for_volume, write_out,
+    health, installer, job_requests, jobs, keep_backup_key, look_at_backup, make_stick, membership, name, notices,
+    offers, places, remote, resident, restart, results, run_dir, screen, state, team, the_chip, the_clock, the_offer,
+    tools, updating, volume, with_code_for_volume, write_out,
 };
 
 /// The whole of what `pipeosd` can do. One arm per request on the list.
@@ -205,6 +205,7 @@ fn carried_out(request: &Request, settings: &Settings) -> Result<Response, Strin
             // written down also when it failed
             let done = back_up(drive, settings);
             backup::note(data, clock::now(), &done);
+            notices::look(settings);
             done?;
             Response::BackedUp {}
         }
@@ -341,9 +342,20 @@ fn carried_out(request: &Request, settings: &Settings) -> Result<Response, Strin
         | Request::SetCopies { .. }
         | Request::TakeAccount { .. }
         | Request::DropAccount { .. } => about_accounts(request, settings)?,
-        Request::Health {} => Response::Health {
-            verdict: health::verdict(health::checks(&places(settings)), settings.health_limit),
-        },
+        Request::Health {} => {
+            let verdict = health::verdict(health::checks(&places(settings)), settings.health_limit);
+            notices::verdict(settings, &verdict);
+            Response::Health { verdict }
+        }
+        Request::Notices { person } => the_notices(settings, person, None)?,
+        Request::NoticesSeen { person, upto } => the_notices(settings, person, Some(*upto))?,
+        Request::SilentBoxes { names } => {
+            notices::silent(settings, names)?;
+            Response::Notices {
+                notices: Vec::new(),
+                seen: 0,
+            }
+        }
     })
 }
 
@@ -380,6 +392,12 @@ fn take_key(from: &str, name: &str, value: Option<&str>, settings: &Settings) ->
     };
     eprintln!("pipeosd: the key {name} was {what} the box {from}");
     Ok(())
+}
+
+fn the_notices(settings: &Settings, person: &str, upto: Option<u64>) -> Result<Response, String> {
+    close_directories(settings)?;
+    let (notices, seen) = notices::read(settings, person, upto)?;
+    Ok(Response::Notices { notices, seen })
 }
 
 fn the_keys(data: &Path) -> Response {
