@@ -128,7 +128,7 @@ row "one click accepts all three, and every box has the same list ($(($(date +%s
 
 # they joined in the order of their ids, which differs each time
 joined_as() { for number in 2 3 4; do if grep -q "\"box-$1\"" "$t/box$number/data/state/name"; then echo "$number"; fi; done; }
-second=$(joined_as 2) fourth=$(joined_as 4)
+second=$(joined_as 2) third=$(joined_as 3) fourth=$(joined_as 4)
 
 grep -aq 'pipeos 1 who' "$t/wire1" && ! cat "$t"/wire? | grep -aqE 'four ordinary|PRIVATE KEY|ed25519' && r=ok || r=no
 row "nothing readable crosses between the boxes while they join: no password, no key, no list" "$r"
@@ -210,13 +210,42 @@ for number in 2 3 4; do get "$number" /updates >/dev/null; ! grep -q 'role="aler
 [ "$r" = ok ] || { echo "$a $tried"; cat "$t/offered"; get 1 /updates >/dev/null; sed 's/<[^>]*>/ /g' "$t/page" | tr -s ' \n' ' ' | cut -c1-900; }
 row "one press on one box updates every box, one at a time and that box last; a box that cannot stops it there, and no box after it is touched" "$r"
 
+# a box that went back by itself (#432). No box here really restarts into
+# another version, so the first one asked is made to look as such a box does
+# from outside: it takes the question, is still fetching, goes away, and is
+# back on the version it had. Its pages' curl is a stand-in that never ends
+# the fetching of an image.
+mkdir "$t/slow"
+printf '#!/bin/sh\nfor last; do :; done\ncase $last in *.squashfs*) : > "%s/fetching"; exec sleep 600 ;; esac\nexit 1\n' "$t" > "$t/slow/curl"
+chmod 0755 "$t/slow/curl"
+switch_off "$second"
+usual=$PATH; PATH=$t/slow:$PATH; switch_on "$second"; PATH=$usual
+serves() { [ "$(get "$second" /sign-in)" = 200 ]; }
+within 20 serves && r=ok || r=no
+# until it has been heard again
+sleep 5
+within 40 page_has 1 / 'is not answering' 0 || r=no
+a=$(get 1 /updates/everywhere -X POST)
+within 60 [ -e "$t/fetching" ] || r=no
+switch_off "$second"
+within 40 page_has 1 / 'is not answering' 1 || r=no
+# long enough for the box that was pressed on to have looked at it, away
+sleep 6
+switch_on "$second"
+went_back() { get 1 /updates >/dev/null; grep -q 'role="alert">box-2: it tried 2099.01 and is back on [^<]*The boxes after it were left as they are' "$t/page"; }
+within 60 went_back || r=no
+for number in $third $fourth; do get "$number" /updates >/dev/null; ! grep -q 'role="alert">[^<]*could not be fetched' "$t/page" || r=no; done
+[ "$a" = 303 ] && [ ! -e "$t/restarts" ] || r=no
+[ "$r" = ok ] || { echo "$a"; get 1 /updates >/dev/null; sed 's/<[^>]*>/ /g' "$t/page" | tr -s ' \n' ' ' | cut -c1-900; }
+row "if a box returns to its previous version by itself, the remaining boxes are not updated, and the Owner is told why" "$r"
+sign_in "$second"
+
 # the four boxes build something (#578). What is not ours stands in
 # (scripts/team-stand-ins); the boxes, their jobs and the pages are real.
 # Every pipeosd here is in one set of processes and gives its first job the
 # same user, so a job that ends takes the other boxes' with it for a moment.
 s=$d/team
 . scripts/team-stand-ins
-third=$(joined_as 3)
 runner=$(get 1 /cluster >/dev/null; sed -n 's/.*<option value="\([0-9a-f]*\)">box-3<.*/\1/p' "$t/page" | head -1)
 get 1 /cluster/role -X POST -d "id=$runner" -d role=runner >/dev/null
 for key in PIPE_RELAY_TOKEN=board-key ANTHROPIC_API_KEY=claude-key GH_TOKEN=gh-key; do

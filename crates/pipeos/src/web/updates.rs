@@ -63,10 +63,13 @@ fn bring(boxes: &Boxes, id: &str, version: &str) -> Result<(), String> {
             .find(|one| one.id == id)
             .ok_or("it is no longer in the cluster")?;
         if now.up && now.version == version {
+            // on it, so it has restarted, whether or not it was seen to be
+            // away: one that goes back from here is not asked again
+            gone = true;
             match now.well {
                 Some(true) => return Ok(()),
-                Some(false) if gone => return Err(format!("it is on {version} and not healthy")),
-                _ => {}
+                Some(false) => return Err(format!("it is on {version} and not healthy")),
+                None => {}
             }
         } else if now.up && gone {
             return Err(format!("it tried {version} and is back on {}", now.version));

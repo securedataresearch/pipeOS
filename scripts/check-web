@@ -1,5 +1,5 @@
 #!/bin/sh
-# inputs: @programs scripts/door-stand-ins scripts/in-firefox image/services image/outside image/system/etc/pipeos/clock.conf
+# inputs: @programs scripts/door-stand-ins scripts/in-firefox image/services image/outside image/system/etc/pipeos/clock.conf image/trial-keys/
 #
 # The dashboard, as built for the box and asked over the network as a browser
 # asks it (#361, #391). Needs curl, openssl, firefox, ip and unshare, and
@@ -27,12 +27,13 @@ ip link set lo up
 
 secure=127.0.0.1:18443 plain=127.0.0.1:18080
 site=https://pipeos.local:18443
-web=''
+web='' web_path=''
 trap 'for p in $pid $other $web; do kill -KILL "$p" 2>/dev/null; done; umount -l "$t/data" 2>/dev/null; rm -rf "$t"' EXIT
 # the data volume is a small file system of its own, so that it can be filled
 mount -t tmpfs -o size=64m,mode=0755 data "$t/data"
 open_web() {
-    "$bin/pipeos" --socket "$t/door.sock" dashboard "$secure" "$plain" 2>"$t/web.log" &
+    # web_path, when set, is where the dashboard finds its programs
+    PATH="${web_path:-$PATH}" "$bin/pipeos" --socket "$t/door.sock" dashboard "$secure" "$plain" 2>"$t/web.log" &
     web=$!
     i=0
     until curl -sk -o /dev/null --resolve "pipeos.local:18443:127.0.0.1" "$site/box.css"; do
@@ -250,6 +251,45 @@ row "Firefox connects with the post-quantum exchange, and nothing without it or 
 curl -s -D "$t/head" -o /dev/null -H 'Host: desk.local' "http://$plain/users"
 grep -qi '^location: https://desk.local:18443/' "$t/head" && r=ok || r=no
 row "without encryption it says only where the pages are" "$r"
+
+# ---- the Updates page (#376): a pipeosd that is a version, and a dashboard
+# whose curl is a stand-in that gives the version list from a file here
+as_version 2027.03
+mkdir "$t/web-bin"
+printf '#!/bin/sh\nfor last; do :; done\ncase $last in *.sig) cat "%s/list.sig" ;; *) cat "%s/list" ;; esac\n' "$t" "$t" > "$t/web-bin/curl"
+chmod 0755 "$t/web-bin/curl"
+signed_list() { # signed_list SIGNED STALE-AFTER: a list naming 2027.05, signed by both keys
+    echo "{\"format\":1,\"number\":1,\"signed\":\"$(date -u -d "$1" +%Y-%m-%d)\",\"stale-after\":\"$(date -u -d "$2" +%Y-%m-%d)\",\"versions\":[{\"version\":\"2027.05\",\"size\":1,\"sha512\":\"$(printf '%0128d' 0)\"}]}" > "$t/list"
+    PIPEOS_RELEASE_KEY_ED25519=$(cat image/trial-keys/ed25519.seed) PIPEOS_RELEASE_KEY_ML_DSA_87=$(cat image/trial-keys/ml-dsa-87.seed) "$bin/pipeos-sign" sign version-list "$t/list"
+}
+stop; rm -rf "$t/data/system" "$t/data/state/version-list"
+pipeosd=$t/pipeosd-2027.03; start "$(id -u)" --release-keys "$PWD/image/trial-keys"; unset pipeosd
+web_path=$t/web-bin:$PATH; again
+post sam /sign-in -d 'name=Sam&password=another+good+one' >/dev/null
+# a box with no list yet, and a clock that is behind the day the list was signed
+signed_list '+3 days' '+92 days'
+a=$(post sam /updates/look)
+[ "$a" = 200 ] && grep -q 'role="alert">[^<]*which this box&#39;s clock says has not come' "$t/page" \
+    && grep -q 'action="/updates/clock"' "$t/page" && grep -q 'Set it from this device' "$t/page" \
+    && [ ! -e "$t/data/state/version-list" ] && r=ok || { r=no; echo "$a"; sed 's/<[^>]*>/ /g' "$t/page" | tr -s ' \n' ' ' | cut -c1-600; }
+row "when the version list is refused because the clock is behind, the page says so and gives an Owner the button that sets the clock" "$r"
+# the list it then has, its last day made yesterday
+signed_list yesterday '+89 days'
+a=$(post sam /updates/look)
+sed -i "s/$(date -u -d '+89 days' +%Y-%m-%d)/$(date -u -d yesterday +%Y-%m-%d)/" "$t/data/state/version-list"
+b=$(get sam /updates)
+[ "$a$b" = 303200 ] && grep -q 'Whether there is a newer version is not known: the version list is out of date' "$t/page" \
+    && ! grep -q 'Install 2027.05' "$t/page" && r=ok || { r=no; echo "$a $b"; sed 's/<[^>]*>/ /g' "$t/page" | tr -s ' \n' ' ' | cut -c1-600; }
+row "the page says when the version list is out of date" "$r"
+mkdir -p "$t/data/system"
+echo '[{"version":"2027.05","kept":false,"reason":"a check that did not pass"}]' > "$t/data/system/tried"
+a=$(get sam /updates)
+[ "$a" = 200 ] && grep -q 'Back on 2027.03' "$t/page" && grep -q '2027.05 was tried and did not stay: a check that did not pass' "$t/page" \
+    && grep -q '<b>2027.05</b><small>a check that did not pass</small><span class="bad">Rejected</span>' "$t/page" \
+    && r=ok || { r=no; echo "$a"; sed 's/<[^>]*>/ /g' "$t/page" | tr -s ' \n' ' ' | cut -c1-600; }
+row "the dashboard shows which version was tried, why it was rejected, and that the box is on the previous one" "$r"
+rm "$t/data/system/tried"
+web_path=''; again
 
 # ---- a box that cannot serve its pages yet (#404)
 kill "$web"; wait "$web" 2>/dev/null || true

@@ -245,6 +245,9 @@ That is the one time it does (`docs/core.md` section 8).
   healthy. No box directs the order; each checks the member list before it
   goes, as in the current version.
 - The verdict that keeps or rejects an update on a box is that box's own.
+- "Update every box" stops at the first box that does not come back on the
+  new version and healthy, one that went back by itself included, and says
+  which box and why it stopped.
 
 ## 10. Size
 
