@@ -159,7 +159,10 @@ rm "$grubenv"
 ask update "$t/image"
 echo "$rc$out" | grep -q '^1pipeos: refused: GRUB could not be told to try slot b' \
     && [ "$(cat "$t/data/system/slots")" = '{"format":1,"good":"a","trying":null,"repairs":0}' ] && [ ! -e "$t/restarts" ] && r=ok || r=no
-row "update FILE: if GRUB cannot be told, nothing is left waiting to be tried and the box does not restart" "$r"
+# what is saved from then on is kept, and goes to no slot (#415)
+before=$(sums none); ask name later; stop; on_slot a; ask name
+[ "$out" = later ] && [ "$(sums none)" = "$before" ] || { r=no; echo "after it: $out"; }
+row "update FILE: if GRUB cannot be told, nothing is left waiting to be tried and the box does not restart; what is saved after it is kept" "$r"
 stop
 
 # the copy of GRUB's two words on the data volume (#375), which is the
@@ -284,6 +287,22 @@ updates   none newer, by the list of $today
 " ] && [ "$added" = no ] && grep -q "^{\"format\":1,\"number\":3,\"signed\":\"$today\",\"stale-after\":\"$(day '+90 days')\",\"versions\":\\[\\]}\$" "$t/published/version-list" \
     && r=ok || { r=no; echo "$said"; cat "$t/published/version-list"; }
 row "a release put on the published list is offered to a box that fetches it, one taken off is not, and one that is not well signed cannot be put on" "$r"
+
+# two lists (#381). The lab's names a version that the ordinary one does not.
+# An ordinary box is handed the lab's list in the place of its own
+mkdir "$t/two"; cp "$t/published/version-list" "$t/published/version-list.sig" "$t/two/"
+LAB=yes KEYS=image/trial-keys PIPEOS_RELEASE_KEY_ED25519=$ed PIPEOS_RELEASE_KEY_ML_DSA_87=$ml \
+    scripts/next-version-list "$bin/pipeos-sign" "$t/two" add 2027.04 "$t/image" >/dev/null 2>&1
+pipeosd=$t/pipeosd-2027.03 on_slot a
+ask look "file://$t/two/lab-version-list"; a=$out; ask updates; b=$(echo "$out" | tail -n 1)
+ask lab-box on; ask look "file://$t/two/lab-version-list"; c=$out
+ask lab-box off; d=$(echo "$out" | tail -n 1)
+stop
+echo "$a" | grep -q 'refused\|not a signed one' && ! echo "$a$b$d" | grep -q '2027.04 is newer' \
+    && [ "$b" = "updates   none newer, by the list of $today" ] && [ "$d" = "$b" ] \
+    && echo "$c" | grep -q "^list      the lab's" && echo "$c" | grep -q "^updates   2027.04 is newer, by the list of $today\$" \
+    && r=ok || { r=no; printf '%s\n' "$a" "$b" "$c" "$d"; }
+row "a lab box reads a list of versions of its own, and a version put on it is not offered to an office's box, even one that is handed the lab's list" "$r"
 
 # the same from the web (#376): the box fetches the version its list offers
 # and its signature file from where releases are, here a directory. First

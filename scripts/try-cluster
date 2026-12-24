@@ -4,7 +4,7 @@ found the record gaps between primes together: the whole of the demo (#545, #548
 It is for trying by hand, and is not a check: scripts/check-cluster goes
 through the same on every pull request with no virtual machine.
 
-usage: scripts/try-cluster [--look [--one] [--internet]] [--team KEYS] [IMAGE]
+usage: scripts/try-cluster [--look [--one] [--internet]] [--team KEYS] [--drive N] [IMAGE]
 
 Each machine starts from a stick of its own, as a box does, and is on one
 network with the others and with this script, which gives out the addresses
@@ -16,6 +16,12 @@ With --look it does nothing to the boxes: it starts them and opens Firefox on
 their network, at pipeos.local, for you to go through it yourself. Closing
 Firefox switches the boxes off. With --one as well there is one box, new
 and by itself, to name and claim.
+
+With --drive N a USB drive of 9 GB is plugged into box N, for a backup and
+for bringing a box back. The boxes are new at every start and the drive is
+not: it is the file target/try-cluster-drive, which takes only the room of
+what is written to it. So a box is backed up in one start, and brought back
+from the drive onto the new box of the next. Delete the file for a blank one.
 
 With --internet as well the boxes reach the internet, as they do in an
 office: the real pipe, Anthropic and GitHub, for a first real run of the team
@@ -62,6 +68,8 @@ US = "10.9.0.1"
 # with --internet: the router, and the name server it gives
 ROUTER, NAMES = "10.9.0.2", "10.9.0.3"
 TEAM = os.path.abspath(os.path.expanduser(sys.argv[sys.argv.index("--team") + 1])) if "--team" in sys.argv[:-1] else None
+DRIVE = sys.argv[sys.argv.index("--drive") + 1] if "--drive" in sys.argv[:-1] else None
+DRIVE_FILE = f"{HERE}/target/try-cluster-drive"
 INTERNET = "--internet" in sys.argv or TEAM is not None
 PASSWORD = "four ordinary words"
 began = time.monotonic()
@@ -96,6 +104,10 @@ def wait_for(what, seconds, question):
 # ---- before the network is there
 
 def prepare(image):
+    if DRIVE and not os.path.exists(DRIVE_FILE):
+        os.makedirs(os.path.dirname(DRIVE_FILE), exist_ok=True)
+        with open(DRIVE_FILE, "wb") as drive:
+            drive.truncate(9 * 10**9)
     if image is None:
         out = f"{HERE}/target/try-cluster"
         # the image of this checkout as it is now, and not of the one it
@@ -256,6 +268,7 @@ class Box:
         self.log = f"{self.work}/box{self.number}-{self.starts}.log"
         self.machine = subprocess.Popen(
             [f"{HERE}/scripts/try-in-vm", "--tools", f"{self.work}/tools", "--tap", f"box{self.number}", mac(self.number),
+             *(["--decoy", DRIVE_FILE] if DRIVE == str(self.number) else []),
              "--until", "nothing ends this", "--deadline", "86400", "--stick", f"{self.work}/stick{self.number}", self.log],
             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
@@ -476,6 +489,10 @@ if __name__ == "__main__":
         sys.exit(inside(given[1], "--look" in given))
     if TEAM:
         del given[given.index("--team"):given.index("--team") + 2]
+    if DRIVE:
+        if DRIVE not in map(str, BOXES):
+            sys.exit(__doc__)
+        del given[given.index("--drive"):given.index("--drive") + 2]
     images = [word for word in given if word not in ("--look", "--one", "--internet")]
     if len(images) > 1 or any(word.startswith("-") for word in images):
         sys.exit(__doc__)

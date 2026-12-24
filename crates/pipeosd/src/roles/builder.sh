@@ -13,7 +13,10 @@ offer() {
     refused=$(git push -q -f origin "$branch" 2>&1) || {
         # said on the board, so that it is not written again on every round:
         # it is kept here, and sent when a person replies sent-back
-        refused=$(printf '%s\n' "$refused" | grep -v '^$' | head -n 1)
+        # git's first line only says where it was sent; the one that says why
+        # is marked
+        why_not=$(printf '%s\n' "$refused" | grep -m 1 -e '^ *!' -e '^fatal:' -e 'error:') || why_not=$refused
+        refused=$(printf '%s\n' "$why_not" | grep -v '^$' | head -n 1)
         printf 'could-not: it is written, and GitHub did not take the branch %s: %s\n' "$branch" "$refused" | reply "$id"
         say "the branch $branch could not be sent to $repository: $refused"
         return

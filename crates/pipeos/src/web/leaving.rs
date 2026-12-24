@@ -186,7 +186,11 @@ impl Web {
             group(
                 "Jobs",
                 &of_jobs,
-                "A job reaches only the sites an Owner allowed for it. What it sends anywhere else is dropped. An Owner takes a site back with Stop.",
+                if stop {
+                    "A job reaches only the sites an Owner allowed for it. What it sends anywhere else is dropped. An Owner takes a site back with Stop."
+                } else {
+                    "A job reaches only the sites an Owner allowed for it. What it sends anywhere else is dropped."
+                },
             )
         };
         let ask = |request: &door::Request, limit| self.door.ask_within(request, limit);
