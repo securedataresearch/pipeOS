@@ -11,21 +11,23 @@
 #
 # Both the list in use and an image that is added are checked against this
 # repository's release keys first: what goes on the list is what boxes are
-# offered. KEYS names other public keys, for scripts/check-update. The two
+# offered. With LAB=yes it is the lab's list, lab-version-list, which only the
+# lab's boxes read and which is signed as what it is. KEYS names other public keys, for scripts/check-update. The two
 # secrets are in PIPEOS_RELEASE_KEY_ED25519 and PIPEOS_RELEASE_KEY_ML_DSA_87.
 set -eu
 [ $# -ge 2 ] || { echo "usage: scripts/next-version-list SIGN DIR [add VERSION IMAGE | withdraw VERSION]" >&2; exit 2; }
-sign=$1 list=$2/version-list; shift 2
+kind=version-list; [ "${LAB:-}" != yes ] || kind=lab-version-list
+sign=$1 list=$2/$kind; shift 2
 keys=${KEYS:-$(cd "$(dirname "$0")/.." && pwd)/image/system/etc/pipeos/release-keys}
 t=$(mktemp -d)
 trap 'rm -rf "$t"' EXIT
 if [ -e "$list" ]; then
-    "$sign" check version-list "$list" "$keys"
+    "$sign" check $kind "$list" "$keys"
     set -- "$@" from "$list"
 fi
 [ "${1:-}" != add ] || "$sign" check image "$3" "$keys"
-"$sign" next-list "$t/version-list" "$@"
-"$sign" sign version-list "$t/version-list"
-"$sign" check version-list "$t/version-list" "$keys"
-mv "$t/version-list" "$t/version-list.sig" "$(dirname "$list")/"
+"$sign" next-list "$t/$kind" "$@"
+"$sign" sign $kind "$t/$kind"
+"$sign" check $kind "$t/$kind" "$keys"
+mv "$t/$kind" "$t/$kind.sig" "$(dirname "$list")/"
 cat "$list"

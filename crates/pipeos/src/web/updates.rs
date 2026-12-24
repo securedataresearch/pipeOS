@@ -291,7 +291,7 @@ impl Web {
             let (door, boxes, installing) = (self.door.clone(), self.boxes.clone(), self.installing.clone());
             let began = thread::Builder::new().spawn(move || {
                 // an old list is still a list: what it offers is installed
-                let _ = crate::look::fetched(None).and_then(|list| door.ask(&list));
+                let _ = crate::look::newest(|request| door.ask(request), None);
                 begin(&door, &boxes, &installing, true);
             });
             if began.is_err() {
@@ -361,8 +361,8 @@ impl Web {
 
     /// Fetches the version list now, and not at the daily look.
     pub(super) fn look_now(&self, who: &Account) -> Result<Answer, String> {
-        match crate::look::fetched(None).and_then(|list| self.ask(&list)) {
-            Ok(_) => Ok(Answer::go_to("/updates")),
+        match crate::look::newest(|request| self.ask(request), None) {
+            Ok(()) => Ok(Answer::go_to("/updates")),
             Err(why) => self.updates(who, &why),
         }
     }
@@ -378,6 +378,7 @@ impl Web {
             return Err(NOT_AN_ANSWER.into());
         };
         let Response::Offer {
+            lab,
             newer,
             signed,
             problem: unknown,
@@ -528,6 +529,11 @@ impl Web {
         let listed = signed.map_or("The box has no list yet".into(), |day| {
             format!("The box has the list of {day}")
         });
+        let hint = if lab {
+            "This is one of the lab’s boxes. It is also offered versions that are still being tried."
+        } else {
+            ""
+        };
         body += &group(
             "The list of versions",
             &row(
@@ -536,7 +542,7 @@ impl Web {
                 &listed,
                 if is_owner(who) { look } else { "" },
             ),
-            "",
+            hint,
         );
         Ok(Answer::page(200, self.page(who, "/updates", "Updates", &body)))
     }

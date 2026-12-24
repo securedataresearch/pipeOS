@@ -23,7 +23,7 @@ pub fn takes(command: &str) -> usize {
         "set-job" | "new-job" | "egress" | "egress-lan" | "egress-tls12" | "allow" => 2,
         "assistant" | "board" | "tools" | "remote" => 2,
         "remove-job" | "name" | "role" | "update" | "upgrade" | "run-job" | "set-clock" | "updates" | "look"
-        | "make-stick" | "measure" | "show" => 1,
+        | "make-stick" | "measure" | "show" | "lab-box" => 1,
         _ => 0,
     }
 }
@@ -91,6 +91,11 @@ pub fn run(command: &str, socket: &Path, given: Vec<String>, yes: bool) -> Resul
         "go-back" => versions::go_back_plan(socket),
         "versions" => versions::versions(socket),
         "updates" => versions::updates(socket, first),
+        "lab-box" => match first.as_deref() {
+            Some("on") => versions::lab_box(socket, true),
+            Some("off") => versions::lab_box(socket, false),
+            _ => return Err("lab-box takes `on` or `off`".into()),
+        },
         "look" if yes => crate::look::daily(socket, first.as_deref()),
         "look" => versions::look(socket, first.as_deref()),
         "set-job" | "new-job" => {

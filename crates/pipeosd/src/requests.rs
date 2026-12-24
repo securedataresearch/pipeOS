@@ -219,6 +219,11 @@ fn carried_out(request: &Request, settings: &Settings) -> Result<Response, Strin
             Response::BroughtBack { name }
         }
         Request::Offer {} => the_offer(settings),
+        Request::LabBox { on } => {
+            mounted()?;
+            offers::set_lab(&settings.state_dir, *on)?;
+            the_offer(settings)
+        }
         Request::AcceptList { list, signature } => {
             let keys = release::signature::Keys::read(&settings.release_keys)
                 .map_err(|e| format!("this version's release keys cannot be read: {e}"))?;
