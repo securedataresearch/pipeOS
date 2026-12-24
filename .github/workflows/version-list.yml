@@ -57,7 +57,7 @@ jobs:
           fi
       - name: The release to add
         if: inputs.add != ''
-        run: gh release download "v$ADD" --dir "$RUNNER_TEMP/image" --pattern 'pipeos-*.squashfs*'
+        run: gh release download "v$ADD" --dir "$RUNNER_TEMP/image" --pattern 'pipeos-*.squashfs*' --pattern 'pipeos-*.words*'
         env:
           GH_TOKEN: ${{ github.token }}
       - name: Sign the next list
@@ -73,8 +73,8 @@ jobs:
         env:
           PIPEOS_RELEASE_KEY_ED25519: ${{ secrets.PIPEOS_RELEASE_KEY_ED25519 }}
           PIPEOS_RELEASE_KEY_ML_DSA_87: ${{ secrets.PIPEOS_RELEASE_KEY_ML_DSA_87 }}
-      # the branch holds the lists with their signature files and nothing
-      # else, and each list is a commit, so every one there has been can be seen
+      # the branch holds the lists and what is new in the releases, with their
+      # signature files, and nothing else, and each list is a commit, so every one there has been can be seen
       - name: Put it where boxes fetch it
         run: |
           git config user.name "pipeOS release"

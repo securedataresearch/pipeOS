@@ -7,7 +7,9 @@
 # and version-list.sig, or nothing if there has never been one. They are
 # replaced by the next: the same versions, the next number, today's date and
 # 90 more days. `add` puts a release on it, and IMAGE must have its
-# signature file beside it; `withdraw` takes one off.
+# signature file beside it; `withdraw` takes one off. What is new in an added
+# release, pipeos-VERSION.words, is taken from beside IMAGE (IMAGE's name with
+# .words for .squashfs) into DIR, for both lists' boxes to fetch.
 #
 # Both the list in use and an image that is added are checked against this
 # repository's release keys first: what goes on the list is what boxes are
@@ -25,9 +27,20 @@ if [ -e "$list" ]; then
     "$sign" check $kind "$list" "$keys"
     set -- "$@" from "$list"
 fi
-[ "${1:-}" != add ] || "$sign" check image "$3" "$keys"
+words= version=
+if [ "${1:-}" = add ]; then
+    "$sign" check image "$3" "$keys"
+    version=$2 words=${3%.squashfs}.words
+    # a release from before there were words has none
+    if [ -e "$words" ]; then "$sign" check release-words "$words" "$keys"
+    else words=; echo "next-version-list: $2 is added with no words of what is new" >&2; fi
+fi
 "$sign" next-list "$t/$kind" "$@"
 "$sign" sign $kind "$t/$kind"
 "$sign" check $kind "$t/$kind" "$keys"
 mv "$t/$kind" "$t/$kind.sig" "$(dirname "$list")/"
+if [ -n "$words" ]; then
+    cp "$words" "$(dirname "$list")/pipeos-$version.words"
+    cp "$words.sig" "$(dirname "$list")/pipeos-$version.words.sig"
+fi
 cat "$list"

@@ -215,7 +215,7 @@ A signed file `F` has a signature file `F.sig` beside it: one line of JSON.
 
 - `format` is this format's number, 1.
 - `purpose` says what kind of file was signed: `image`, `version-list`,
-  `add-on` or `installer`. A signature made for one kind does not pass for another.
+  `lab-version-list`, `release-words`, `add-on` or `installer`. A signature made for one kind does not pass for another.
 - `size` and `sha512` are the signed file's length in bytes and its SHA-512,
   in hexadecimal. The length is what lets a slot hold the image with its
   signature file straight after it (`docs/boot-and-update.md` section 4):
@@ -351,6 +351,27 @@ versions, for both lists, or by hand with one added to a list or withdrawn
 from it. A release is not offered to
 any box until it is added. GitHub starts such workflows only from the default
 branch, which is `next`.
+
+## What is new in a release
+
+An Owner reads what changes before installing (#432). The words are written in
+`changes/VERSION` in the tagged commit, 1 to 5 lines of at most 100 characters
+(`changes/README.md`), and a release without them is not built.
+
+- `scripts/build-release` makes them into `pipeos-VERSION.words`, one JSON
+  object with the version and the lines (`crates/release/src/words.rs`), and
+  `scripts/sign-release` signs that with the release keys, with the purpose
+  `release-words`. Both files are files of the release.
+- When the version is put on a list, `scripts/next-version-list` checks the
+  signature and puts both beside the lists on the branch `version-list`. Both
+  lists' boxes fetch the same ones.
+- A box fetches them when its list offers a newer version, takes them only if
+  both keys signed them and they are about that version, and shows them on the
+  Updates page as text.
+- They are not part of the list, because a box refuses a list with a field it
+  does not know: a box on an earlier version reads the list as before and never
+  asks for the words. A box that finds none says only the version.
+- They change nothing about what is checked before an image is installed.
 
 ## What is kept for each release
 

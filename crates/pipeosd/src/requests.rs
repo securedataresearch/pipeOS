@@ -244,6 +244,14 @@ fn carried_out(request: &Request, settings: &Settings) -> Result<Response, Strin
             offers::accept(&settings.state_dir, &keys, list, signature)?;
             the_offer(settings)
         }
+        Request::AcceptWords { words, signature } => {
+            let keys = release::signature::Keys::read(&settings.release_keys)
+                .map_err(|e| format!("this version's release keys cannot be read: {e}"))?;
+            mounted()?;
+            let running = release::Version::built_as();
+            offers::accept_words(&settings.state_dir, &keys, running, words, signature)?;
+            the_offer(settings)
+        }
         Request::Clock {} => the_clock(settings),
         Request::SetClock { seconds } => {
             clock::set(&settings.state_dir, *seconds)?;
