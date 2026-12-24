@@ -312,9 +312,14 @@ pub fn typed_row(to: &str, more: &str, hidden: &str, typed: &str, button: &str) 
 // ---- more of what a list holds
 
 /// A word at the end of a row: how it stands. `colour` is "ok", "bad" or
-/// "quiet".
+/// "quiet", or "" for a word or a number that is in the colour of the text.
 pub fn status(colour: &str, word: &str) -> String {
-    format!(r#"<span class="{colour}">{}</span>"#, esc(word))
+    let class = if colour.is_empty() {
+        String::new()
+    } else {
+        format!(r#" class="{colour}""#)
+    };
+    format!("<span{class}>{}</span>", esc(word))
 }
 
 /// A quiet line of words inside a row.
