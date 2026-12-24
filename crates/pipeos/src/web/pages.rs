@@ -330,6 +330,24 @@ impl Web {
         }
     }
 
+    /// Under `heading`, that there is no backup yet and where one is made;
+    /// nothing once there has been one.
+    fn never_backed_up(&self, heading: &str) -> String {
+        match self.backups() {
+            Ok(found) if found.last.is_none() => group(
+                heading,
+                &row(
+                    &icon("down", ""),
+                    "Back this box up",
+                    "It has no backup yet. You need a USB drive of 8 GB or more",
+                    &link_button(Look::Soft, "/backup", "Back up"),
+                ),
+                "",
+            ),
+            _ => String::new(),
+        }
+    }
+
     /// The last screen of setup.
     fn ready(&self) -> Result<Answer, String> {
         let name = self.name_or_default();
@@ -356,6 +374,7 @@ impl Web {
         .collect();
         let (leaves, _) = self.what_leaves("What leaves it", false)?;
         let body = hero(&picture(well), &format!("{name} is ready"), &text)
+            + &self.never_backed_up("Still to do")
             + &group("What it does", &does, &format!("Its address is {name}.local"))
             + &group("What it never does", &never, "")
             + &leaves
@@ -653,6 +672,9 @@ impl Web {
             body += &self.live(who);
         }
         body += &group("Checks", &checks, "");
+        if is_owner(who) {
+            body += &self.never_backed_up("Backup");
+        }
         body += &Self::all_notices_link();
         Answer::page(200, self.page(who, "/", "Home", &body))
     }
