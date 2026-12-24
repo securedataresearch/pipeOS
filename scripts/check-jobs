@@ -134,14 +134,20 @@ script='#!/bin/sh
 echo 42 hours > "$RESULTS/week.txt"
 ls '"$t/data/results"' 2>&1
 echo changed >> '"$t/data"'/results/held/hours/*/week.txt
+echo changed > "$OFFICE/hours - week.txt"
 exit 0'
 soon=$(($(date +%s) + 60))
 web sam /jobs/save -d new=yes -d job=hours --data-urlencode "script=$script" -d "day$(($(date -u -d "@$soon" +%u) - 1))=on" \
     --data-urlencode "time=$(date -u -d "@$soon" +%H:%M)" -d zone=UTC >/dev/null
+# what is approved goes among the office's files too, where a person has one of
+# the same name; only an Owner may say so
+as 800 sh -c "echo by hand > '$t/data/files/hours - week.txt'"
+share="$(web Ben /jobs/to-files -d 'job=hours&to-files=yes' -o /dev/null -w '%{http_code}')$(web sam /jobs/to-files -d 'job=hours&to-files=yes' -o /dev/null -w '%{http_code}')"
 i=0; until web Ben /results | grep -q 'week.txt'; do i=$((i + 1)); [ "$i" -lt 80 ] || break; sleep 1; done
 run=$(ls "$t/data/results/held/hours" 2>/dev/null || true)
 file="job=hours&run=$run&name=week.txt"
 before="$(web Ben "/results/waiting?$file")/$(web Ada "/results/waiting?$file" -o /dev/null -w '%{http_code}')/$(web Ada /results | grep -c week.txt || true)"
+waited=$(cat "$t/data/files/hours - week.txt")
 web Ada /results/approve -d "job=hours&run=$run" >/dev/null
 still=$(ls "$t/data/results/held/hours" 2>/dev/null || true)
 web Ben /results/approve -d "job=hours&run=$run" >/dev/null
@@ -149,6 +155,10 @@ web Ben /results/approve -d "job=hours&run=$run" >/dev/null
     && web Ada /results | grep -q 'Approved by Ben' && grep -q '"by":"Ben","did":"approved"' "$t/data/results/decisions" \
     && r=ok || { r=no; echo "$before / $still"; as 800 "$t/pipeos" --socket "$t/run/door.sock" jobs; cat "$t/run/log" "$t/run/web.log"; }
 row "a script runs when its time comes, and what it leaves is seen by a Viewer only after a Reviewer approved it" "$r"
+[ "$share" = 403303 ] && [ "$waited" = "by hand" ] && [ "$(web Ben "/files/one?name=hours%20-%20week.txt")" = "42 hours" ] \
+    && [ "$(cat "$t"/data/bin/*"-hours - week.txt")" = "by hand" ] && web sam "/jobs/one?job=hours" | grep -q 'Put in Office files, as asked by Sam' \
+    && r=ok || { r=no; echo "$share / $waited"; ls -l "$t/data/files" "$t/data/bin"; }
+row "with no outside account, what a scheduled script left is put in the office's files once it is approved: an Owner turned that on, and the job can neither do that nor write there" "$r"
 
 # what leaves this box (#397)
 web sam /jobs/save -d new=yes -d job=rates --data-urlencode 'script=#!/bin/sh' -d time=06:00 -d zone=UTC >/dev/null

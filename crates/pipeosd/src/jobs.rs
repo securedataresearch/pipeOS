@@ -111,6 +111,8 @@ struct Plan {
     /// When that was set: a time that was before it is not caught up with.
     since: u64,
     trusted: bool,
+    /// What is approved goes among the office's files too.
+    to_files: bool,
     egress: EgressPolicy,
     /// Started again each time it ends (#578).
     kept: bool,
@@ -302,6 +304,19 @@ pub fn set_trusted(data: &Path, name: &str, trusted: bool, by: &str) -> Result<(
     folder_of(data, name)?;
     results::trusted(data, name, trusted, by, now())?;
     change_plan(data, name, |plan| plan.trusted = trusted)
+}
+
+/// Has what is approved of a job's results put among the office's files, or
+/// no longer. It is in the plan, which is root's: a job cannot change it.
+pub fn set_to_files(data: &Path, name: &str, to_files: bool, by: &str) -> Result<(), String> {
+    folder_of(data, name)?;
+    results::to_files(data, name, to_files, by, now())?;
+    change_plan(data, name, |plan| plan.to_files = to_files)
+}
+
+/// Whether it does. Of a job that was removed, nothing does.
+pub fn goes_to_files(data: &Path, name: &str) -> bool {
+    folder_of(data, name).is_ok_and(|folder| plan_of(&folder).to_files)
 }
 
 /// Has the box keep a job running, or no longer, with these keys.
@@ -558,6 +573,7 @@ pub fn list(data: &Path, working: &Working) -> Result<Vec<Job>, String> {
             when: plan.when,
             next,
             trusted: plan.trusted,
+            to_files: plan.to_files,
             running,
             runs,
             current,
@@ -1192,8 +1208,8 @@ pub fn run(
     let gathered = match (&swept, code) {
         (Ok(()), Some(0)) => {
             // as it is now: an Owner may have stopped trusting it meanwhile
-            let trusted = plan_of(&folder).trusted;
-            results::gather(data, name, started_at, &leaves, user, trusted)
+            let Plan { trusted, to_files, .. } = plan_of(&folder);
+            results::gather(data, name, started_at, &leaves, user, trusted, to_files)
         }
         _ => Ok(0),
     };

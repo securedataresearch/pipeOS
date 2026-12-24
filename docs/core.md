@@ -391,6 +391,13 @@ Sam, by answering questions.
      is at most 64 MB. Nothing is cleared by itself: an Owner clears a
      job's published results older than a month, a year, or all of them,
      which is written down too.
+   - An Owner can have what is approved of a job put among the office's files
+     too, on the job's page, which is written down. Each file is called after
+     the job, `hours - week.txt`, so a job never takes the place of a file of
+     another name. A person's file with that very name goes to the bin. A
+     later run's file replaces an earlier one's, and not the other way round.
+     It is said in the job's plan, which is root's, so the job cannot change
+     it. If there is no room there for the files, the result waits still.
    - What one job keeps on the data volume, over all its runs, is at most
      2 GB: its folder, and its results that wait or are published. A team's
      builder, tester and runner and the box's own assistant may keep 20 GB.
@@ -543,7 +550,8 @@ Sam, by answering questions.
      are in `files/` on the data volume, which is the dashboard's: the one
      place where it changes something on the box by itself, because a file
      is larger than anything `pipeosd` is asked. Every job reads them at
-     `$OFFICE` and can change none; the bin is closed to jobs
+     `$OFFICE` and can change none itself (what is approved of a job may be
+     put there, see above); the bin is closed to jobs
      (`crates/pipeos/src/web/files.rs`, `scripts/check-web`,
      `scripts/check-jobs`).
    - Not yet: folders, a choice of which job reads what, and emptying the

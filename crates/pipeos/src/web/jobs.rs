@@ -294,6 +294,20 @@ impl Web {
         }
     }
 
+    /// Whether what is approved goes among the office's files too.
+    pub(super) fn job_to_files(&self, who: &Account, asked: &Asked) -> Result<Answer, String> {
+        let job = asked.typed("job");
+        let request = Request::SetToFiles {
+            job: job.into(),
+            to_files: asked.typed("to-files") == "yes",
+            by: who.name.clone(),
+        };
+        match self.ask(&request) {
+            Ok(_) => Ok(Answer::go_to(&format!("/jobs/one?job={job}"))),
+            Err(why) => self.one_job(who, job, &why),
+        }
+    }
+
     /// Whether the box keeps a job running, and the keys it is handed.
     pub(super) fn keep_job(&self, who: &Account, asked: &Asked) -> Result<Answer, String> {
         let job = asked.typed("job");
@@ -401,12 +415,13 @@ impl Web {
     // ---- what they left
 
     pub(super) fn results(&self, who: &Account, why: &str) -> Result<Answer, String> {
-        let (_, folder) = self.the_jobs()?;
+        let (jobs, folder) = self.the_jobs()?;
         let mut body = problem(why, Warning::ResultRefused);
         if who.role != Role::Viewer {
             let waiting = left(&folder.join("held"));
             for one in &waiting {
-                body += &waits(&folder, one);
+                let to_files = jobs.iter().any(|job| job.name == one.job && job.to_files);
+                body += &waits(&folder, one, to_files);
             }
             if waiting.is_empty() {
                 body += &group(
@@ -619,7 +634,8 @@ fn clear_row(job: &str, name: &str, before: u64, many: usize) -> String {
     row(&icon("clock", ""), name, &many, &end)
 }
 
-/// Who trusted a job and who withdrew that, the latest first.
+/// Who trusted a job or had its results put in the office's files, and who
+/// withdrew that, the latest first.
 fn trusts(decisions: &str, job: &str) -> String {
     let lines = decisions.lines().rev();
     let lines = lines.filter_map(|line| serde_json::from_str::<Decision>(line).ok());
@@ -629,6 +645,8 @@ fn trusts(decisions: &str, job: &str) -> String {
             let what = match line.did {
                 Decided::Trusted => "Trusted",
                 Decided::NotTrusted => "Trust withdrawn",
+                Decided::ToFiles => "Put in Office files, as asked",
+                Decided::NotToFiles => "No longer put in Office files, as asked",
                 _ => return None,
             };
             let said = format!("{what} by {}", line.by);
@@ -686,6 +704,17 @@ fn about(job: &Job, trusts: &str) -> String {
         ("What it leaves waits for somebody to approve it", "yes", "Trust it")
     };
     let trusted = format!(r#"<input type="hidden" name="trusted" value="{turn}">"#);
+    let (put, turn, put_button) = if job.to_files {
+        let put = format!("What is approved is put there too, with {} before its name", job.name);
+        (put, "no", "Stop")
+    } else {
+        (
+            "What is approved is on the Results page only".into(),
+            "yes",
+            "Put it there too",
+        )
+    };
+    let to_files = format!(r#"<input type="hidden" name="to-files" value="{turn}">"#);
     let mut reaches: String = job
         .egress
         .hosts
@@ -748,7 +777,7 @@ fn about(job: &Job, trusts: &str) -> String {
         String::new()
     } else {
         group(
-            "Who decided about trust",
+            "Who decided about its results",
             trusts,
             "While a job is trusted, what it leaves is published with nobody looking at it first.",
         )
@@ -764,6 +793,12 @@ fn about(job: &Job, trusts: &str) -> String {
                     "Approval",
                     is,
                     &press("/jobs/trust", "", &trusted, button),
+                )
+                + &row(
+                    &icon("file", ""),
+                    "Office files",
+                    &put,
+                    &press("/jobs/to-files", "", &to_files, put_button),
                 )
                 + &row(
                     &icon("no", ""),
@@ -788,14 +823,19 @@ fn files(one: &Left, at: &str) -> String {
     links.collect()
 }
 
-fn waits(folder: &Path, one: &Left) -> String {
+fn waits(folder: &Path, one: &Left, to_files: bool) -> String {
     let hidden = format!(
         r#"<input type="hidden" name="job" value="{}"><input type="hidden" name="run" value="{}">"#,
         esc(&one.job),
         one.run
     );
     let rows = files(one, "/results/waiting") + &egress_rows(folder, one);
-    group(&format!("{} waits for approval", title(one)), &rows, "")
+    let hint = if to_files {
+        "Once approved, these are also put in Office files, where every job can read them."
+    } else {
+        ""
+    };
+    group(&format!("{} waits for approval", title(one)), &rows, hint)
         + &format!(
             r#"<div class="answers"><form method="post" action="/results/reject" data-sure="Reject this result?" data-lost="Its files are erased.">{hidden}<button class="btn">Reject</button></form><form method="post" action="/results/approve">{hidden}<button class="btn main">Approve</button></form></div>"#
         )

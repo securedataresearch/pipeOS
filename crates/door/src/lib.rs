@@ -305,6 +305,8 @@ pub struct Job {
     pub next: Option<String>,
     /// Whether what it leaves is published with nobody looking at it.
     pub trusted: bool,
+    /// Whether they are put among the office's files too, once approved.
+    pub to_files: bool,
     /// Whether it runs at this moment.
     pub running: bool,
     /// Its last runs that ended, the latest first.
@@ -524,6 +526,9 @@ pub const REMOTE_SHARED_AS: &str = "REMOTE_SSH_KEY";
 /// stopped, and started again.
 pub const KEPT_LIMIT: Duration = Duration::from_secs(60 * 60);
 
+/// How many office files there may be, with those in the bin.
+pub const OFFICE_FILES: usize = 500;
+
 /// One line of the file `decisions` beside the results, which `pipeosd`
 /// writes and the dashboard reads: who decided what, and when. The fields
 /// are in the order of the alphabet, as the lines have had them from the
@@ -561,6 +566,12 @@ pub enum Decided {
     /// They wait for approval again.
     #[serde(rename = "not trusted")]
     NotTrusted,
+    /// What is approved is put among the office's files too.
+    #[serde(rename = "to office files")]
+    ToFiles,
+    /// No longer.
+    #[serde(rename = "not to office files")]
+    NotToFiles,
     /// The job may reach local-network (RFC1918) addresses.
     #[serde(rename = "lan allowed")]
     LanAllowed,
@@ -723,6 +734,16 @@ pub enum Request {
         job: String,
         /// Whether.
         trusted: bool,
+        /// Who said so.
+        by: String,
+    },
+    /// Have what is approved of a job's results put among the office's files
+    /// too, or no longer.
+    SetToFiles {
+        /// The job.
+        job: String,
+        /// Whether.
+        to_files: bool,
         /// Who said so.
         by: String,
     },
@@ -1794,6 +1815,11 @@ mod tests {
                 job: "x".into(),
                 hosts: vec!["api.example".into()],
                 max_bytes: Some(1024),
+                by: "Sam".into(),
+            },
+            Request::SetToFiles {
+                job: "x".into(),
+                to_files: true,
                 by: "Sam".into(),
             },
             Request::SetJobLan {
