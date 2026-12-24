@@ -103,7 +103,9 @@ def merge(numbers, repair):
     else:
         said("git", "worktree", "add", "-q", "--detach", str(joined), was)
     for n, one in pulls.items():
-        said("git", "merge", "-q", "--no-ff", "-m", f"#{n}", one["headRefOid"], where=joined)
+        if subprocess.run(["git", "merge", "-q", "--no-ff", "-m", f"#{n}", one["headRefOid"]], cwd=joined).returncode:
+            said("git", "merge", "--abort", where=joined)
+            no(f"{one['url']} and what is before it change the same lines: merge the one into the other first")
     tree = said("git", "rev-parse", "HEAD^{tree}", where=joined)
     print(f"joined in {joined}: the checks run", flush=True)
     (joined / "target/tmp").mkdir(parents=True, exist_ok=True)
