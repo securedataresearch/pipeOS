@@ -19,7 +19,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use door::{Account, Role};
 
 use super::Web;
-use super::html::{esc, group, icon, page_link, problem, row};
+use super::help::Warning;
+use super::html::{esc, group, icon, page_link, problem, row, warning_row};
 use super::http::{Answer, Asked};
 use super::jobs::{a_file, encoded, size};
 use super::pages::moment;
@@ -113,7 +114,7 @@ impl Web {
     }
 
     pub(super) fn files(&self, who: &Account, why: &str) -> Result<Answer, String> {
-        let mut body = problem(why);
+        let mut body = problem(why, Warning::FileRefused);
         if who.role != Role::Viewer {
             let (files, bin) = self.places()?;
             empty(&bin, now());
@@ -289,7 +290,7 @@ fn elsewhere(one: &Shown, files: Theirs<Vec<Named>>) -> String {
         Theirs::NoAccount => nothing("You have no account there"),
         Theirs::Closed => nothing("Your role there does not open its files"),
         Theirs::Silent if one.up => nothing("It did not say which files it has"),
-        Theirs::Silent => nothing("It is not answering"),
+        Theirs::Silent => warning_row(&icon("box", ""), "It is not answering", "", "", Warning::BoxSilent),
     };
     group(&format!("Files on {name}"), &rows, "")
 }

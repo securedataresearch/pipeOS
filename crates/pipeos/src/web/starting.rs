@@ -14,6 +14,7 @@ use crypto::tls::Timed;
 use door::{Request, Response, Verdict};
 
 use super::held;
+use super::help::{self, Warning};
 use super::html::{alone, esc, icon};
 use super::http::{Answer, Asked};
 use super::pages::{self, hero};
@@ -64,6 +65,8 @@ impl Starting {
             not_ready(&why)
         } else if let Some(file) = pages::file(&asked.path) {
             file
+        } else if let Some(answer) = help::without_signing_in(&asked) {
+            answer
         } else {
             Answer::page(503, page(&why, serial(&self.door).as_deref())).with("Refresh", AGAIN.into())
         };
@@ -115,8 +118,9 @@ fn page(why: &str, serial: Option<&str>) -> String {
         "This box is not ready",
         "It has started, and cannot show its pages yet. This page looks again by itself.",
     ) + &format!(
-        r#"<p class="bad" role="alert">It waits for {}.</p><p class="hint">pipeOS {}</p>"#,
+        r#"<p class="bad" role="alert">It waits for {}.</p>{}<p class="hint">pipeOS {}</p>"#,
         esc(why),
+        help::line(Warning::NotReady),
         esc(&release::Version::built_as_text())
     ) + &which(serial);
     alone("This box is not ready", None, &body)

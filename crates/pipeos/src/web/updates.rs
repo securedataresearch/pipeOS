@@ -9,7 +9,8 @@ use std::time::{Duration, Instant};
 
 use door::{Account, Request, Response, Tried};
 
-use super::html::{alone, esc, group, icon, is_owner, picture, problem, row};
+use super::help::{self, Warning};
+use super::html::{alone, esc, group, icon, is_owner, picture, problem, row, warning_row};
 use super::http::Answer;
 use super::pages::{hero, moment, verdict};
 use super::{Web, held};
@@ -326,7 +327,8 @@ impl Web {
                 } else {
                     ""
                 };
-                return Some(verdict(&picture(true), "Waiting to update", &text) + buttons);
+                let link = help::line(Warning::UpdateWaits);
+                return Some(verdict(&picture(true), "Waiting to update", &text) + &link + buttons);
             }
             Installing::Fetching(offered) => {
                 let have = std::fs::metadata(&offered.file).map_or(0, |about| about.len());
@@ -349,7 +351,8 @@ impl Web {
             ),
             Installing::Failed(why) => {
                 return Some(
-                    problem(&why) + r#"<div class="go"><a class="btn" href="/updates">Back to Updates</a></div>"#,
+                    problem(&why, Warning::UpdateFailed)
+                        + r#"<div class="go"><a class="btn" href="/updates">Back to Updates</a></div>"#,
                 );
             }
         };
@@ -456,7 +459,12 @@ impl Web {
                 ),
             ),
         };
-        let mut body = problem(why) + &verdict(&picture(well), &title, &text);
+        let mut body = problem(why, Warning::UpdateFailed) + &verdict(&picture(well), &title, &text);
+        match (&waiting, rejected, &newer, &unknown) {
+            (None, Some(_), ..) => body += &help::line(Warning::VersionRejected),
+            (None, None, None, Some(_)) => body += &help::line(Warning::VersionUnknown),
+            _ => {}
+        }
         if let (None, None, Some(newer), true) = (&waiting, rejected, &newer, is_owner(who)) {
             body += &format!(
                 r#"<form method="post" action="/updates/install" class="form"><div class="go"><button class="btn main pill">Install {}</button></div></form>"#,
@@ -510,7 +518,11 @@ impl Web {
         } else {
             icon("clock", "")
         };
-        body += &group("The clock", &row(&mark, "The box’s clock", &second, end), "");
+        let clock = match wrong {
+            None => row(&mark, "The box’s clock", &second, end),
+            Some(_) => warning_row(&mark, "The box’s clock", &second, end, Warning::ClockWrong),
+        };
+        body += &group("The clock", &clock, "");
 
         let look = r#"<form method="post" action="/updates/look"><button class="btn">Look now</button></form>"#;
         let listed = signed.map_or("The box has no list yet".into(), |day| {
@@ -601,10 +613,11 @@ impl Web {
 
 fn not_kept(one: &Tried) -> String {
     let why = one.reason.as_deref().unwrap_or("It did not stay");
-    row(
+    warning_row(
         &icon("no", "bad"),
         &one.version,
         why,
         r#"<span class="bad">Rejected</span>"#,
+        Warning::VersionRejected,
     )
 }

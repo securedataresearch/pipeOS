@@ -6,7 +6,8 @@ use std::time::Duration;
 use door::{Account, HeardJobs};
 
 use super::Web;
-use super::html::{alone, esc, group, icon, is_owner, problem, row};
+use super::help::{self, Warning};
+use super::html::{alone, esc, group, icon, is_owner, problem, row, warning_row};
 use super::http::{Answer, Asked};
 use super::pages::{hero, moment, not_now, small_form, verdict};
 use crate::boxes::{Measured, SHORT, STANDARD, Share, Shown, Theirs};
@@ -147,7 +148,7 @@ impl Web {
         }
         // the list is asked for when the page is opened, and not every few
         // seconds with the boxes
-        let mut body = problem(why) + &self.live(who) + &one_list(&self.boxes.work(who));
+        let mut body = problem(why, Warning::ClusterRefused) + &self.live(who) + &one_list(&self.boxes.work(who));
         let others: Vec<Shown> = self.boxes.members().into_iter().filter(|one| !one.is_this).collect();
         if is_owner(who) && !others.is_empty() {
             let all = self.boxes.members();
@@ -259,8 +260,9 @@ impl Web {
             body = group("", &row, "");
         } else if !silent.is_empty() {
             body = format!(
-                r#"<p class="bad" role="alert">The list may not be whole: {} did not answer. Read it again when every box answers.</p>"#,
-                esc(&silent.join(", "))
+                r#"<p class="bad" role="alert">The list may not be whole: {} did not answer. Read it again when every box answers. {}</p>"#,
+                esc(&silent.join(", ")),
+                help::link(Warning::BoxTakenOut)
             ) + &body;
         }
         Ok(Answer::page(200, self.page(who, "/cluster", "Taken out", &body)))
@@ -385,6 +387,7 @@ fn as_a_whole(members: &[Shown], listened: bool) -> String {
         verdict(&icon("yes", "big ok"), "The cluster is working", text)
     } else {
         verdict(&icon("no", "big bad"), "The cluster needs somebody", &needs.join(" "))
+            + &help::line(Warning::ClusterNeeds)
     }
 }
 
@@ -409,7 +412,7 @@ fn one_list(work: &[(Shown, Theirs<Work>)]) -> String {
     let mut rows = String::new();
     for (one, work, on) in each() {
         for notice in &work.notices {
-            rows += &row(&icon("no", "bad"), notice, &on, &link(one, "/"));
+            rows += &warning_row(&icon("no", "bad"), notice, &on, &link(one, "/"), Warning::ClusterNeeds);
         }
     }
     for (one, work, on) in each() {
@@ -487,7 +490,11 @@ fn member(one: &Shown) -> String {
     } else {
         String::new()
     };
-    row(&picture, &one.name, &second.join(", "), &end)
+    match (one.up, one.well) {
+        (false, _) => warning_row(&picture, &one.name, &second.join(", "), &end, Warning::BoxSilent),
+        (true, Some(false)) => warning_row(&picture, &one.name, &second.join(", "), &end, Warning::ClusterNeeds),
+        _ => row(&picture, &one.name, &second.join(", "), &end),
+    }
 }
 
 /// A result: whether it is right, the two times, and what they come to.
@@ -504,7 +511,13 @@ fn measured(one: &Measured) -> String {
     let mut rows = if one.right {
         row(&icon("yes", "ok"), "Right: it is what is published", &found, "")
     } else {
-        row(&icon("no", "bad"), "Wrong: it is not what is published", &found, "")
+        warning_row(
+            &icon("no", "bad"),
+            "Wrong: it is not what is published",
+            &found,
+            "",
+            Warning::MeasureWrong,
+        )
     };
     rows += &row("", &format!("This box alone: {}", seconds(one.alone)), "", "");
     if one.boxes > 1 {
@@ -526,11 +539,12 @@ fn measured(one: &Measured) -> String {
         );
     }
     if one.busy {
-        rows += &row(
+        rows += &warning_row(
             &icon("no", "warn"),
             "The box had other work",
             "This goes after everything else, so its times say less",
             "",
+            Warning::MeasureWrong,
         );
     }
     rows += &strip(&one.shares, &one.pieces);

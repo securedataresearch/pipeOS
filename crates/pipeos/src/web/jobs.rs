@@ -10,7 +10,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use door::{Account, Decided, Decision, EgressSummary, Job, Request, Response, Role, When};
 
 use super::Web;
-use super::html::{esc, field, group, icon, is_owner, page_link, problem, row};
+use super::help::Warning;
+use super::html::{esc, field, group, icon, is_owner, page_link, problem, row, warning_row};
 use super::http::{Answer, Asked};
 use super::pages::{moment, verdict};
 use crate::asks::NOT_AN_ANSWER;
@@ -86,12 +87,17 @@ impl Web {
                     None => icon("clock", ""),
                 };
                 let end = format!(r#"<a class="btn" href="/jobs/one?job={}">Open</a>"#, esc(&job.name));
-                row(&mark, &job.name, &how(job), &end)
+                match job.runs.first() {
+                    Some(last) if last.problem.is_some() => {
+                        warning_row(&mark, &job.name, &how(job), &end, Warning::JobFailed)
+                    }
+                    _ => row(&mark, &job.name, &how(job), &end),
+                }
             })
             .collect();
         let new = r#"<div class="go"><a class="btn main pill" href="/jobs/one">New job</a></div>"#;
         let body = if jobs.is_empty() {
-            problem(why)
+            problem(why, Warning::JobRefused)
                 + &verdict(
                     &icon("clock", "big"),
                     "No jobs yet",
@@ -99,7 +105,7 @@ impl Web {
                 )
                 + new
         } else {
-            problem(why) + &group("Jobs", &rows, "") + new
+            problem(why, Warning::JobRefused) + &group("Jobs", &rows, "") + new
         };
         Ok(Answer::page(200, self.page(who, "/jobs", "Jobs", &body)))
     }
@@ -137,7 +143,7 @@ impl Web {
     }
 
     pub(super) fn job_form(&self, who: &Account, draft: &JobDraft<'_>, why: &str) -> Answer {
-        self.job_form_after(who, draft, &problem(why))
+        self.job_form_after(who, draft, &problem(why, Warning::JobRefused))
     }
 
     /// The form, under `above`.
@@ -320,7 +326,7 @@ impl Web {
                 r#"<form method="post" action="/jobs/not-now">{hidden}<button class="btn">Not now</button></form><form method="post" action="/jobs/allow">{hidden}<button class="btn main">Allow</button></form>"#
             );
             let second = "It was stopped when it last ran. Allow it if this job should use that site.";
-            row(&icon("world", ""), &one.sentence(), second, &end)
+            warning_row(&icon("world", ""), &one.sentence(), second, &end, Warning::SiteRefused)
         });
         rows.collect()
     }
@@ -396,7 +402,7 @@ impl Web {
 
     pub(super) fn results(&self, who: &Account, why: &str) -> Result<Answer, String> {
         let (_, folder) = self.the_jobs()?;
-        let mut body = problem(why);
+        let mut body = problem(why, Warning::ResultRefused);
         if who.role != Role::Viewer {
             let waiting = left(&folder.join("held"));
             for one in &waiting {
@@ -459,7 +465,7 @@ impl Web {
         let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
         let mut jobs = names(&published);
         jobs.sort();
-        let mut body = problem(why);
+        let mut body = problem(why, Warning::ResultRefused);
         let mut any = false;
         for job in jobs {
             let runs: Vec<u64> = names(&published.join(&job))
@@ -655,7 +661,11 @@ fn about(job: &Job, trusts: &str) -> String {
                 format!(". {network}")
             };
             let second = format!("{how}. Took {}{network}", lasted(run.seconds));
-            row(&mark, &format!("Started {}", run.at), &second, "")
+            let name = format!("Started {}", run.at);
+            match run.problem {
+                Some(_) => warning_row(&mark, &name, &second, "", Warning::JobFailed),
+                None => row(&mark, &name, &second, ""),
+            }
         })
         .collect();
     if let Some(run) = &job.current {
@@ -837,7 +847,14 @@ fn egress_rows(folder: &Path, one: &Left) -> String {
     };
     match on_the_network(&summary).as_slice() {
         [] => row(&icon("world", ""), "Network", "It reached nothing", ""),
-        said => row(&icon("world", ""), "Network", &said.join(". "), ""),
+        said if summary.blocked.is_empty() => row(&icon("world", ""), "Network", &said.join(". "), ""),
+        said => warning_row(
+            &icon("world", ""),
+            "Network",
+            &said.join(". "),
+            "",
+            Warning::SiteRefused,
+        ),
     }
 }
 

@@ -1,0 +1,637 @@
+//! The manual on the box (#422): one short page for each task, and the list
+//! of the warnings that lead to one.
+//!
+//! A warning names its page by [`Topic`], so one that leads to a page that
+//! is not there does not build. The pages are for somebody in an office:
+//! one screen each, in the words the buttons have.
+
+use door::Account;
+
+use super::Web;
+use super::html::{alone, esc, group, icon, page_link};
+use super::http::{Answer, Asked};
+use super::pages::sorry;
+
+/// Where the list of pages is.
+pub const INDEX: &str = "/help";
+/// Where one page is, named by `page`.
+pub const ONE: &str = "/help/one";
+
+/// The list of the box's programs, as a release tries them (#440).
+const TOOLBOX: &str = include_str!("../../../../image/toolbox");
+
+/// What one page says.
+pub struct Text {
+    /// Its name in the address.
+    pub slug: &'static str,
+    pub title: &'static str,
+    /// Whether someone who is not signed in may read it: a warning that
+    /// leads to it is shown to them.
+    pub open: bool,
+    /// The page of the dashboard where it is done.
+    pub at: Option<(&'static str, &'static str)>,
+    pub lead: &'static str,
+    pub steps: &'static [&'static str],
+    pub after: &'static [&'static str],
+}
+
+macro_rules! topics {
+    ($($name:ident { $($field:tt)* })*) => {
+        /// The pages there are.
+        #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+        pub enum Topic {
+            $($name,)*
+        }
+
+        impl Topic {
+            pub const ALL: &[Topic] = &[$(Topic::$name,)*];
+
+            pub fn text(self) -> Text {
+                match self {
+                    $(Topic::$name => Text { $($field)* },)*
+                }
+            }
+        }
+    };
+}
+
+topics! {
+    // ---- the tasks, in the order of the list
+    Setup {
+        slug: "set-up", title: "Set the box up", open: true, at: None,
+        lead: "A new box asks for this the first time you open it.",
+        steps: &[
+            "Plug the box into the office network and switch it on.",
+            "On a computer or phone, open pipeos.local.",
+            "Name the box, then press Continue.",
+            "Type your name and a password of 12 characters or more. Press Continue. You are the Owner.",
+            "Write the 24 words of the recovery code on paper, then press I have written it down.",
+            "Press Open the first screen.",
+        ],
+        after: &["Add a second Owner soon, so that the box does not depend on one person."],
+    }
+    People {
+        slug: "people", title: "Add a person", open: false, at: Some(("/users", "Open Users")),
+        lead: "Only an Owner can do this.",
+        steps: &[
+            "Open Users.",
+            "Under Add someone, type their name and a password of 12 characters or more.",
+            "Choose a role, then press Add.",
+            "Give them the password. They can change it on the page with their name.",
+        ],
+        after: &[
+            "Viewer: sees how the box is, and approved results.",
+            "Reviewer: also approves or rejects results, asks for jobs, and puts and takes office files.",
+            "Owner: everything. A box has two Owners at most.",
+            "To change or take away access, use Change a role or Remove.",
+        ],
+    }
+    AddJob {
+        slug: "add-a-job", title: "Add a job", open: false, at: Some(("/jobs", "Open Jobs")),
+        lead: "A job is a list of steps, called a script, that the box runs for you. An Owner adds it.",
+        steps: &[
+            "Open Jobs and press New job.",
+            "Type a short name.",
+            "Put the script you were given under Script.",
+            "Tick the days and set the time. With no day ticked, it runs only when you ask.",
+            "Press Save, then Run now to try it.",
+        ],
+        after: &[
+            "What it makes waits under Results until somebody approves it.",
+            "If it needs a website, the first page asks you. Press Allow only if the job should use that site.",
+        ],
+    }
+    Review {
+        slug: "review", title: "Review a result", open: false, at: Some(("/results", "Open Results")),
+        lead: "A Reviewer or an Owner looks at what a job made before others see it.",
+        steps: &[
+            "Open Results.",
+            "Under the job that waits for approval, open each file and read it.",
+            "Press Approve if it is right. Everybody on the box can then see it.",
+            "Press Reject if it is wrong. Its files are erased.",
+        ],
+        after: &[
+            "Tell an Owner what was wrong, so the job can be put right.",
+            "An Owner can trust a job, on its page under Jobs. Its results are then published with nobody looking first.",
+        ],
+    }
+    Ask {
+        slug: "ask-for-a-job", title: "Ask for a job", open: false, at: Some(("/requests", "Open Requests")),
+        lead: "A Reviewer asks, and an Owner answers.",
+        steps: &[
+            "Open Requests.",
+            "Type a short name.",
+            "Say what it should do and how often: what it starts from, what you want back and who looks at it.",
+            "Press Send.",
+        ],
+        after: &[
+            "The answer is shown on your first page.",
+            "An Owner presses Yes or No. Make this job opens a new job for them to fill in.",
+        ],
+    }
+    Files {
+        slug: "files", title: "Put a file on the box", open: false, at: Some(("/files", "Open Files")),
+        lead: "A Reviewer or an Owner can do this. Jobs can read these files and cannot change them.",
+        steps: &[
+            "Open Files.",
+            "Under Office files, choose the file from your computer.",
+            "Press Add. A file is at most 32 MB.",
+        ],
+        after: &[
+            "To read one, press Open.",
+            "Delete moves a file to the Bin, where it stays for 30 days.",
+            "To get it back, find it under Bin and press Put back.",
+            "If a newer file has the same name, delete that one first.",
+        ],
+    }
+    Backup {
+        slug: "back-up", title: "Back up to a USB drive", open: false, at: Some(("/backup", "Open Backup")),
+        lead: "Only an Owner can do this. You need a USB drive of 8 GB or more, used for nothing else.",
+        steps: &[
+            "Plug the drive into the box.",
+            "Open Backup.",
+            "Press Back up now next to the drive. Everything else on the drive is erased.",
+            "Wait until the page says the last backup worked.",
+        ],
+        after: &[
+            "Leave the drive plugged in. The box then backs up every day by itself.",
+            "To open a backup you need the recovery code. Keep it on paper.",
+            "If the page asks for a new recovery code first, make one under Users.",
+        ],
+    }
+    BringBack {
+        slug: "bring-a-box-back", title: "Bring a box back", open: true, at: None,
+        lead: "Use this when a box is broken or lost. You need a new box, the backup drive and the old box's recovery code.",
+        steps: &[
+            "Switch the new box on, with the backup drive plugged in.",
+            "Open pipeos.local.",
+            "Press Bring this box back from a backup instead.",
+            "Choose the drive.",
+            "Type the 24 words of the recovery code, in their order.",
+            "Press Bring it back. The box restarts.",
+        ],
+        after: &[
+            "Then sign in as you did before. It has the old name, people, jobs and files.",
+            "What was made after the last backup is not there.",
+        ],
+    }
+    Update {
+        slug: "update", title: "Update, and go back", open: false, at: Some(("/updates", "Open Updates")),
+        lead: "Nothing is installed by itself. Only an Owner can do this.",
+        steps: &[
+            "Open Updates and press Look now.",
+            "If a new version is ready, press the Install button.",
+            "Leave the box switched on. It restarts, which takes a few minutes. Then sign in again.",
+        ],
+        after: &[
+            "If the new version is not healthy, the box goes back by itself.",
+            "With several boxes, Update every box does them one at a time.",
+            "If the page does not know of a newer version, check the internet and the clock.",
+            "To go back yourself, press Go back under Versions on this box. Read what is listed under Lost, then press Go back.",
+        ],
+    }
+    Code {
+        slug: "recovery-code", title: "The recovery code", open: false, at: Some(("/users", "Open Users")),
+        lead: "24 words that open the box when nothing else does. Nobody else has them. Without them, a broken box or a forgotten password can mean your files are lost.",
+        steps: &[
+            "Open Users.",
+            "Press Make a new code. The old one stops working.",
+            "Write the words on paper, in their order.",
+            "Press I have written it down.",
+        ],
+        after: &[
+            "Keep the paper away from the box, where only Owners can reach it.",
+            "If the first page says the code was used and it was not you, change your password and make a new code.",
+        ],
+    }
+    AddBox {
+        slug: "add-a-box", title: "Add a box", open: false, at: None,
+        lead: "Several boxes work together and share one address. Only an Owner can do this.",
+        steps: &[
+            "Get a pipeOS stick for the new machine from whoever looks after your boxes.",
+            "Put the stick in, plug the machine into the same network and switch it on.",
+            "Wait for A new box is waiting, on your box's first page, or on the Cluster page if you have several.",
+            "Compare the six digits with the new box's own screen.",
+            "Press Accept it.",
+        ],
+        after: &[
+            "The new box has no people yet. Under Users, press Copy to every box for those who should sign in there.",
+            "Each box keeps its own jobs and files.",
+        ],
+    }
+    BoxDown {
+        slug: "a-box-is-down", title: "A box is down", open: true, at: Some(("/cluster", "Open Cluster")),
+        lead: "Its jobs do not run until it is back. The Cluster page lists them.",
+        steps: &[
+            "Check that the box has power and is switched on.",
+            "Check that its network cable is in.",
+            "Switch it off, wait ten seconds, switch it on. Wait five minutes.",
+            "If it is still away, call whoever looks after your boxes.",
+        ],
+        after: &[
+            "If the machine is broken, its stick can go into another machine. That one then asks for the recovery code.",
+            "Or use a new box and its backup: see Bring a box back.",
+            "Take it out on the Cluster page only if it will not return.",
+            "If a box says it needs somebody, press Open next to it and sign in there.",
+        ],
+    }
+    Locked {
+        slug: "locked", title: "A box says it is locked", open: true, at: None,
+        lead: "Your files are still there, and nobody can read them. It happens when the stick is in another machine, or the machine's security chip was cleared.",
+        steps: &[
+            "Find the paper with the 24 words of this box's recovery code.",
+            "Type them on the locked page, in their order.",
+            "Press Open. The box restarts, and is back in about a minute.",
+        ],
+        after: &[
+            "After this it opens by itself on this machine, and no longer on the one it came from.",
+            "If the stick was not meant to move, put it back in its own machine.",
+            "Without the code, the files cannot be opened. A backup drive needs the same code.",
+        ],
+    }
+    Trust {
+        slug: "trust", title: "Trust the box in a browser", open: false, at: Some(("/trust", "Stop the browser's warning")),
+        lead: "A browser warns you the first time, because it has not met this box. Do this once on each computer and phone.",
+        steps: &[
+            "Press Stop the browser's warning, below or on the sign-in page.",
+            "Press Get the file.",
+            "Follow the steps shown for your kind of device.",
+            "Close the browser and open the box again by its name, not by a number.",
+        ],
+        after: &["The warning comes back if a box is taken out of your cluster. Then do this again."],
+    }
+    Tools {
+        slug: "programs", title: "Programs on the box", open: false, at: None,
+        lead: "Jobs can use these programs. You do not need them for the pages. Whoever writes a job may ask which there are.",
+        steps: &[],
+        after: &[],
+    }
+    // ---- what only a warning leads to
+    SignIn {
+        slug: "sign-in", title: "You cannot sign in", open: true, at: None,
+        lead: "Check your name and password. Capital letters count in a password.",
+        steps: &[
+            "After several wrong passwords the box makes you wait. The page says how long.",
+            "Ask an Owner to remove your name and add you again.",
+            "An Owner who forgot theirs presses Use the recovery code, types the 24 words and a new password, then presses Change my password.",
+        ],
+        after: &["In a cluster, your name may be on another box. The sign-in page lists the others."],
+    }
+    Keys {
+        slug: "keys", title: "A key is missing", open: false, at: Some(("/secrets", "Open Secrets")),
+        lead: "A key is like a password that a job uses at another service. Only an Owner can type it in.",
+        steps: &[
+            "Get the key from that service, or from whoever set the job up.",
+            "Open Secrets.",
+            "Put it under its name and press Keep, or Replace.",
+        ],
+        after: &[
+            "The box never shows a key again.",
+            "If turning something on did not work, check that the box can reach the internet and try again.",
+        ],
+    }
+    Clock {
+        slug: "clock", title: "The clock is wrong", open: false, at: Some(("/updates", "Open Updates")),
+        lead: "Jobs run at the wrong time, and the list of versions may be refused.",
+        steps: &[
+            "Check that the clock of your own computer is right.",
+            "Open Updates.",
+            "Under The clock, press Set it from this device.",
+        ],
+        after: &["If it is wrong again after a restart, tell whoever looks after the box."],
+    }
+    FullDisk {
+        slug: "full-disk", title: "The disk is full", open: false, at: Some(("/files", "Open Files")),
+        lead: "There is little room left, and jobs may stop working.",
+        steps: &[
+            "Open Results and press Choose next to Clear old results.",
+            "Press Clear for what you do not need. It is gone for good.",
+            "Under Jobs, remove jobs nobody needs. Their files are erased.",
+        ],
+        after: &[
+            "Deleting an office file does not make room at once: it stays in the Bin for 30 days.",
+        ],
+    }
+    JobFailed {
+        slug: "job-did-not-work", title: "A job did not work", open: false, at: Some(("/jobs", "Open Jobs")),
+        lead: "Only an Owner can put it right.",
+        steps: &[
+            "Open Jobs, then Open next to the job.",
+            "Read Recent runs and What it last printed. They say why.",
+            "If it was stopped from reaching a site, press Allow on the first page, if the job should use that site.",
+            "Press Run now to try again.",
+        ],
+        after: &["If it fails again, send those lines to whoever wrote the job."],
+    }
+    NeedsYou {
+        slug: "box-needs-you", title: "The box says it needs you", open: false, at: Some(("/", "Open Home")),
+        lead: "A check of the box itself did not pass. The line under Health says which and why.",
+        steps: &[
+            "Write that line down.",
+            "Switch the box off, wait ten seconds, switch it on. Wait five minutes.",
+            "Open the first page again.",
+            "If it still says so, send the line to whoever looks after the box.",
+        ],
+        after: &["If an update was just installed, see Updates: you can go back."],
+    }
+    Rejected {
+        slug: "new-version-failed", title: "An update did not work", open: false, at: Some(("/updates", "Open Updates")),
+        lead: "The box is still on a version that works. Your people and files are still here.",
+        steps: &[
+            "Open Updates and read why under Versions on this box.",
+            "Carry on working. Nothing needs to be done now.",
+            "Try again when a newer version is ready.",
+        ],
+        after: &[
+            "If an update did not start at all, check that the box can reach the internet, then try once more.",
+            "If it keeps failing, tell whoever looks after the box.",
+        ],
+    }
+    Waiting {
+        slug: "update-waits", title: "An update waits", open: false, at: Some(("/updates", "Open Updates")),
+        lead: "The box waits while another box is updating or not well, so that they are not all away at once.",
+        steps: &[
+            "Do nothing: it updates by itself when that is over.",
+            "To see which box it waits for, read the Updates page.",
+        ],
+        after: &["An Owner can press Update this box anyway, or Do not update now."],
+    }
+    TakenOut {
+        slug: "box-taken-out", title: "A box was taken out", open: false, at: Some(("/cluster/removed", "Open Taken out")),
+        lead: "Whoever has that box may be able to read what was copied to it.",
+        steps: &[
+            "Press See them on the first page.",
+            "Give each person listed a new password.",
+            "For each key listed, make a new one where it came from, end the old one, and type the new one in under Secrets.",
+            "Press the button with that box's name and is done.",
+        ],
+        after: &["If the page says the list may not be whole, read it again when every box answers."],
+    }
+    Plain {
+        slug: "not-encrypted", title: "Files are not encrypted", open: false, at: Some(("/backup", "Open Backup")),
+        lead: "Whoever takes this box's stick can read what is on it.",
+        steps: &[
+            "Keep the box in a locked room until this is put right.",
+            "Make a backup to a USB drive.",
+            "Get a new pipeOS stick from whoever looks after the box.",
+            "Start from the new stick and use Bring a box back.",
+        ],
+        after: &[],
+    }
+    Measure {
+        slug: "measurement", title: "A measurement looks wrong", open: false, at: Some(("/cluster", "Open Cluster")),
+        lead: "A measurement only tries how the boxes work together. It changes nothing of yours.",
+        steps: &[
+            "If it says the box had other work, press Measure again when the boxes are quiet.",
+            "If it says Wrong, press Measure once more.",
+            "If it is wrong again, tell whoever looks after your boxes which box it was.",
+        ],
+        after: &[],
+    }
+    NotReady {
+        slug: "not-ready", title: "The box is not ready", open: true, at: None,
+        lead: "It has started and cannot show its pages yet.",
+        steps: &[
+            "Wait five minutes. The page looks again by itself.",
+            "Switch the box off, wait ten seconds, switch it on.",
+            "If it still says so, write down what it waits for and the serial number, and call whoever looks after the box.",
+        ],
+        after: &["Do not take the stick out while the box is on."],
+    }
+    Refused {
+        slug: "did-not-work", title: "Something did not work", open: true, at: None,
+        lead: "The red line says what the box could not do. Nothing was changed unless it says so.",
+        steps: &[
+            "Read the line. It often says what to do.",
+            "Go back, check what you typed, and try once more.",
+            "If it says your role does not open that, ask an Owner.",
+            "If it says to wait, wait a minute.",
+            "If it is about the box's name, open pipeos.local.",
+        ],
+        after: &["If it happens again, write the line down and send it to whoever looks after the box."],
+    }
+}
+
+macro_rules! warnings {
+    ($($name:ident: $said:literal => $topic:ident,)*) => {
+        /// Every warning and error that has a page: what it says, in short,
+        /// and which page says what to do.
+        #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+        pub enum Warning {
+            $($name,)*
+        }
+
+        impl Warning {
+            pub const ALL: &[Warning] = &[$(Warning::$name,)*];
+
+            pub fn about(self) -> (&'static str, Topic) {
+                match self {
+                    $(Warning::$name => ($said, Topic::$topic),)*
+                }
+            }
+        }
+    };
+}
+
+warnings! {
+    BoxNeedsYou: "This box needs you" => NeedsYou,
+    ClockWrong: "The clock is wrong" => Clock,
+    CodeUsed: "The recovery code was used" => Code,
+    CodeNotConfirmed: "Nobody has confirmed the recovery code" => Code,
+    NoCodeForFiles: "No recovery code opens this box's files" => Code,
+    NotEncrypted: "Files on the stick are not encrypted" => Plain,
+    NeverBackedUp: "This box has never been backed up" => Backup,
+    BackupFailed: "The last backup did not work" => Backup,
+    BackupRefused: "A backup could not be made" => Backup,
+    SiteRefused: "A job was stopped from reaching a site" => JobFailed,
+    KeyMissing: "A job waits for a key" => Keys,
+    KeyRefused: "A key or a program could not be set" => Keys,
+    JobFailed: "A job did not work" => JobFailed,
+    JobRefused: "A job could not be saved or run" => AddJob,
+    DiskFull: "The disk is full or nearly full" => FullDisk,
+    VersionRejected: "A version was rejected" => Rejected,
+    UpdateFailed: "An update did not work" => Rejected,
+    VersionUnknown: "Whether there is a newer version is not known" => Update,
+    UpdateWaits: "An update waits" => Waiting,
+    BoxTakenOut: "A box was taken out" => TakenOut,
+    BoxSilent: "A box is not answering" => BoxDown,
+    ClusterNeeds: "The cluster needs somebody" => BoxDown,
+    ClusterRefused: "A change to the cluster did not work" => Refused,
+    MeasureWrong: "A measurement is wrong or was disturbed" => Measure,
+    ResultRefused: "A result could not be approved, rejected or cleared" => Review,
+    RequestRefused: "A request could not be sent or answered" => Ask,
+    FileRefused: "A file could not be put, deleted or put back" => Files,
+    UsersRefused: "A change to people did not work" => People,
+    SignInRefused: "You could not sign in or change your password" => SignIn,
+    SetupRefused: "Setup did not go on" => Setup,
+    BringBackRefused: "The box could not be brought back" => BringBack,
+    Locked: "A box says it is locked" => Locked,
+    NotReady: "The box is not ready" => NotReady,
+    Refused: "That did not work" => Refused,
+}
+
+/// The tasks, which the list begins with: the first of [`Topic::ALL`].
+const TASKS: usize = 15;
+
+fn address(topic: Topic) -> String {
+    format!("{ONE}?page={}", topic.text().slug)
+}
+
+/// The link a warning has.
+pub fn link(warning: Warning) -> String {
+    let to = address(warning.about().1);
+    format!(r#"<a class="todo" href="{to}">What to do</a>"#)
+}
+
+/// The same on a line of its own, under a verdict.
+pub fn line(warning: Warning) -> String {
+    format!(r#"<p class="go">{}</p>"#, link(warning))
+}
+
+fn asked_for(asked: &Asked) -> Option<Topic> {
+    let slug = asked.typed("page");
+    Topic::ALL.iter().copied().find(|topic| topic.text().slug == slug)
+}
+
+/// The box's programs, a list for each of the toolbox's kinds.
+fn programs() -> String {
+    let mut out = String::new();
+    let (mut kind, mut names) = ("", Vec::new());
+    let mut close = |kind: &str, names: &mut Vec<&str>| {
+        if !names.is_empty() {
+            out += &format!("<p><b>{}:</b> {}</p>", esc(kind), esc(&names.join(", ")));
+            names.clear();
+        }
+    };
+    // the file begins with what it is for, then a blank line
+    for line in TOOLBOX.lines().skip_while(|line| !line.is_empty()) {
+        if let Some(next) = line.strip_prefix("# ") {
+            close(kind, &mut names);
+            kind = next;
+        } else if let Some(name) = line.split_whitespace().next() {
+            names.push(name);
+        }
+    }
+    close(kind, &mut names);
+    out
+}
+
+/// What is on the page of `topic`, without its title.
+fn body(topic: Topic) -> String {
+    let text = topic.text();
+    let mut out = format!("<p>{}</p>", esc(text.lead));
+    if !text.steps.is_empty() {
+        let steps: String = text
+            .steps
+            .iter()
+            .map(|step| format!("<li>{}</li>", esc(step)))
+            .collect();
+        out += &format!(r#"<ol class="steps">{steps}</ol>"#);
+    }
+    for more in text.after {
+        out += &format!("<p>{}</p>", esc(more));
+    }
+    if topic == Topic::Tools {
+        out += &programs();
+    }
+    format!(r#"<div class="manual">{out}</div>"#)
+}
+
+/// A page for someone who is not signed in, if they may read it.
+pub fn without_signing_in(asked: &Asked) -> Option<Answer> {
+    if asked.method != "GET" || asked.path != ONE {
+        return None;
+    }
+    let topic = asked_for(asked)?;
+    let text = topic.text();
+    if !text.open {
+        return None;
+    }
+    let body = format!(
+        r#"<h1>{}</h1>{}<div class="go"><a class="btn" href="/">Back to the first page</a></div>"#,
+        esc(text.title),
+        body(topic)
+    );
+    Some(Answer::page(200, alone(text.title, None, &body)))
+}
+
+impl Web {
+    /// The list of pages.
+    pub(super) fn help(&self, who: &Account) -> Answer {
+        let rows = |topics: &[Topic]| -> String {
+            let row = |topic: &Topic| page_link(&icon("help", ""), topic.text().title, &address(*topic));
+            topics.iter().map(row).collect()
+        };
+        let warnings: String = Warning::ALL
+            .iter()
+            .map(|warning| {
+                let (said, topic) = warning.about();
+                page_link(&icon("no", ""), said, &address(topic))
+            })
+            .collect();
+        let body = group("How to", &rows(&Topic::ALL[..TASKS]), "") + &group("When the box warns you", &warnings, "");
+        Answer::page(200, self.page(who, INDEX, "Help", &body))
+    }
+
+    /// One page, for someone who is signed in or for anyone who may read it.
+    pub(super) fn help_page(&self, asked: &Asked, who: Option<&Account>) -> Answer {
+        let Some(topic) = asked_for(asked) else {
+            return sorry(404, "There is no such page.");
+        };
+        let Some(who) = who else {
+            return without_signing_in(asked).unwrap_or_else(|| Answer::go_to("/sign-in"));
+        };
+        let text = topic.text();
+        let mut page = body(topic);
+        // the way to where it is done, for whoever may open that
+        if let Some((path, name)) = text.at
+            && super::routes::who_may("GET", path).includes(Some(who.role))
+            && (path != "/cluster" || self.boxes.in_a_cluster())
+        {
+            page += &format!(r#"<div class="go"><a class="btn" href="{path}">{name}</a></div>"#);
+        }
+        page += &format!(r#"<div class="go"><a class="btn flat" href="{INDEX}">All help</a></div>"#);
+        Answer::page(200, self.page(who, INDEX, text.title, &page))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn each_page_is_one_screen_of_plain_words() {
+        for &topic in Topic::ALL {
+            let text = topic.text();
+            let all = [&[text.lead][..], text.steps, text.after].concat().join(" ");
+            let words = all.split_whitespace().count();
+            assert!(words <= 160, "{}: {words} words", text.title);
+            assert!(
+                !all.contains("pipeos ") && !all.contains('$'),
+                "{}: a command",
+                text.title
+            );
+        }
+        let mut slugs: Vec<_> = Topic::ALL.iter().map(|topic| topic.text().slug).collect();
+        slugs.sort_unstable();
+        slugs.dedup();
+        assert_eq!(slugs.len(), Topic::ALL.len());
+        assert_eq!(Topic::ALL[TASKS], Topic::SignIn, "the tasks come first");
+        assert!(programs().contains("github-cli"));
+    }
+
+    #[test]
+    fn a_warning_shown_before_signing_in_leads_to_a_page_that_opens_then() {
+        for warning in [
+            Warning::SignInRefused,
+            Warning::SetupRefused,
+            Warning::BringBackRefused,
+            Warning::Locked,
+            Warning::NotReady,
+            Warning::Refused,
+            Warning::BoxSilent,
+        ] {
+            assert!(warning.about().1.text().open, "{warning:?}");
+        }
+    }
+}

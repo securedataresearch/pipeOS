@@ -1,5 +1,5 @@
 #!/bin/sh
-# inputs: @programs scripts/door-stand-ins scripts/in-firefox image/services image/outside image/system/etc/pipeos/clock.conf image/trial-keys/
+# inputs: @programs scripts/door-stand-ins scripts/in-firefox image/services image/outside image/toolbox image/system/etc/pipeos/clock.conf image/trial-keys/
 #
 # The dashboard, as built for the box and asked over the network as a browser
 # asks it (#361, #391). Needs curl, openssl, firefox, ip and unshare, and
@@ -334,8 +334,49 @@ get sam / >/dev/null
 for notice in 'The job payroll did not work' 'Version 2027.05 was rejected' 'The disk is full'; do
     grep -q "$notice" "$t/page" || { r=no; echo "not on Home: $notice"; }
 done
+cp "$t/page" "$t/warned"
 rm -r "$t/data/filler" "$t/data/jobs/payroll" "$t/working/history/payroll" "$t/data/system/tried"
 row "a failed job, a rejected update and a full disk each produce a dashboard notice" "$r"
+
+# ---- the manual (#422). The list of pages names every warning there is, so
+# following its links follows every one a page can have
+links() { grep -o 'href="/help/one?page=[a-z-]*"' "$@" | sed 's/^.*href="//; s/"$//' | sort -u; }
+r=ok
+[ "$(grep -o 'class="todo"' "$t/warned" | wc -l)" -ge 3 ] || { r=no; echo "a notice with no page to go to"; }
+get sam /help >/dev/null; cp "$t/page" "$t/help"
+for path in $(links "$t/warned" "$t/help"); do
+    got=$(get sam "$path")
+    [ "$got" = 200 ] && grep -q '<div class="manual">' "$t/page" || { r=no; echo "$path: $got"; }
+done
+# one that is shown before anyone signs in opens then; another does not
+[ "$(get none '/help/one?page=did-not-work')$(get none '/help/one?page=back-up')" = 200303 ] || r=no
+row "every warning leads to a page that is there, which says what to do" "$r"
+
+r=ok
+grep -q '<h2>How to</h2>' "$t/help" || r=no
+sed 's/.*<h2>How to<\/h2>//; s/<h2>When the box warns you<\/h2>.*//' "$t/help" > "$t/tasks"
+for path in $(links "$t/tasks"); do
+    get sam "$path" >/dev/null
+    said=$(sed -n 's/.*<div class="manual">\(.*\)<\/div>.*/\1/p' "$t/page" | sed 's/<[^>]*>/ /g')
+    words=$(echo "$said" | wc -w)
+    [ "$words" -gt 10 ] && [ "$words" -le 170 ] || { r=no; echo "$path: $words words"; }
+    ! echo "$said" | grep -q 'pipeos [a-z]\|\$ ' || { r=no; echo "$path: a terminal command"; }
+done
+[ "$(links "$t/tasks" | wc -l)" -ge 14 ] || r=no
+# from any page, for whoever is signed in
+get sam /users >/dev/null; grep -q '<a href="/help">' "$t/page" || r=no
+row "every routine task has a page of at most one screen, in plain words, with no terminal commands" "$r"
+
+r=ok
+for title in 'Add a box' 'A box is down'; do grep -q "<b>$title</b>" "$t/tasks" || { r=no; echo "no page: $title"; }; done
+row "the manual has a page for adding a box and a page for what to do when a box goes down" "$r"
+
+get sam '/help/one?page=programs' >/dev/null
+r=ok
+for tool in $(sed -n '/^$/,$s/^\([a-z][a-z0-9-]*\).*/\1/p' image/toolbox); do
+    grep -q "[ >]$tool[,<]" "$t/page" || { r=no; echo "not in the manual: $tool"; }
+done
+row "the list of the box's programs is in the manual" "$r"
 
 # a right password first: the name starts with no wrong ones
 again; i=0; post first /sign-in -d 'name=Sam&password=another+good+one' >/dev/null
@@ -397,7 +438,7 @@ mkdir -p "$t/data/system"
 echo '[{"version":"2027.05","kept":false,"reason":"a check that did not pass"}]' > "$t/data/system/tried"
 a=$(get sam /updates)
 [ "$a" = 200 ] && grep -q 'Back on 2027.03' "$t/page" && grep -q '2027.05 was tried and did not stay: a check that did not pass' "$t/page" \
-    && grep -q '<b>2027.05</b><small>a check that did not pass</small></span><span class="bad">Rejected</span>' "$t/page" \
+    && grep -q '<b>2027.05</b><small>a check that did not pass</small><a class="todo" href="/help/one?page=new-version-failed">What to do</a></span><span class="bad">Rejected</span>' "$t/page" \
     && r=ok || { r=no; echo "$a"; sed 's/<[^>]*>/ /g' "$t/page" | tr -s ' \n' ' ' | cut -c1-600; }
 row "the dashboard shows which version was tried, why it was rejected, and that the box is on the previous one" "$r"
 rm "$t/data/system/tried"

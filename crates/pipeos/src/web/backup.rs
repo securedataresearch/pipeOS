@@ -4,7 +4,8 @@
 use door::{Account, BackupRun, BlankStick, Request, Response, Secret};
 
 use super::Web;
-use super::html::{alone, esc, group, icon, page_link, problem, row};
+use super::help::Warning;
+use super::html::{alone, esc, group, icon, page_link, problem, row, warning_row};
 use super::http::{Answer, Asked};
 use super::jobs::size;
 use super::pages::{code_field, form, hero, moment};
@@ -34,7 +35,13 @@ impl Web {
     pub(super) fn backup(&self, who: &Account, why: &str) -> Result<Answer, String> {
         let (ready, last, drives) = self.backups()?;
         let how = match &last {
-            None => row(&icon("no", "bad"), "This box has never been backed up", "", ""),
+            None => warning_row(
+                &icon("no", "bad"),
+                "This box has never been backed up",
+                "",
+                "",
+                Warning::NeverBackedUp,
+            ),
             Some(BackupRun { at, problem: None, .. }) => {
                 row(&icon("yes", "ok"), "The last backup worked", &moment(*at), "")
             }
@@ -47,15 +54,16 @@ impl Web {
                     Some(good) => format!(". The last that worked: {}", moment(*good)),
                     None => String::new(),
                 };
-                row(
+                warning_row(
                     &icon("no", "bad"),
                     "The last backup did not work",
                     &format!("{}: {why}{good}", moment(*at)),
                     "",
+                    Warning::BackupFailed,
                 )
             }
         };
-        let mut body = problem(why) + &group("", &how, "");
+        let mut body = problem(why, Warning::BackupRefused) + &group("", &how, "");
         if ready {
             let mut rows: String = drives
                 .iter()
@@ -112,7 +120,7 @@ impl Web {
             rows = row(&icon("down", ""), "No drive is plugged in", NO_DRIVE, "");
         }
         let code = code_field("required");
-        let inside = problem(why)
+        let inside = problem(why, Warning::BringBackRefused)
             + &group("The drive with the backup", &rows, "")
             + &group(
                 "",

@@ -3,6 +3,8 @@
 
 use door::{Account, Role};
 
+use super::help::{self, Warning};
+
 /// Text as it is written in a page: nothing in it is taken for markup.
 pub fn esc(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
@@ -33,6 +35,9 @@ pub fn icon(name: &str, class: &str) -> String {
         "no" => "M6 6l12 12M18 6L6 18",
         "world" => "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM3 12h18M12 3c-5 5-5 13 0 18M12 3c5 5 5 13 0 18",
         "file" => "M6 3h8l4 4v14H6zM14 3v4h4M9 12h6M9 16h6",
+        "help" => {
+            "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM9.500 9.500a2.500 2.500 0 1 1 3.500 2.300c-.7.300-1 .9-1 1.700M12 17h.01"
+        }
         "menu" => "M4 7h16M4 12h16M4 17h16",
         _ => "",
     };
@@ -54,13 +59,22 @@ pub fn picture(well: bool) -> String {
 /// A row: an icon, a name, a second line, and one thing at the end, which is
 /// markup already.
 pub fn row(icon: &str, name: &str, second: &str, end: &str) -> String {
+    a_row(icon, name, second, "", end)
+}
+
+/// A row that warns: under its second line, the way to what to do.
+pub fn warning_row(icon: &str, name: &str, second: &str, end: &str, warning: Warning) -> String {
+    a_row(icon, name, second, &help::link(warning), end)
+}
+
+fn a_row(icon: &str, name: &str, second: &str, link: &str, end: &str) -> String {
     let second = if second.is_empty() {
         String::new()
     } else {
         format!("<small>{}</small>", esc(second))
     };
     format!(
-        r#"<li><div class="row">{icon}<span class="text"><b>{}</b>{second}</span>{end}</div></li>"#,
+        r#"<li><div class="row">{icon}<span class="text"><b>{}</b>{second}{link}</span>{end}</div></li>"#,
         esc(name)
     )
 }
@@ -98,16 +112,17 @@ pub fn group(title: &str, rows: &str, hint: &str) -> String {
     format!(r#"<section class="group">{title}<ul class="list">{rows}</ul>{hint}</section>"#)
 }
 
-/// What went wrong, said where a person reads next.
-pub fn problem(why: &str) -> String {
+/// What went wrong, said where a person reads next, and what to do.
+pub fn problem(why: &str, warning: Warning) -> String {
     let mut letters = why.chars();
     let Some(first) = letters.next() else {
         return String::new();
     };
     let rest = letters.as_str().trim_end_matches('.');
     format!(
-        r#"<p class="bad" role="alert">{}.</p>"#,
-        esc(&format!("{}{rest}", first.to_uppercase()))
+        r#"<p class="bad" role="alert">{}. {}</p>"#,
+        esc(&format!("{}{rest}", first.to_uppercase())),
+        help::link(warning)
     )
 }
 
@@ -147,6 +162,7 @@ const PAGES: &[(&str, &str, &str)] = &[
     ("/secrets", "Secrets", "key"),
     ("/leaving", "What leaves this box", "world"),
     ("/users", "Users", "person"),
+    (help::INDEX, "Help", "help"),
 ];
 
 /// The page that a box by itself does not have.
