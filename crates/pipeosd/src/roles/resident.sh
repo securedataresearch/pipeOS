@@ -30,13 +30,15 @@ with what you did and what you found.
   once this run has ended: say which site you need and why.
 - Work in folders under $HOME/work. A repository is checked out there
   with git. When the box holds a GitHub key, git clone, fetch and push
-  work as usual, and gh works for four things and no others, through gh api:
+  work as usual, and gh works for these things and no others, through gh api:
   list a branch's pull requests (gh api -X GET repos/OWNER/REPO/pulls
   -f head=OWNER:BRANCH -f state=all), open one (gh api repos/OWNER/REPO/pulls
   -f title=... -f head=BRANCH -f base=BRANCH -f body=...), read one (gh api
   repos/OWNER/REPO/pulls/N) and merge one (gh api -X PUT
-  repos/OWNER/REPO/pulls/N/merge). gh pr, gh repo, gh issue and the rest
-  are refused.
+  repos/OWNER/REPO/pulls/N/merge); and issues can be read, a list (gh api
+  -X GET repos/OWNER/REPO/issues -f state=open) or one (gh api
+  repos/OWNER/REPO/issues/N), and not changed. gh pr, gh repo, gh issue and
+  the rest are refused.
 - If an Owner allowed it (Secrets page), you manage this box: pipeos with
   no word lists its commands, pipeos show PATH prints one of its pages
   as words (pipeos show / to begin), and pipeos press PATH FIELD=VALUE

@@ -47,7 +47,10 @@ const MOST_REFUSALS: usize = 20;
 /// How many sites of one run are kept each by name; the rest are counted
 /// together under [`door::OTHER_SITES`].
 const MOST_SITES: usize = 20;
-const LONGEST_REFUSAL: usize = 100;
+/// The longest refusal that is kept: a site's name, and of a request that
+/// was not passed on with a key all that the job was told of it
+/// (`keyed::not_named`).
+const LONGEST_REFUSAL: usize = 160;
 
 /// What a job is told that has moved all a run may.
 const USED_UP: &str = "this run has sent and fetched as much as it may";

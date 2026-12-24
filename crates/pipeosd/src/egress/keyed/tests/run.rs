@@ -146,6 +146,28 @@ fn a_run_uses_a_key_it_never_holds_until_the_key_is_forgotten() {
         refused.starts_with("HTTP/1.1 403") && refused.contains("POST /graphql\"}"),
         "{refused}"
     );
+    // a named request with something after its `?` that is not: said so
+    let followed = ask("/repos/o/r/pulls?head=x", &word);
+    assert!(
+        followed.contains("POST /repos/o/r/pulls asked with ?head=x\"}"),
+        "{followed}"
+    );
+    // of a long one, the end is kept
+    let long = ask(
+        &format!("/repos/o/{}/actions/runners/registration-token", "r".repeat(150)),
+        &word,
+    );
+    assert!(long.contains("POST /repos/o/rrr") && long.contains("...rr"), "{long}");
+    assert!(long.contains("/actions/runners/registration-token\"}"), "{long}");
+    // its own word with another character in its middle is not whole again
+    // in what it is told, nor in the run's record
+    let (first, second) = word.split_at(32);
+    let split = ask(&format!("/n/{first}\u{e9}{second}"), &word);
+    assert!(
+        split.contains("GET /n/[a word]") || split.contains("POST /n/[a word]"),
+        "{split}"
+    );
+    assert!(!split.contains(&word), "{split}");
     let moved = ask("/repos/o/redirect/pulls", &word);
     assert!(
         moved.starts_with("HTTP/1.1 403") && moved.contains("redirect") && !moved.contains("elsewhere"),
@@ -170,5 +192,8 @@ fn a_run_uses_a_key_it_never_holds_until_the_key_is_forgotten() {
         written.contains("api.github.com (not passed on: POST /graphql)"),
         "{written}"
     );
+    // the record has the end of a long request, and what one was asked with
+    assert!(written.contains("/actions/runners/registration-token)"), "{written}");
+    assert!(written.contains("asked with ?head=x)"), "{written}");
     fs::remove_dir_all(&dir).unwrap();
 }

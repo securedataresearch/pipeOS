@@ -44,12 +44,18 @@ fn only_the_listed_requests_are_passed_on_with_a_key() {
 }
 
 #[test]
-fn of_githubs_api_only_the_four_things_with_a_pull_request_are_passed_on() {
+fn of_githubs_api_only_four_things_with_a_pull_request_and_the_reading_of_issues_are_passed_on() {
     let gh = |method, target| goes(GH_TOKEN, Via::Socket, false, method, target);
     assert!(gh("GET", "/repos/a/b/pulls?head=a%3Apiece-1&state=all"));
     assert!(gh("POST", "/repos/a/b/pulls"));
     assert!(gh("GET", "/repos/a/b/pulls/12"));
     assert!(gh("PUT", "/repos/a/b/pulls/12/merge"));
+    assert!(gh("GET", "/repos/a/b/issues"));
+    assert!(gh(
+        "GET",
+        "/repos/a/b/issues?state=open&labels=epic&per_page=100&page=2"
+    ));
+    assert!(gh("GET", "/repos/a/b/issues/440"));
     for (method, target) in [
         // what a list of refusals let through
         ("PUT", "/user/codespaces/secrets/X"),
@@ -74,6 +80,16 @@ fn of_githubs_api_only_the_four_things_with_a_pull_request_are_passed_on() {
         ("GET", "/repos/../b/pulls"),
         ("GET", "/repos/a%2Fx/b/pulls"),
         ("GET", "/repos/a/b/pulls/../keys"),
+        // an issue is read, and nothing else
+        ("POST", "/repos/a/b/issues"),
+        ("PATCH", "/repos/a/b/issues/440"),
+        ("GET", "/repos/a/b/issues/440/comments"),
+        ("POST", "/repos/a/b/issues/440/comments"),
+        ("PUT", "/repos/a/b/issues/440/lock"),
+        ("GET", "/repos/a/b/issues/440?x=1"),
+        ("GET", "/repos/a/b/issues?creator=x"),
+        ("GET", "/repos/a/b/issues/x"),
+        ("GET", "/issues"),
     ] {
         assert!(!gh(method, target), "{method} {target}");
     }
