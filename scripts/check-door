@@ -22,7 +22,8 @@ out=$("$bin/pipeos" --socket "$t/door.sock" hardware 2>&1) && rc=0 || rc=$?
 want='model     ThinkCentre M920q
 serial    MJ0TEST1
 firmware  M1UKT77A'
-[ "$rc" = 0 ] && [ "$out" = "$want" ] && r=ok || r=no
+# and a line for the security chip, which this machine may have or not
+[ "$rc" = 0 ] && [ "$(echo "$out" | head -n 3)" = "$want" ] && echo "$out" | grep -q '^chip  ' && r=ok || r=no
 row "the allowed user asks for the hardware facts and gets them" "$r"
 out=$("$bin/pipeos" --socket "$t/door.sock" version 2>&1)
 echo "$out" | grep -q '^pipeos ' && echo "$out" | grep -q '^pipeosd ' && r=ok || r=no

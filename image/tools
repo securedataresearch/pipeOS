@@ -21,6 +21,10 @@ mtools
 # scripts/try-in-vm, so that a trial is the same machine wherever it runs
 ovmf
 
+# a security chip (TPM 2.0) for the virtual machine, as the M920q has one:
+# scripts/try-in-vm --chip (#439)
+swtpm
+
 # formats the stick's data partition and puts its first files there
 # without root (mke2fs -d, in scripts/make-stick)
 e2fsprogs

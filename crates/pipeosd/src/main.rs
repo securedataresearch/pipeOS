@@ -9,6 +9,7 @@ mod backup;
 mod boot;
 mod caller;
 mod certificates;
+mod chip;
 mod clock;
 mod egress;
 mod fetched;
@@ -269,6 +270,17 @@ fn serve(settings: Settings) -> io::Result<()> {
     match egress::hold_ports() {
         0 => {}
         missing => eprintln!("pipeosd: {missing} of the ports for jobs' sites are taken by another program"),
+    }
+    {
+        // it takes a second or two, and nothing waits for it yet
+        let run_dir = settings
+            .socket
+            .parent()
+            .unwrap_or(Path::new("/run/pipeos"))
+            .to_path_buf();
+        let chip = chip::Chip::at(&settings.dev_root, &run_dir);
+        let data = settings.data_volume.clone();
+        thread::spawn(move || chip::look(&chip, &data));
     }
     if let Some(watchdog) = &settings.watchdog {
         watchdog::hold_off(watchdog.clone(), settings.socket.clone());

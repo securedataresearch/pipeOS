@@ -49,6 +49,9 @@ d="$(replies 1 | grep -o '"text": "[a-z-]*' | tail -n 1)|$(replies 2)|$(replies 
 # a person merges it
 $tools update-ref refs/heads/next refs/heads/piece-1 && echo merged >> "$t/prs/piece-1"
 ask role tester; within 90 grep -q '"text": "merged ' "$one" || true
+# a reply of the builder's that was on its way comes after that: the piece
+# stays done, or the one after it would never be offered below
+echo "offered https://github.com/acme/tools/pull/1" | PIPE_RELAY_TOKEN=board-key ROLE=builder "$t/pipe" cohorts board 7 reply 1 -F -
 # the runner has nothing to open in it, and says so where its Owner reads it
 ask role runner; within 90 grep -q 'not put out: acme/tools' "$t/data/jobs/team/output" || true
 c=$(grep -c 'not put out: acme/tools' "$t/data/jobs/team/output" || true)
