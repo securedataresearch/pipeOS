@@ -69,7 +69,7 @@ pub fn ask(socket: &Path) -> ExitCode {
     }
 }
 
-fn describe(stick: &BlankStick) -> String {
+pub fn describe(stick: &BlankStick) -> String {
     let holds = if stick.empty { "empty" } else { "has something on it" };
     format!("{}, {} GB, {holds}", stick.what, stick.size / 1_000_000_000)
 }
