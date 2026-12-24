@@ -7,6 +7,7 @@ use std::io::{self, Read, Write};
 use std::time::Instant;
 
 use super::sieve::{Found, Piece};
+use crate::work::{Named, Work};
 use cluster::{Members, Said};
 use crypto::tls::{KnownBy, Link};
 use crypto::{password, sha256};
@@ -25,6 +26,12 @@ pub enum Ask {
     Here(Here),
     /// The authority for `pipeos.local`. From a member.
     Authority {},
+    /// Your jobs, what waits for review, and your notices, for the cluster
+    /// page: names and times. From a member.
+    Work {},
+    /// The names and sizes of your files. There is no question that gets what
+    /// is in one. From a member.
+    Files {},
     /// Sieve this piece, and say what is in it: how many primes, the first
     /// and the last, and the largest gaps. From a member.
     Count(Piece),
@@ -59,6 +66,10 @@ pub enum Ask {
 pub enum Told {
     Here(Here),
     Authority(SharedAuthority),
+    Work(Work),
+    Files {
+        files: Vec<Named>,
+    },
     /// Not finished yet, said every second.
     StillCounting {},
     /// What a sieve of the piece found.
@@ -188,7 +199,8 @@ mod tests {
         for line in [
             r#"{"run":{"command":"id"}}"#,
             r#"{"authority":{"of":"another"}}"#,
-            r#"{"files":{}}"#,
+            r#"{"file":{"name":"rota.txt"}}"#,
+            r#"{"files":{"name":"rota.txt"}}"#,
             r#""here""#,
             "",
         ] {

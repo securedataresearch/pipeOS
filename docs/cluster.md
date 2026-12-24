@@ -2,7 +2,8 @@
 
 Status: **draft for review** (issue #400, with #428, #430, #359). Built so
 far: sections 3, 4 and 7, the one click of section 5, and from section 6 the
-member list, the version, the health verdict and the count. The rules are in
+member list, the version, the health verdict, the count, and the jobs,
+waiting reviews, notices and file names. The rules are in
 `crates/cluster`, the keys and the list are kept by `pipeosd`
 (`membership.rs`), and what goes over the network is in
 `crates/pipeos/src/boxes`. `scripts/check-cluster` runs four boxes.
@@ -134,8 +135,15 @@ Read only, and only these:
   many primes the piece has, its first and last, and its largest gaps, and
   the box that asked holds that against the piece before it uses it.
 
+The names are all that crosses: of a job its name and next run, of a result
+that waits its job and when it ran, of a notice one sentence without the
+reason, and of a file its name and size. When a box was last heard is kept
+by `pipeosd`, so that it can still be said after a restart.
+
 What a person sees of this on the cluster page is limited by that person's
-role on the box the data came from. Doing anything on another box (approving
+role on the box the data came from. Built so far: it is limited by their
+role on the box whose page they are on; what they may see on the other box is
+not asked yet (#429). Doing anything on another box (approving
 a result, running a job, changing a setting) happens on that box's own
 dashboard, signed in there.
 

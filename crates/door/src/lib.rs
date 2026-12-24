@@ -760,6 +760,12 @@ pub enum Request {
         /// It.
         members: cluster::Members,
     },
+    /// When the dashboard last heard other members, so that it can still say
+    /// it after a restart. Of two times for a box the later one is kept.
+    Seen {
+        /// By id, in seconds since 1970. Empty only asks what is kept.
+        seen: std::collections::BTreeMap<String, u64>,
+    },
     /// The authority for `pipeos.local`, to hand to another member. It is
     /// refused when that box is not one at this moment.
     SharedAuthority {
@@ -1131,6 +1137,11 @@ pub enum Response {
     RecoveryCode {
         /// The code.
         code: Secret,
+    },
+    /// The answer to [`Request::Seen`].
+    Seen {
+        /// What is kept now, for the boxes that are members.
+        seen: std::collections::BTreeMap<String, u64>,
     },
     /// The answer to [`Request::CopyOfAccount`].
     AccountCopy {

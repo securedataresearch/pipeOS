@@ -365,6 +365,7 @@ fn only_the_pages_ask(request: &Request) -> bool {
             | Request::SharedAuthority { .. }
             | Request::TakeAuthority { .. }
             | Request::MergeMembers { .. }
+            | Request::Seen { .. }
             | Request::Join { .. }
             | Request::TakeKey { .. }
             | Request::Accounts {}
@@ -735,6 +736,7 @@ fn carry_out(request: &Request, settings: &Settings) -> Response {
         | Request::GiveRole { .. }
         | Request::MakeTeam {}
         | Request::MergeMembers { .. }
+        | Request::Seen { .. }
         | Request::SharedAuthority { .. }
         | Request::TakeAuthority { .. }
         | Request::Join { .. } => health::data_volume_is_mounted(&places(settings))
