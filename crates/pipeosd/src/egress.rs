@@ -9,6 +9,9 @@
 //! public address, and it answers with TLS 1.3. What goes through is counted
 //! and limited, and written down for whoever reviews the run.
 //!
+//! The same port also takes a request that is to be sent on with one of the
+//! box's keys ([`keyed`]).
+//!
 //! What this cannot stop: a site that keeps what it is sent is a way out for
 //! whatever the job could read, up to the limit. Allowing a site is trusting
 //! it with the job's files.
@@ -16,12 +19,15 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{self, Read, Write};
 use std::net::{IpAddr, Ipv4Addr, Shutdown, SocketAddr, TcpListener, TcpStream, ToSocketAddrs};
+use std::os::unix::net::{UnixListener, UnixStream};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use door::{DEFAULT_EGRESS_MAX_BYTES, EgressPolicy, EgressSummary, HostTraffic, OTHER_SITES};
+
+pub mod keyed;
 
 /// First loopback port reserved for per-run egress proxies (matched by `firewall.nft`).
 pub const FIRST_PORT: u16 = 38_000;
@@ -47,7 +53,7 @@ const LONGEST_REFUSAL: usize = 100;
 const TO_ASK: Duration = Duration::from_secs(2);
 
 /// Maximum HTTP request head size accepted from a job.
-const LONGEST_HEAD: usize = 64 * 1024;
+const LONGEST_HEAD: usize = 32 * 1024;
 
 /// The ports, which this program holds from its start to its end. A job
 /// may listen on this box too, and a port left free between runs would be
@@ -121,6 +127,10 @@ pub struct TestOptions {
     pub allow_loopback: bool,
     /// Static hostname -> IP overrides for offline integration tests.
     pub host_overrides: BTreeMap<String, IpAddr>,
+    /// Who vouches for a stand-in of a site that a key is for, and the port
+    /// it is at, in place of the system's list and 443.
+    pub roots: Option<std::path::PathBuf>,
+    pub port: Option<u16>,
 }
 
 /// A live ephemeral egress proxy bound for one job run.
@@ -184,7 +194,9 @@ struct Shared {
     test: TestOptions,
     state: Arc<Mutex<AuditState>>,
     /// Every connection that is open, by who asked.
-    open: Mutex<BTreeMap<u64, Vec<TcpStream>>>,
+    open: Mutex<BTreeMap<u64, Vec<Box<dyn Shut>>>>,
+    /// The keys this run may use, and the words it asks for them with.
+    keys: Option<keyed::Keys>,
     opened: AtomicU64,
     /// The run is over.
     over: AtomicBool,
@@ -210,6 +222,57 @@ impl Drop for Place<'_> {
         self.0.fetch_sub(1, Ordering::SeqCst);
     }
 }
+
+/// A connection that the end of the run shuts.
+trait Shut: Send + Sync {
+    fn shut(&self);
+    fn another(&self) -> Option<Box<dyn Shut>>;
+}
+
+/// One that a job made: to the run's port, or to its socket for gh.
+trait FromJob: Read + Write + Shut {
+    /// Each read gives up after `read`; each write after ten seconds, until
+    /// [`FromJob::silent_for`] says otherwise.
+    fn read_for(&self, read: Duration);
+    fn silent_for(&self, silence: Duration);
+    /// Ends it after an answer. What the job was still sending is read and
+    /// left, or closing would take the answer back.
+    fn end(&mut self) {
+        self.no_more_answer();
+        self.read_for(Duration::from_secs(1));
+        let _ = io::copy(&mut self.take(1024 * 1024), &mut io::sink());
+        self.shut();
+    }
+    fn no_more_answer(&self);
+}
+
+macro_rules! from_job {
+    ($stream:ty) => {
+        impl Shut for $stream {
+            fn shut(&self) {
+                let _ = self.shutdown(Shutdown::Both);
+            }
+            fn another(&self) -> Option<Box<dyn Shut>> {
+                self.try_clone().ok().map(|stream| Box::new(stream) as _)
+            }
+        }
+        impl FromJob for $stream {
+            fn no_more_answer(&self) {
+                let _ = self.shutdown(Shutdown::Write);
+            }
+            fn read_for(&self, read: Duration) {
+                let _ = self.set_write_timeout(Some(Duration::from_secs(10)));
+                let _ = self.set_read_timeout(Some(read));
+            }
+            fn silent_for(&self, silence: Duration) {
+                let _ = self.set_write_timeout(Some(silence));
+                let _ = self.set_read_timeout(Some(silence));
+            }
+        }
+    };
+}
+from_job!(TcpStream);
+from_job!(UnixStream);
 
 impl Shared {
     fn take_bytes(&self, amount: u64) -> bool {
@@ -246,6 +309,7 @@ impl RunningProxy {
         policy: EgressPolicy,
         deadline: Instant,
         test: TestOptions,
+        mut keys: Option<keyed::Keys>,
     ) -> Result<Self, String> {
         // from here the port goes back whatever fails: `held` is dropped
         let mut held = Self::holding(listener);
@@ -260,6 +324,7 @@ impl RunningProxy {
         let expected_proxy_auth = base64_encode(format!("job:{token}").as_bytes());
         let max_bytes = policy.max_bytes.unwrap_or(DEFAULT_EGRESS_MAX_BYTES);
         let state = Arc::new(Mutex::new(AuditState::default()));
+        let socket = keys.as_mut().and_then(|keys| keys.socket.take());
         let shared = Arc::new(Shared {
             policy,
             expected_proxy_auth,
@@ -269,6 +334,7 @@ impl RunningProxy {
             test,
             state: Arc::clone(&state),
             open: Mutex::default(),
+            keys,
             opened: AtomicU64::new(0),
             over: AtomicBool::new(false),
             asking: AtomicUsize::new(0),
@@ -279,7 +345,7 @@ impl RunningProxy {
         let in_loop = Arc::clone(&shared);
         let accept_thread = thread::Builder::new()
             .name(format!("egress-{}", addr.port()))
-            .spawn(move || accept_loop(&listener, &stop_loop, &in_loop))
+            .spawn(move || accept_loop(&listener, socket.as_ref(), &stop_loop, &in_loop))
             .map_err(|e| format!("the job's way to its sites could not start: {e}"))?;
         held.addr = addr;
         held.token = token;
@@ -305,16 +371,21 @@ impl RunningProxy {
 
     /// Environment variables passed to the job process.
     #[must_use]
-    pub fn env_vars(&self) -> Vec<(&'static str, String)> {
+    pub fn env_vars(&self) -> Vec<(String, String)> {
         let proxy = format!("http://job:{}@{}", self.token, self.addr);
-        vec![
+        let proxies = [
             ("HTTP_PROXY", proxy.clone()),
             ("HTTPS_PROXY", proxy.clone()),
             ("http_proxy", proxy.clone()),
             ("https_proxy", proxy),
             ("NO_PROXY", "127.0.0.1".into()),
             ("no_proxy", "127.0.0.1".into()),
-        ]
+        ];
+        let mut vars: Vec<(String, String)> = proxies.map(|(name, value)| (name.to_string(), value)).into();
+        if let Some(keys) = self.shared.as_ref().and_then(|shared| shared.keys.as_ref()) {
+            vars.extend(keys.env_vars(&self.addr.to_string()));
+        }
+        vars
     }
 
     /// Ends it, and says what went through it and what was refused.
@@ -330,9 +401,7 @@ impl RunningProxy {
             // the run is over: nothing that is still open is waited for
             shared.over.store(true, Ordering::SeqCst);
             for streams in shared.open.lock().unwrap_or_else(PoisonError::into_inner).values() {
-                for stream in streams {
-                    let _ = stream.shutdown(Shutdown::Both);
-                }
+                streams.iter().for_each(|stream| stream.shut());
             }
         }
         if let Some(accepting) = self.accept_thread.take() {
@@ -354,31 +423,51 @@ impl Drop for RunningProxy {
 
 /// Answers whoever connects, until the run is over. The port is asked, not
 /// waited at, so that the end of the run needs nothing to arrive.
-fn accept_loop(listener: &TcpListener, stop: &AtomicBool, shared: &Arc<Shared>) {
+fn accept_loop(listener: &TcpListener, socket: Option<&UnixListener>, stop: &AtomicBool, shared: &Arc<Shared>) {
     let mut workers = Vec::<JoinHandle<()>>::new();
+    let address = listener.local_addr().map(|addr| addr.to_string()).unwrap_or_default();
     while !stop.load(Ordering::SeqCst) {
-        let Ok((stream, _)) = listener.accept() else {
+        let at_port = listener.accept().ok().map(|(stream, _)| stream);
+        let at_socket = socket.and_then(|socket| socket.accept().ok()).map(|(stream, _)| stream);
+        if at_port.is_none() && at_socket.is_none() {
             thread::sleep(Duration::from_millis(5));
             continue;
-        };
-        if stream.set_nonblocking(false).is_err() {
-            continue;
         }
-        workers.retain(|worker| !worker.is_finished());
-        if Instant::now() >= shared.deadline || workers.len() >= MOST_ASKING + MOST_TUNNELS {
-            let _ = write_http_error(&stream, 503, "Service Unavailable", "not now");
-            continue;
+        if let Some(stream) = at_port.filter(|stream| stream.set_nonblocking(false).is_ok()) {
+            let address = address.clone();
+            answer_one(stream, &mut workers, shared, move |stream, shared| {
+                handle_connection(stream, &address, shared);
+            });
         }
-        let shared = Arc::clone(shared);
-        if let Ok(worker) = thread::Builder::new()
-            .name("egress-worker".into())
-            .spawn(move || handle_connection(stream, &shared))
-        {
-            workers.push(worker);
+        if let Some(stream) = at_socket.filter(|stream| stream.set_nonblocking(false).is_ok()) {
+            answer_one(stream, &mut workers, shared, |stream, shared| {
+                handle_socket(stream, shared)
+            });
         }
     }
     for worker in workers {
         let _ = worker.join();
+    }
+}
+
+/// Has one connection answered by a worker of its own, if there is room.
+fn answer_one<S: FromJob + 'static>(
+    mut stream: S,
+    workers: &mut Vec<JoinHandle<()>>,
+    shared: &Arc<Shared>,
+    handle: impl FnOnce(S, &Shared) + Send + 'static,
+) {
+    workers.retain(|worker| !worker.is_finished());
+    if Instant::now() >= shared.deadline || workers.len() >= MOST_ASKING + MOST_TUNNELS {
+        let _ = write_http_error(&mut stream, 503, "Service Unavailable", "not now");
+        return;
+    }
+    let shared = Arc::clone(shared);
+    if let Ok(worker) = thread::Builder::new()
+        .name("egress-worker".into())
+        .spawn(move || handle(stream, &shared))
+    {
+        workers.push(worker);
     }
 }
 
@@ -398,8 +487,7 @@ fn header_value<'a>(headers: &'a [(String, String)], name: &str) -> Option<&'a s
 
 /// Reads what is asked. `until` is for all of it, not for each part: or a
 /// byte now and then would keep a place here for as long as the job runs.
-fn read_head(stream: &mut TcpStream, until: Instant) -> Result<ParsedHead, (u16, &'static str, &'static str)> {
-    let _ = stream.set_write_timeout(Some(Duration::from_secs(10)));
+fn read_head(stream: &mut impl FromJob, until: Instant) -> Result<ParsedHead, (u16, &'static str, &'static str)> {
     let mut buf = Vec::new();
     let mut chunk = [0u8; 4096];
     let end = loop {
@@ -413,7 +501,7 @@ fn read_head(stream: &mut TcpStream, until: Instant) -> Result<ParsedHead, (u16,
         if wait.is_zero() {
             return Err((408, "Request Timeout", "timed out"));
         }
-        let _ = stream.set_read_timeout(Some(wait));
+        stream.read_for(wait);
         match stream.read(&mut chunk) {
             Ok(0) | Err(_) => return Err((400, "Bad Request", "incomplete request")),
             Ok(n) => buf.extend_from_slice(&chunk[..n]),
@@ -457,7 +545,7 @@ fn parse_head(buf: &[u8], end: usize) -> Result<ParsedHead, (u16, &'static str, 
         let lower = name.to_ascii_lowercase();
         if matches!(
             lower.as_str(),
-            "host" | "content-length" | "transfer-encoding" | "proxy-authorization"
+            "host" | "content-length" | "transfer-encoding" | "proxy-authorization" | "authorization" | "x-api-key"
         ) && !seen_unique.insert(lower)
         {
             return Err((400, "Bad Request", "duplicate critical header"));
@@ -478,12 +566,12 @@ fn parse_head(buf: &[u8], end: usize) -> Result<ParsedHead, (u16, &'static str, 
 struct Open<'a>(&'a Shared, u64);
 
 impl Open<'_> {
-    fn add(&self, stream: &TcpStream) {
-        if let Ok(stream) = stream.try_clone() {
+    fn add(&self, stream: &impl Shut) {
+        if let Some(stream) = stream.another() {
             let mut open = self.0.open.lock().unwrap_or_else(PoisonError::into_inner);
             // one that came as the run ended is shut here, not kept
             if self.0.over.load(Ordering::SeqCst) {
-                let _ = stream.shutdown(Shutdown::Both);
+                stream.shut();
             }
             open.entry(self.1).or_default().push(stream);
         }
@@ -500,25 +588,41 @@ impl Drop for Open<'_> {
     }
 }
 
-fn handle_connection(mut stream: TcpStream, shared: &Shared) {
+/// What whoever connected asks, if there is a place for it and it says all
+/// of it in time.
+fn asked<'a>(stream: &mut impl FromJob, shared: &'a Shared) -> Option<(Place<'a>, Open<'a>, ParsedHead)> {
     let Some(asking) = Place::take(&shared.asking, MOST_ASKING) else {
-        let _ = write_http_error(&stream, 503, "Service Unavailable", "too many are asking at once");
-        return;
+        let _ = write_http_error(stream, 503, "Service Unavailable", "too many are asking at once");
+        return None;
     };
     let open = Open(shared, shared.opened.fetch_add(1, Ordering::Relaxed));
-    open.add(&stream);
+    open.add(stream);
     let until = shared.deadline.min(Instant::now() + TO_ASK);
-    let head = match read_head(&mut stream, until) {
-        Ok(head) => head,
+    match read_head(stream, until) {
+        Ok(head) => Some((asking, open, head)),
         Err((status, reason, msg)) => {
-            let _ = write_http_error(&stream, status, reason, msg);
-            return;
+            let _ = write_http_error(stream, status, reason, msg);
+            None
         }
+    }
+}
+
+fn handle_connection(mut stream: TcpStream, address: &str, shared: &Shared) {
+    let Some((asking, open, head)) = asked(&mut stream, shared) else {
+        return;
     };
     if head.method.eq_ignore_ascii_case("CONNECT") {
         handle_connect(stream, head, shared, &open, asking);
     } else {
-        let _ = write_http_error(&stream, 405, "Method Not Allowed", "only CONNECT is answered here");
+        keyed::answer(&mut stream, head, keyed::Via::Port, address, shared, &open, asking);
+        stream.end();
+    }
+}
+
+fn handle_socket(mut stream: UnixStream, shared: &Shared) {
+    if let Some((asking, open, head)) = asked(&mut stream, shared) {
+        keyed::answer(&mut stream, head, keyed::Via::Socket, "", shared, &open, asking);
+        stream.end();
     }
 }
 
@@ -535,7 +639,7 @@ fn handle_connect(mut job: TcpStream, head: ParsedHead, shared: &Shared, open: &
     let auth = header_value(&head.headers, "proxy-authorization").unwrap_or("");
     if !is_the_jobs(auth, &shared.expected_proxy_auth) {
         let _ = write_http_response(
-            &job,
+            &mut job,
             407,
             "Proxy Authentication Required",
             &[("Proxy-Authenticate", "Basic realm=\"pipeos\"")],
@@ -546,37 +650,37 @@ fn handle_connect(mut job: TcpStream, head: ParsedHead, shared: &Shared, open: &
     // it has the run's word: from here it counts among the run's own
     drop(asking);
     let Some(_tunnel) = Place::take(&shared.tunnels, MOST_TUNNELS) else {
-        let _ = write_http_error(&job, 503, "Service Unavailable", "too many sites at once");
+        let _ = write_http_error(&mut job, 503, "Service Unavailable", "too many sites at once");
         return;
     };
     let Some((raw_host, raw_port)) = head.target.rsplit_once(':') else {
-        let _ = write_http_error(&job, 400, "Bad Request", "CONNECT target needs host:port");
+        let _ = write_http_error(&mut job, 400, "Bad Request", "CONNECT target needs host:port");
         return;
     };
     let Ok(port) = raw_port.parse::<u16>() else {
-        let _ = write_http_error(&job, 400, "Bad Request", "invalid port");
+        let _ = write_http_error(&mut job, 400, "Bad Request", "invalid port");
         return;
     };
     let host = raw_host.trim().to_ascii_lowercase();
     if port != 443 && !shared.test.allow_loopback {
         shared.record_blocked(format!("{host}:{port} (port refused)"));
-        let _ = write_http_error(&job, 403, "Forbidden", "only port 443 is permitted");
+        let _ = write_http_error(&mut job, 403, "Forbidden", "only port 443 is permitted");
         return;
     }
     if !host_is_allowlisted(&host, &shared.policy) {
         shared.record_blocked(host);
-        let _ = write_http_error(&job, 403, "Forbidden", "site not on allowlist");
+        let _ = write_http_error(&mut job, 403, "Forbidden", "site not on allowlist");
         return;
     }
     let addr = match resolve_checked(&host, port, shared) {
         Ok(addr) => addr,
         Err(msg) => {
-            let _ = write_http_error(&job, 403, "Forbidden", &msg);
+            let _ = write_http_error(&mut job, 403, "Forbidden", &msg);
             return;
         }
     };
     let Ok(mut upstream) = TcpStream::connect_timeout(&addr, Duration::from_secs(10)) else {
-        let _ = write_http_error(&job, 502, "Bad Gateway", "upstream connection failed");
+        let _ = write_http_error(&mut job, 502, "Bad Gateway", "upstream connection failed");
         return;
     };
     open.add(&upstream);
@@ -993,13 +1097,13 @@ fn atomic_take(used: &AtomicU64, limit: u64, amount: u64) -> bool {
     }
 }
 
-fn write_http_error(stream: &TcpStream, status: u16, reason: &str, message: &str) -> io::Result<()> {
+fn write_http_error(stream: &mut impl Write, status: u16, reason: &str, message: &str) -> io::Result<()> {
     let body = format!("{message}\n");
     write_http_response(stream, status, reason, &[], body.as_bytes())
 }
 
 fn write_http_response(
-    mut stream: &TcpStream,
+    stream: &mut impl Write,
     status: u16,
     reason: &str,
     extra: &[(&str, &str)],
@@ -1129,10 +1233,11 @@ mod tests {
         let test = TestOptions {
             allow_loopback: true,
             host_overrides: overrides,
+            ..TestOptions::default()
         };
         let port_of_its_own = TcpListener::bind("127.0.0.1:0").unwrap();
         let until = Instant::now() + Duration::from_secs(15);
-        let proxy = RunningProxy::start(port_of_its_own, policy, until, test).unwrap();
+        let proxy = RunningProxy::start(port_of_its_own, policy, until, test, None).unwrap();
         let word = proxy.env_vars()[0].1.clone();
         let word = word
             .trim_start_matches("http://")
