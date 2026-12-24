@@ -62,7 +62,7 @@ every='--back-up-every 2'
 a_box
 post none /setup/name --data-urlencode name=desk >/dev/null
 post sam /setup/you --data-urlencode name=Sam --data-urlencode "password=four ordinary words" >/dev/null
-code=$(sed -n 's/.*<p class="list code">\([^/]*\)<br>\([^/]*\)<\/p>.*/\1 \2/p' "$t/page")
+code=$(grep -o '<li>[a-z]*</li>' "$t/page" | sed 's/<[^>]*>//g' | tr '\n' ' ')
 post sam /users/add -d 'name=Ben&role=reviewer&password=four+ordinary+words' >/dev/null
 head -c 3000000 /dev/urandom > "$t/May hours.csv"
 post sam /files/put -F "file=@$t/May hours.csv" >/dev/null

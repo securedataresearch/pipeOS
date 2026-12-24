@@ -343,7 +343,7 @@ impl Accounts {
     /// Gives an Owner a new password, for the recovery code. It is written
     /// down that it was used.
     pub fn recover(&self, code: &Secret, name: &str, password: &Secret) -> Result<(), String> {
-        if !is(&self.read()?.recovery, &as_made(code.text())) {
+        if !is(&self.read()?.recovery, &as_made(code.text())?) {
             return Err("that is not this box's recovery code".into());
         }
         let kept = kept_password(password)?;
@@ -604,42 +604,23 @@ fn new_account(name: &str, role: Role, password: &Secret) -> Result<Kept, String
     })
 }
 
-/// The words a code is made of. Each is plain, and looks like no other.
-const WORDS: &str = "\
-    acorn amber anchor apple apron arrow aspen atlas autumn bacon badge bagel baker balcony \
-    bamboo banjo barley barrel basil basket beacon beaver bench berry birch biscuit blanket \
-    blossom bonfire border bottle boulder bramble branch bread breeze brick bridge brook broom \
-    bucket buffalo butter button cabin cactus camel canal candle canoe canvas canyon carbon \
-    cargo carpet carrot castle cedar cellar cello chalk cherry chestnut chimney cinnamon \
-    circle citrus clover cobalt coconut coffee comet compass copper coral corner cotton cradle \
-    cricket crystal cypress daisy dolphin donkey drawer eagle easel ember engine falcon \
-    feather fennel ferry fiddle field finch flannel flint forest fossil fountain galaxy garden \
-    garlic garnet gazelle geyser ginger glacier goblet granite grape gravel guitar hammer \
-    harbor harvest hazel heron hickory honey horizon igloo indigo island ivory jacket jasmine \
-    jigsaw jungle juniper kayak kettle kitchen kitten ladder lagoon lantern laurel lemon \
-    lentil lettuce lilac linen lizard lobster locket lumber magnet mango maple marble meadow \
-    melon meteor mirror mitten monsoon mosaic muffin mustard napkin nectar needle nickel \
-    nutmeg oak oasis ocean olive onion opal orange orchard orchid otter oyster paddle panda \
-    paper parrot pasture peach peanut pebble pelican pencil pepper piano pickle pigeon pillow \
-    pine pirate planet plum pocket poplar poppy prairie puffin pumpkin puzzle quartz quilt \
-    rabbit radish raven ribbon river robin rocket rooster saddle saffron sailor salmon sandal \
-    sapphire satin scarf shovel silver sparrow spruce squirrel stable summit sunset swallow \
-    tangerine teapot thimble thistle thunder timber tomato topaz trumpet tulip tunnel turnip \
-    turtle umbrella valley vanilla velvet violet violin walnut walrus willow window winter \
-    zebra zipper";
+/// The words a recovery code is made of: 2048, no two with the same first
+/// four letters. It is the English list of BIP 39, which many things that
+/// keep a secret on paper use (its licence is MIT).
+const WORDS: &str = include_str!("words.txt");
 
-/// Four words, each with a number of two digits: one of about 4 hundred
-/// thousand million million, and each guess takes as long as a password.
+/// How many words a code has.
+const CODE_WORDS: usize = 24;
+
+/// Twenty-four words, 264 random bits: the code opens what somebody may
+/// hold in their hands and guess at with machines of their own, so it is as
+/// strong as the key it stands for (`docs/core.md` section 9).
 fn new_code(saved: &mut Saved) -> Result<Secret, String> {
-    let words: Vec<&str> = WORDS.split_whitespace().collect();
+    let words: Vec<&str> = WORDS.lines().collect();
     let mut code = Vec::new();
-    for _ in 0..4 {
+    for _ in 0..CODE_WORDS {
         let word = password::below(u32::try_from(words.len()).unwrap_or(0)).map_err(|e| e.to_string())?;
-        let number = password::below(100).map_err(|e| e.to_string())?;
-        code.push(format!(
-            "{}-{number:02}",
-            words.get(word as usize).copied().unwrap_or_default()
-        ));
+        code.push(words.get(word as usize).copied().unwrap_or_default());
     }
     let code = code.join(" ");
     saved.code_kept = false;
@@ -647,15 +628,38 @@ fn new_code(saved: &mut Saved) -> Result<Secret, String> {
     Ok(Secret::new(code))
 }
 
-/// A code as it was made, from one typed off paper: capitals, and what is
-/// between the words and the numbers, do not matter.
-pub(crate) fn as_made(typed: &str) -> String {
+/// A code as it was made, from one typed off paper: capitals, the numbers
+/// before the words, and what is between them do not matter. A word no code
+/// has is named, since one slip in twenty-four is hard to find. A code made
+/// before 2026-12-23 is four words, each with a number that belongs to it.
+pub(crate) fn as_made(typed: &str) -> Result<String, String> {
     let lower = typed.to_lowercase();
     let parts: Vec<&str> = lower
         .split(|c: char| !c.is_alphanumeric())
         .filter(|part| !part.is_empty())
         .collect();
-    parts.chunks(2).map(|pair| pair.join("-")).collect::<Vec<_>>().join(" ")
+    let words: Vec<&str> = parts
+        .iter()
+        .copied()
+        .filter(|part| !part.chars().all(|c| c.is_ascii_digit()))
+        .collect();
+    if words.len() <= 4 {
+        return Ok(parts.chunks(2).map(|pair| pair.join("-")).collect::<Vec<_>>().join(" "));
+    }
+    if let Some((place, word)) = words
+        .iter()
+        .enumerate()
+        .find(|(_, word)| !WORDS.lines().any(|known| known == **word))
+    {
+        return Err(format!("word {} is not one a recovery code has: {word}", place + 1));
+    }
+    if words.len() != CODE_WORDS {
+        return Err(format!(
+            "a recovery code has {CODE_WORDS} words, and this has {}",
+            words.len()
+        ));
+    }
+    Ok(words.join(" "))
 }
 
 #[cfg(test)]
@@ -810,11 +814,29 @@ mod tests {
     }
 
     #[test]
-    fn the_words_are_256_and_all_different() {
-        let mut words: Vec<_> = WORDS.split_whitespace().collect();
-        words.sort_unstable();
-        words.dedup();
-        assert_eq!(words.len(), 256);
+    fn a_code_is_read_as_it_is_on_paper_and_a_slip_is_named() {
+        let mut starts: Vec<_> = WORDS
+            .lines()
+            .map(|word| word.chars().take(4).collect::<String>())
+            .collect();
+        starts.sort_unstable();
+        starts.dedup();
+        assert_eq!(starts.len(), 2048);
+        let code = new_code(&mut Saved::default()).unwrap();
+        let words: Vec<&str> = code.text().split(' ').collect();
+        let numbered: Vec<String> = (1..).zip(&words).map(|(n, word)| format!("{n}. {word}")).collect();
+        assert_eq!(as_made(&numbered.join("\n")).unwrap(), code.text());
+        assert!(
+            as_made(&code.text().replacen(words[0], "zzzz", 1))
+                .unwrap_err()
+                .contains("word 1 ")
+        );
+        assert!(as_made(&words[1..].join(" ")).unwrap_err().contains("this has 23"));
+        assert_eq!(
+            as_made("Otter 11, plum-22 FIG 33 pear 44").unwrap(),
+            "otter-11 plum-22 fig-33 pear-44",
+            "the codes there were before"
+        );
     }
 
     #[test]

@@ -58,9 +58,9 @@ open_web
 # ---- setup, and the recovery code
 a=$(get none /); grep -qi '^location: /setup' "$t/head" && b=$(post none /setup/name --data-urlencode name=desk) || b=no
 c=$(post sam /setup/you --data-urlencode name=Sam --data-urlencode "password=four ordinary words")
-code=$(sed -n 's/.*<p class="list code">\([^/]*\)<br>\([^/]*\)<\/p>.*/\1 \2/p' "$t/page")
+code=$(grep -o '<li>[a-z]*</li>' "$t/page" | sed 's/<[^>]*>//g' | tr '\n' ' ')
 d=$(get sam /)
-[ "$a$b$c$d" = 303303200200 ] && [ "$(echo "$code" | wc -w)" = 4 ] && grep -q 'This box' "$t/page" \
+[ "$a$b$c$d" = 303303200200 ] && [ "$(echo "$code" | wc -w)" = 24 ] && grep -q 'This box' "$t/page" \
     && [ "$(post eve /setup/you -d 'name=Eve&password=four+ordinary+words')" = 303 ] \
     && ! grep -q Eve "$t/data/state/accounts" && r=ok || { r=no; echo "$a $b $c $d '$code'"; }
 row "a new box is named and claimed in the browser, once, and shows its first screen" "$r"

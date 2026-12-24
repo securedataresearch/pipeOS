@@ -451,7 +451,10 @@ Sam, by answering questions.
 1. **One recovery code.** It restores an Owner's access (#391), opens the
    vault on a replacement machine (#439) and opens an encrypted backup
    (#243). Where this document says recovery phrase, it is this code. Each
-   use is recorded and shown to every Owner. An Owner can make a new one,
+   use is recorded and shown to every Owner. It is 24 plain words (Sam,
+   2026-12-23), 264 random bits, from the English list of BIP 39
+   (`crates/pipeosd/src/words.txt`, MIT licence); a code made before is four
+   words with numbers and goes on working until a new one is made. An Owner can make a new one,
    which ends the old; a backup made before that still opens with the code it
    was made under.
 2. **What a power cut may lose** (#520): up to an hour of logs, usage figures
