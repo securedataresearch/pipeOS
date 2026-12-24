@@ -8,10 +8,10 @@ use std::time::Duration;
 use door::{Request, Response};
 
 use crate::{
-    Settings, accounts, back_up, backup, bring_back, certificates, clock, close_directories, fetched, given, hardware,
-    health, installer, job_requests, jobs, keep_backup_key, look_at_backup, make_stick, membership, name, notices,
-    offers, places, remote, resident, restart, results, run_dir, screen, state, team, the_chip, the_clock, the_offer,
-    tools, updating, usage, volume, with_code_for_volume, write_out,
+    Settings, accounts, back_up, backup, bring_back, certificates, clock, close_directories, drafts, fetched, given,
+    hardware, health, installer, job_requests, jobs, keep_backup_key, look_at_backup, make_stick, membership, name,
+    notices, offers, places, remote, resident, restart, results, run_dir, screen, state, team, the_chip, the_clock,
+    the_offer, tools, updating, usage, volume, with_code_for_volume, write_out,
 };
 
 /// The whole of what `pipeosd` can do. One arm per request on the list.
@@ -274,6 +274,47 @@ fn carried_out(request: &Request, settings: &Settings) -> Result<Response, Strin
             script: with_jobs(job, settings, |data| jobs::script(data, job))?,
             printed: jobs::printed(data, job),
         },
+        Request::Draft {} => {
+            close_directories(settings)?;
+            the_draft(data)?
+        }
+        Request::StartDraft {
+            name,
+            task,
+            wanted,
+            files,
+            by,
+        } => {
+            close_directories(settings)?;
+            let new = drafts::New {
+                name,
+                task,
+                wanted,
+                files,
+            };
+            drafts::start(data, &new, by, &settings.working)?;
+            the_draft(data)?
+        }
+        Request::SendDraft { id } => {
+            close_directories(settings)?;
+            drafts::send(data, *id, &settings.working, &settings.egress_test)?;
+            the_draft(data)?
+        }
+        Request::AllowDraftSite { id, site, by } => {
+            close_directories(settings)?;
+            drafts::allow(data, *id, site, by)?;
+            the_draft(data)?
+        }
+        Request::AddDraft { id, by } => {
+            close_directories(settings)?;
+            drafts::add(data, *id, by, &settings.working)?;
+            the_draft(data)?
+        }
+        Request::DropDraft {} => {
+            close_directories(settings)?;
+            drafts::forget(data, &settings.working)?;
+            the_draft(data)?
+        }
         Request::RunJob { job } => {
             let jobs::Ran { code, output } = with_jobs(job, settings, |data| {
                 jobs::run(data, job, door::JOB_LIMIT, &settings.working, &settings.egress_test)
@@ -562,6 +603,15 @@ fn with_jobs<T>(job: &str, settings: &Settings, work: impl FnOnce(&Path) -> Resu
     }
     close_directories(settings)?;
     work(&settings.data_volume)
+}
+
+fn the_draft(data: &Path) -> Result<Response, String> {
+    let assistant = fetched::version(data, door::Program::Claude).is_some();
+    let draft = if assistant { drafts::current(data)? } else { None };
+    Ok(Response::Draft {
+        assistant,
+        draft: draft.map(Box::new),
+    })
 }
 
 fn the_job_requests(data: &Path) -> Result<Response, String> {

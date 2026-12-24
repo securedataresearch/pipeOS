@@ -13,7 +13,8 @@ use super::Web;
 use super::help::Warning;
 use super::html::{
     Look, answers, button, buttons, choice, choice_at_end, esc, field, form_of, group, hidden, icon, is_owner,
-    lines_field, link_button, page_link, press, printed_row, problem, row, small_form, verdict, warning_row,
+    labelled_link, lines_field, link_button, page_link, press, printed_row, problem, row, small_form, verdict,
+    warning_row,
 };
 use super::http::{Answer, Asked};
 use super::pages::moment;
@@ -89,7 +90,8 @@ impl Web {
                     Some(_) => icon("yes", "ok"),
                     None => icon("clock", ""),
                 };
-                let end = link_button(Look::Soft, &format!("/jobs/one?job={}", job.name), "Open");
+                let label = format!("Open {}", job.name);
+                let end = labelled_link(Look::Soft, &label, &format!("/jobs/one?job={}", job.name), "Open");
                 match job.runs.first() {
                     Some(last) if last.problem.is_some() => {
                         warning_row(&mark, &job.name, &how(job), &end, Warning::JobFailed)
@@ -98,7 +100,7 @@ impl Web {
                 }
             })
             .collect();
-        let new = &buttons(&link_button(Look::Big, "/jobs/one", "New job"));
+        let new = buttons(&link_button(Look::Big, "/jobs/one", "New job")) + &self.writing_on_jobs();
         let body = if jobs.is_empty() {
             problem(why, Warning::JobRefused)
                 + &verdict(
@@ -106,9 +108,9 @@ impl Web {
                     "No jobs yet",
                     "A job is a script that the box runs at the times you choose.",
                 )
-                + new
+                + &new
         } else {
-            problem(why, Warning::JobRefused) + &group("Jobs", &rows, "") + new
+            problem(why, Warning::JobRefused) + &group("Jobs", &rows, "") + &new
         };
         Ok(Answer::page(200, self.page(who, "/jobs", "Jobs", &body)))
     }

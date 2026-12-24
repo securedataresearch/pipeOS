@@ -125,6 +125,15 @@ struct Plan {
     /// The most it keeps, in bytes, if it is told otherwise than [`room_of`]
     /// would have it.
     room: Option<u64>,
+    /// It tries a script nobody has added yet (`drafts.rs`): without the
+    /// assistant, and what it leaves is for the Owner who looks at it.
+    trial: bool,
+}
+
+/// Whether it is a job the box made to write or try a script, which nobody
+/// has added: it is not one of the box's jobs, and is in no list of them.
+fn is_a_helper(plan: &Plan) -> bool {
+    plan.trial || plan.role.as_deref() == Some(crate::drafts::ROLE)
 }
 
 /// How long after it last started a job that is kept running is started
@@ -360,6 +369,16 @@ pub fn set_role(
     })
 }
 
+/// Has a job be the trial of a script.
+pub fn set_trial(data: &Path, name: &str) -> Result<(), String> {
+    change_plan(data, name, |plan| plan.trial = true)
+}
+
+/// Whether there is such a job, and it is the trial of a script.
+pub fn is_trial(data: &Path, name: &str) -> bool {
+    folder_of(data, name).is_ok_and(|folder| plan_of(&folder).trial)
+}
+
 /// The user a job runs as.
 pub fn user(data: &Path, name: &str) -> Result<u32, String> {
     user_of(&folder_of(data, name)?)
@@ -507,6 +526,7 @@ pub fn remove(data: &Path, name: &str, working: &Working) -> Result<(), String> 
         File::open(data.join("jobs"))?.sync_all()?;
         results::remove(&making)?;
         results::remove(&results::folder(data).join("held").join(name))?;
+        results::remove(&results::folder(data).join("tried").join(name))?;
         results::remove(&results::folder(data).join("meta").join(name))
     };
     remove().map_err(|e| format!("the job {name} was not removed: {e}"))?;
@@ -527,13 +547,18 @@ const PRINTED_SHOWN: u64 = 2 * 1024;
 /// The end of what a job's last run printed, or the one going on: whole
 /// lines, and nothing that is not text. Nothing, when it cannot be read.
 pub fn printed(data: &Path, name: &str) -> String {
+    printed_end(data, name, PRINTED_SHOWN)
+}
+
+/// As [`printed`], with as much of the end as is asked for.
+pub fn printed_end(data: &Path, name: &str, most: u64) -> String {
     let read = || -> Result<Vec<u8>, String> {
         let mut file = File::open(folder_of(data, name)?.join("output")).map_err(|e| e.to_string())?;
         let length = file.metadata().map_or(0, |found| found.len());
-        let from = length.saturating_sub(PRINTED_SHOWN);
+        let from = length.saturating_sub(most);
         let mut end = Vec::new();
         file.seek(SeekFrom::Start(from))
-            .and_then(|_| file.take(PRINTED_SHOWN).read_to_end(&mut end))
+            .and_then(|_| file.take(most).read_to_end(&mut end))
             .map_err(|e| e.to_string())?;
         // not half a line, when the beginning was left out
         if from > 0 {
@@ -552,9 +577,12 @@ pub fn printed(data: &Path, name: &str) -> String {
 /// Every job, and how it is getting on.
 pub fn list(data: &Path, working: &Working) -> Result<Vec<Job>, String> {
     let held = keys(data);
-    let jobs = names(data)?.into_iter().map(|name| {
+    let jobs = names(data)?.into_iter().filter_map(|name| {
         let folder = data.join("jobs").join(&name);
         let plan = plan_of(&folder);
+        if is_a_helper(&plan) {
+            return None;
+        }
         let zone = plan
             .when
             .as_ref()
@@ -572,7 +600,7 @@ pub fn list(data: &Path, working: &Working) -> Result<Vec<Job>, String> {
         let running = RUNNING.lock().unwrap_or_else(PoisonError::into_inner).contains(&folder);
         let current = started.map(|started| current_run(started, zone.as_ref(), now()));
         let waits = waits_for(&plan.keys, plan.role.as_deref(), &held);
-        Job {
+        Some(Job {
             name,
             when: plan.when,
             next,
@@ -585,7 +613,7 @@ pub fn list(data: &Path, working: &Working) -> Result<Vec<Job>, String> {
             kept: plan.kept,
             keys: plan.keys,
             waits,
-        }
+        })
     });
     Ok(jobs.collect())
 }
@@ -667,6 +695,27 @@ pub fn history(working: &Working, name: &str) -> Vec<Ended> {
         problem: in_plain_words(line.problem.as_deref(), line.code).map(Into::into),
     })
     .collect()
+}
+
+/// What the last run of a job asked for on the network and was refused.
+pub fn last_refused(working: &Working, name: &str) -> Vec<String> {
+    let last = working.last_of_history(name, 1);
+    let last = last.first().and_then(|line| serde_json::from_str::<Kept>(line).ok());
+    last.map_or_else(Vec::new, |line| line.network.blocked)
+}
+
+/// Text without the value of any key the box holds: what a script printed or
+/// a file holds may have one in it.
+pub fn without_keys(data: &Path, text: &str) -> String {
+    let mut text = text.to_string();
+    for key in keys(data) {
+        if let Ok(value) = fs::read_to_string(key_file(data, &key))
+            && !value.is_empty()
+        {
+            text = text.replace(&value, "[a key]");
+        }
+    }
+    text
 }
 
 /// The run going on, which is not in the history until it ends: it began at
@@ -976,9 +1025,10 @@ fn write_started(folder: &Path) -> io::Result<u64> {
 /// The most a job keeps: what its plan says, or else what its kind does. The
 /// coordinator of a team builds nothing, and has no more than any job.
 fn room_of(plan: &Plan) -> u64 {
-    let coordinator = cluster::Role::Coordinator.name();
+    // neither of these builds anything
+    let small = [cluster::Role::Coordinator.name(), crate::drafts::ROLE];
     plan.room.unwrap_or(match plan.role.as_deref() {
-        Some(role) if role != coordinator => ROLE_ROOM,
+        Some(role) if !small.contains(&role) => ROLE_ROOM,
         _ => ROOM,
     })
 }
@@ -1001,7 +1051,7 @@ fn keeps(data: &Path, name: &str) -> io::Result<u64> {
     let gone = |e: &io::Error| matches!(e.kind(), io::ErrorKind::NotFound | io::ErrorKind::NotADirectory);
     let results = results::folder(data);
     let mut to_see = vec![data.join("jobs").join(name)];
-    to_see.extend(["held", "published", "meta"].map(|side| results.join(side).join(name)));
+    to_see.extend(["held", "published", "meta", "tried"].map(|side| results.join(side).join(name)));
     let (mut bytes, mut linked) = (0u64, HashSet::new());
     while let Some(folder) = to_see.pop() {
         let entries = match fs::read_dir(&folder) {
@@ -1151,7 +1201,9 @@ pub fn run(
     // And the build tools: `cc`, `make`, `cargo`.
     let on = door::Program::ALL.map(|program| crate::fetched::version(data, program).is_some());
     let mut path = String::from("/usr/local/bin:/usr/bin:/bin");
-    for (program, _) in door::Program::ALL.into_iter().zip(on).filter(|(_, on)| *on) {
+    // a script is tried without the assistant
+    let given = |(program, on): &(door::Program, bool)| *on && !(plan.trial && *program == door::Program::Claude);
+    for (program, _) in door::Program::ALL.into_iter().zip(on).filter(given) {
         path += &format!(":{}", crate::fetched::folder(data, program).display());
     }
     if let Some(tools) = tools {
@@ -1213,7 +1265,14 @@ pub fn run(
         (Ok(()), Some(0)) => {
             // as it is now: an Owner may have stopped trusting it meanwhile
             let Plan { trusted, to_files, .. } = plan_of(&folder);
-            results::gather(data, name, started_at, &leaves, user, trusted, to_files)
+            let goes = if plan.trial {
+                results::Goes::Tried
+            } else if trusted {
+                results::Goes::Published { to_files }
+            } else {
+                results::Goes::Held
+            };
+            results::gather(data, name, started_at, &leaves, user, goes)
         }
         _ => Ok(0),
     };

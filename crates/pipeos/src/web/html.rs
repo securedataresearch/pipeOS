@@ -176,6 +176,17 @@ pub fn link_button(look: Look, to: &str, words: &str) -> String {
     format!(r#"<a class="{}" href="{}">{}</a>"#, look.class(), esc(to), esc(words))
 }
 
+/// A link button whose name, for a screen reader, says more than its words.
+pub fn labelled_link(look: Look, label: &str, to: &str, words: &str) -> String {
+    format!(
+        r#"<a class="{}" href="{}" aria-label="{}">{}</a>"#,
+        look.class(),
+        esc(to),
+        esc(label),
+        esc(words)
+    )
+}
+
 /// A link in a line of words.
 pub fn text_link(to: &str, words: &str) -> String {
     format!(r#"<a href="{}">{}</a>"#, esc(to), esc(words))

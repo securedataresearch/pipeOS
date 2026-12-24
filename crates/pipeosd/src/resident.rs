@@ -88,11 +88,7 @@ pub fn page(door: &Path, path: &str, form: Option<&str>) -> Result<String, Strin
 }
 
 fn script() -> String {
-    format!(
-        "{}\n{}",
-        include_str!("roles/common.sh"),
-        include_str!("roles/resident.sh")
-    )
+    format!("{}\n{}", crate::team::common(), include_str!("roles/resident.sh"))
 }
 
 /// Makes the job agree with what is on: there, with pipeOS's script and
