@@ -69,7 +69,7 @@ How this repository is worked in, and how its tests are run, is said in its file
     prompt="$prompt
 
 Say in a few plain sentences what you tried and what you found. Then end with one last line, which is exactly PASS, or FAIL: and the reason in one sentence."
-    said=$(claude -p "$prompt" --permission-mode bypassPermissions 2>&1) || {
+    said=$(ask "" "$prompt" --permission-mode bypassPermissions) || {
         say "the assistant stopped: $(printf '%s\n' "$said" | tail -n 1)"
         sleep 60
         return

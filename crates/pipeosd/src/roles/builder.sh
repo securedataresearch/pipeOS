@@ -132,7 +132,7 @@ How it will be run: on a small machine that has Python 3 with its standard libra
     prompt="$prompt
 
 Write the code and tests for it, and run them. Do not push, and do not open a pull request: that is done for you when you finish. End with a short paragraph, in plain words, that says what you did."
-    said=$(claude -p "$prompt" --permission-mode bypassPermissions 2>&1) || {
+    said=$(ask "" "$prompt" --permission-mode bypassPermissions) || {
         say "the assistant stopped: $(printf '%s\n' "$said" | tail -n 1)"
         sleep 60
         return

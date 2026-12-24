@@ -15,7 +15,7 @@ $asked
 Split it into the fewest pieces of work that still make sense, at most 5. Each piece is one pull request that a programmer can write and a tester can try by itself, and they are done in the order you give. A small request is one piece. Say everything a programmer needs who has not read the request. Answer with JSON and nothing else: a list of objects, each with \"title\" (a few words) and \"work\" (what to do, and how to tell that it is done)."
     # not --bare: with that, Claude Code reads no subscription's token, and a
     # box that holds only that is "Not logged in"
-    answer=$(claude -p "$prompt" --tools "" 2>&1) || {
+    answer=$(ask "" "$prompt" --tools "") || {
         say "the assistant did not answer: $(printf '%s\n' "$answer" | tail -n 1)"
         sleep 60
         return 1

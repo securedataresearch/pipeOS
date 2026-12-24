@@ -35,6 +35,18 @@ row "a box with the assistant and the board on answers what the owner of its gro
 [ "$(cat "$t/data/jobs/resident/files/claude-was-paid" 2>/dev/null)" = "by subscription" ] && r=ok || r=no
 row "a box that holds the token of a Claude subscription has its assistant use that, and not the key that is paid for by use" "$r"
 
+# ---- what the assistant has cost (#387): the two calls above, the second
+# of a conversation the assistant's totals are the whole of
+web sam /usage > "$t/usage"; ask usage
+figures='2 calls, 2,000 tokens read, 100 written'
+grep -q "<b>This month</b><small>$figures</small></span><span>\$0.50</span>" "$t/usage" \
+    && grep -q "<b>resident</b><small>This box&#39;s own assistant: $figures</small></span><span>\$0.50</span>" "$t/usage" \
+    && grep -q 'With a Claude subscription it is not a bill' "$t/usage" \
+    && [ "$rc" = 0 ] && echo "$out" | grep -qF "this month  \$0.50 ($figures)" \
+    && echo "$out" | grep -qF "job resident, This box's own assistant: \$0.50 ($figures)" && r=ok \
+    || { r=no; echo "$rc $out"; grep '<li>' "$t/usage"; cat "$t/data/jobs/resident/output" 2>/dev/null; tail -4 "$t/run/log"; }
+row "the Usage page and pipeos usage show what the assistant has cost, and give the same figures" "$r"
+
 # ---- no browser (#440): whoever manages the box presses the pages' buttons
 # with a command. That is the user the Owner's ssh key logs in as, and the
 # box's resident once an Owner let it; before that, the resident is refused

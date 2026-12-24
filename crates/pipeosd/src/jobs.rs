@@ -45,7 +45,7 @@ use door::{EgressPolicy, EgressSummary, Job, JobRun, When};
 use serde::{Deserialize, Serialize};
 
 use crate::working::Working;
-use crate::{egress, results, when};
+use crate::{egress, results, usage, when};
 
 /// The most jobs a box has, so that all of them fit in one answer.
 const MOST_JOBS: usize = 50;
@@ -246,7 +246,7 @@ fn write_script(folder: &Path, user: u32, script: &str) -> io::Result<()> {
 }
 
 /// The names of the jobs.
-fn names(data: &Path) -> Result<Vec<String>, String> {
+pub fn names(data: &Path) -> Result<Vec<String>, String> {
     let failed = |e: io::Error| format!("the jobs cannot be listed: {e}");
     let mut names = Vec::new();
     for entry in fs::read_dir(data.join("jobs")).map_err(failed)? {
@@ -496,6 +496,10 @@ pub fn remove(data: &Path, name: &str, working: &Working) -> Result<(), String> 
     let Some(_not_meanwhile) = Running::begin(&folder) else {
         return Err(format!("the job {name} is running; remove it when it has ended"));
     };
+    // what its calls of the assistant used goes on being counted
+    if let Err(why) = usage::take_in_job(data, name, working) {
+        eprintln!("pipeosd: {why}");
+    }
     let making = data.join("jobs/.making");
     let remove = || {
         results::remove(&making)?;

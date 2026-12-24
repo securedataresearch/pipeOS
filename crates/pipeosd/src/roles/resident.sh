@@ -90,12 +90,13 @@ answer() {
     say "thread $id: $subject"
     mkdir -p "$HOME/work" && cd "$HOME/work" || return
     if [ -s "$HOME/threads/$id.session" ]; then
-        said=$(claude -p "$new" --resume "$(cat "$HOME/threads/$id.session")" --permission-mode bypassPermissions 2>&1)
+        said=$(ask "$HOME/threads/$id.spent" "$new" --resume "$(cat "$HOME/threads/$id.session")" --permission-mode bypassPermissions)
     else
         session=$(cat /proc/sys/kernel/random/uuid)
-        said=$(claude -p "On the board, in a thread with the subject \"$subject\", this was written to you:
+        echo '0 0 0' > "$HOME/threads/$id.spent"
+        said=$(ask "$HOME/threads/$id.spent" "On the board, in a thread with the subject \"$subject\", this was written to you:
 
-$new" --session-id "$session" --permission-mode bypassPermissions 2>&1) && echo "$session" > "$HOME/threads/$id.session"
+$new" --session-id "$session" --permission-mode bypassPermissions) && echo "$session" > "$HOME/threads/$id.session"
     fi || {
         say "the assistant stopped: $(printf '%s\n' "$said" | tail -n 1)"
         sleep 60
