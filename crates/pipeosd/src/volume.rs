@@ -2,9 +2,10 @@
 //! AES-256 in XTS mode, whose key exists nowhere but in the kernel while
 //! the box runs.
 //!
-//! Two things open it. A secret of 256 random bits that this machine's
-//! security chip closed (`chip.rs`), kept closed beside the volume, so that
-//! the box starts with nobody there. And the recovery code, for when the
+//! Two things open it. A secret of 256 bits that this machine's security
+//! chip works out (`chip.rs`), so that the box starts with nobody there; what
+//! the chip is asked is kept in the volume's header, and the secret nowhere.
+//! And the recovery code, for when the
 //! stick is in another machine. Each is as hard to guess as the key itself,
 //! so neither goes through a slow derivation.
 //!
@@ -21,11 +22,10 @@ use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
 
-use crypto::sealed;
 use door::VolumeState;
 use serde::{Deserialize, Serialize};
 
-use crate::chip::{Chip, Closed, run};
+use crate::chip::{Chip, Question, run};
 
 /// What the open volume is called, under `/dev/mapper`.
 const OPEN: &str = "pipeos-data";
@@ -35,7 +35,7 @@ const MAKING: &str = "PIPEOS-MAKING";
 const MADE: &str = "PIPEOS-DATA";
 
 /// The places for keys: two for the chip's and two for the recovery code's,
-/// so that a new one is there before the old one goes. What the chip closed
+/// so that a new one is there before the old one goes. What the chip is asked
 /// is kept in the token of the same number.
 const CHIPS: [u8; 2] = [0, 1];
 const CODES: [u8; 2] = [2, 3];
@@ -66,7 +66,7 @@ struct Token {
     #[serde(rename = "type")]
     kind: String,
     keyslots: Vec<String>,
-    closed: Closed,
+    question: Question,
 }
 
 /// The volume of the box that runs, as it was found at its start.
@@ -118,11 +118,6 @@ fn words<'a>(words: &[&'a str]) -> Vec<&'a OsStr> {
     words.iter().map(|word| OsStr::new(*word)).collect()
 }
 
-fn new_secret() -> Result<Vec<u8>, String> {
-    let half = || sealed::random().map_err(|e| e.to_string());
-    Ok([half()?, half()?].concat())
-}
-
 impl Volume {
     /// The encrypted volume this box runs on; `None` when it is not.
     pub fn running(chip: Chip, run_dir: &Path) -> Option<Self> {
@@ -159,16 +154,16 @@ impl Volume {
                 return plain;
             }
         }
-        let secret = new_secret()?;
-        // tried before anything is written: a chip that cannot give it back
-        // is no better than none
-        let closed = self.chip.close(&secret).and_then(|closed| {
-            let same = crypto::same_bytes(&self.chip.open(&closed)?, &secret);
-            same.then_some(closed)
-                .ok_or_else(|| "it gave back something else".to_string())
+        let question = Question::new()?;
+        // asked twice before anything is written: a chip that does not
+        // answer the same again is no better than none
+        let secret = self.chip.answer(&question).and_then(|secret| {
+            let same = crypto::same_bytes(&self.chip.answer(&question)?, &secret);
+            same.then_some(secret)
+                .ok_or_else(|| "it does not answer the same twice".to_string())
         });
-        match closed {
-            Ok(closed) => Ok((VolumeState::Encrypted, Some(self.make(disk, &secret, closed)?))),
+        match secret {
+            Ok(secret) => Ok((VolumeState::Encrypted, Some(self.make(disk, &secret, question)?))),
             Err(why) => {
                 eprintln!("pipeosd: the data volume is not made, for want of the security chip: {why}");
                 Ok((VolumeState::NoChip, None))
@@ -178,7 +173,8 @@ impl Volume {
 
     /// Makes the volume, with nothing in it. Cut short anywhere, it is made
     /// again from the beginning at the next start.
-    fn make(&self, disk: &Path, secret: &[u8], closed: Closed) -> Result<PathBuf, String> {
+    fn make(&self, disk: &Path, secret: &[u8], question: Question) -> Result<PathBuf, String> {
+        eprintln!("pipeosd: making the encrypted data volume");
         name_part(disk, MAKING)?;
         let mut args = words(&["luksFormat", "--batch-mode", "--type", "luks2"]);
         args.extend(words(&["--cipher", "aes-xts-plain64", "--key-size", "512"]));
@@ -186,7 +182,7 @@ impl Volume {
         args.extend(words(&["--key-slot", "0", "--key-file", "-"]));
         args.push(self.device.as_os_str());
         luks(&args, secret)?;
-        self.keep_token(CHIPS[0], closed)?;
+        self.keep_token(CHIPS[0], question)?;
         let at = self.open_with(secret)?;
         let mut args = words(&["-q", "-F", "-t", "ext4", "-L", MADE, "-E", "root_owner=0:0"]);
         args.push(at.as_os_str());
@@ -214,17 +210,33 @@ impl Volume {
         Ok(Path::new("/dev/mapper").join(OPEN))
     }
 
-    /// The secret the chip closed, opened by it.
+    /// The chip's secrets for this volume: one, or two if the box was cut
+    /// short while it was taken over. Any chip gives an answer, so whether
+    /// it is the right one shows only when it opens the volume.
+    fn secrets(&self) -> impl Iterator<Item = Result<Vec<u8>, String>> {
+        CHIPS
+            .into_iter()
+            .filter_map(|place| self.token(place).ok())
+            .map(|token| self.chip.answer(&token.question))
+    }
+
+    /// The secret that opens the volume.
     fn secret(&self) -> Result<Vec<u8>, String> {
-        let mut why = "it holds nothing that a security chip closed".to_string();
-        for place in CHIPS {
-            let Ok(token) = self.token(place) else { continue };
-            match self.chip.open(&token.closed) {
+        let mut why = "it is not for a security chip to open".to_string();
+        for secret in self.secrets() {
+            match secret.and_then(|secret| self.opens(&secret).map(|()| secret)) {
                 Ok(secret) => return Ok(secret),
                 Err(no) => why = no,
             }
         }
         Err(why)
+    }
+
+    /// Whether a key opens the volume; it is not opened.
+    fn opens(&self, key: &[u8]) -> Result<(), String> {
+        let mut args = words(&["open", "--test-passphrase", "--type", "luks2", "--key-file", "-"]);
+        args.push(self.device.as_os_str());
+        luks(&args, key).map(|_| ())
     }
 
     fn open_by_chip(&self) -> Result<PathBuf, String> {
@@ -241,12 +253,12 @@ impl Volume {
             .ok_or_else(|| "not a token of ours".into())
     }
 
-    fn keep_token(&self, place: u8, closed: Closed) -> Result<(), String> {
+    fn keep_token(&self, place: u8, question: Question) -> Result<(), String> {
         let place = place.to_string();
         let token = Token {
             kind: TOKEN.into(),
             keyslots: vec![place.clone()],
-            closed,
+            question,
         };
         let text = serde_json::to_vec(&token).map_err(|e| e.to_string())?;
         let mut args = words(&["token", "import", "--token-id", &place, "--json-file", "-"]);
@@ -351,16 +363,15 @@ impl Volume {
     /// came from.
     pub fn take_over(&self, code: &str) -> Result<(), String> {
         let _one = ONE_AT_A_TIME.lock().unwrap_or_else(PoisonError::into_inner);
-        let mut args = words(&["open", "--test-passphrase", "--type", "luks2", "--key-file", "-"]);
-        args.push(self.device.as_os_str());
-        luks(&args, code.as_bytes()).map_err(|_| "that is not the recovery code of the box this stick is from")?;
-        let secret = new_secret()?;
-        let closed = self
+        self.opens(code.as_bytes())
+            .map_err(|_| "that is not the recovery code of the box this stick is from")?;
+        let question = Question::new()?;
+        let secret = self
             .chip
-            .close(&secret)
+            .answer(&question)
             .map_err(|why| format!("this machine's security chip (TPM) does not work: {why}"))?;
         let place = self.add(CHIPS, code.as_bytes(), &secret)?;
-        self.keep_token(place, closed)?;
+        self.keep_token(place, question)?;
         self.drop_others(CHIPS, place)
     }
 }

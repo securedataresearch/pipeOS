@@ -90,7 +90,7 @@ done
 before=$(sha256sum "$t/decoy" | cut -d' ' -f1)
 # shellcheck disable=SC2016  # the command is for the shell in the machine
 id=$(vm --decoy "$t/decoy" --run 'd=$(awk "\$2 == \"/data\" { print \$1, \$3, \$4 }" /proc/mounts); echo "data: $d"
-        n=${d%% *}; n=${n#/dev/}; echo "disk: $(grep PARTUUID "/sys/class/block/${n%4}1/uevent")"
+        n=$(sed "s|.*/dev/\([a-z0-9]*\)\".*|\1|" /run/pipeos/volume); echo "disk: $(grep PARTUUID "/sys/class/block/${n%4}1/uevent")"
         echo kept > /data/written && cat /data/written
         echo "disks seen: $(ls /sys/class/block | grep -c "^sd[a-z]$")"
         echo "mounted from a disk: $(grep -c "^/dev/" /proc/mounts)"
@@ -115,7 +115,7 @@ if [ -n "$id" ] && started "$log" "$id" a \
 row "a box starts the slot of its own stick, found by the disk's ID, and runs from the read-only image with a memory layer on top" "$r"
 
 grep -q "^pipeos-data: disk $id partition 4 (/dev/[a-z0-9]*) mounted at /data" "$log" \
-    && grep -q '^data: /dev/[a-z0-9]*4 ext4 rw,' "$log" \
+    && grep -q '^data: /dev/mapper/pipeos-data ext4 rw,' "$log" \
     && grep -qi "^disk: PARTUUID=$id" "$log" && grep -q '^kept' "$log" && r=ok || r=no
 row "the data volume is mounted at /data from partition 4 of the box's own stick, and can be written" "$r"
 
@@ -622,20 +622,90 @@ if "$here/scripts/make-broken-image" --frozen "$img" "$t/frozen.squashfs" 2027.0
 else r=no; show "$t/frozen.log"; fi
 row "an update to a version that freezes is written without setting the watchdog off, and the watchdog brings the old version back" "$r"
 
-# the security chip (#439), on one stick over three starts: a value the chip
-# closed is opened by it after a restart, and not by another machine's chip.
-# Directly and not by GRUB: 3 short starts
-rm -f "$t/stick.firmware"
-# shellcheck disable=SC2016  # the command is for the shell in the machine
-chip='i=0; until su -s /bin/sh pipeos -c "pipeos hardware" | grep "^chip" | grep -v "looked at"; do i=$((i + 1)); [ $i -lt 60 ] || break; sleep 1; done'
+# the encrypted data volume (#439). A box is claimed and given a file, a key
+# and a password; its stick is read as whoever finds it would; it is started
+# in another machine, which has another security chip, and opened there with
+# the recovery code; and it is given a new code and put back in the first
+# machine. (4 starts, about 50 seconds.)
+rm -rf "$t/stick.firmware" "$t/chip-one" "$t/chip-two"
+# shellcheck disable=SC2016  # the commands are for the shell in the machine
+asks='site=https://127.0.0.1
+ask() { path=$1; shift; curl -sk -b /run/jar -c /run/jar -H "Origin: $site" "$@" "$site$path"; }
+until_page() { i=0; until ask / -L | grep -q "$1" || [ "$i" -ge 60 ]; do i=$((i + 1)); sleep 1; done; }
+code_in() { grep -o "<li>[a-z]*</li>" | sed "s/<[^>]*>//g" | tr "\n" " "; }
+say_state() { su -s /bin/sh pipeos -c "pipeos hardware; pipeos health; pipeos name" | grep "^data\|^pass\|^fail\|^desk"; }'
+said() { tr -d '\r' < "$1" | sed -n "s/^$2: //p" | tail -n 1; }
+c=''
 if stick "$img" "$t/stick" >/dev/null \
-    && vm --on "$t/stick" --chip "$t/chip-one" --run "$chip" "$img" "$t/c-close.log" >/dev/null \
-    && vm --on "$t/stick" --chip "$t/chip-one" --run "$chip" "$img" "$t/c-open.log" >/dev/null \
-    && vm --on "$t/stick" --chip "$t/chip-two" --run "$chip" "$img" "$t/c-other.log" >/dev/null \
-    && grep -aq '^chip  *TPM 2.0 made by .* bits; closed a value' "$t/c-close.log" \
-    && grep -aq '^chip  *TPM 2.0 made by .* bits; opened what it closed at an earlier start' "$t/c-open.log" \
-    && grep -aq '^chip  *it does not work: ' "$t/c-other.log"; then r=ok; else r=no; show "$t/c-close.log" "$t/c-open.log" "$t/c-other.log"; fi
-row "what the machine's security chip closed it opens after a restart, and another machine's chip does not" "$r"
+    && vm --on "$t/stick" --chip "$t/chip-one" --until-restart --run "$asks"'
+until_page "Name this box"; ask /setup/name -d name=desk >/dev/null
+echo "code: $(ask /setup/you -d "name=Sam&password=four ordinary words" | code_in)"
+ask /secrets/keep -d "name=GH_TOKEN&value=a-key-typed-in-once" -o /dev/null -w "key: %{http_code}\n"
+echo "wages for May, in the clear" > /tmp/wages; cp /tmp/wages /data/files/wages
+su -s /bin/sh pipeos -c "echo four ordinary words" >/dev/null; say_state; sync; reboot; sleep 100' "$img" "$t/e-claim.log" >/dev/null; then
+    c=$(said "$t/e-claim.log" code)
+    part4=$(locked sbin/sfdisk -d "$t/stick" | sed -n 's/^.*4 : start= *\([0-9]*\), size= *\([0-9]*\),.*$/\1 \2/p')
+    dd if="$t/stick" of="$t/data" bs=512 skip="${part4% *}" count="${part4#* }" status=none
+    # what is found, by the same search: the volume's own words, and that one
+    # thing nobody has to hide
+    there() { LC_ALL=C grep -aqF -e "$1" "$t/data"; }
+    first=$(echo "$c" | cut -d' ' -f1-3)
+    if [ "$(echo "$c" | wc -w)" = 24 ] && grep -aq '^key: 303' "$t/e-claim.log" && grep -aq '^data  *encrypted' "$t/e-claim.log" \
+        && grep -aq '^pass' "$t/e-claim.log" && there pipeos-chip && ! there 'in the clear' && ! there a-key-typed-in \
+        && ! there '"desk"' && ! there "$first" && ! there lost+found; then r=ok; else r=no; fi
+else r=no; fi
+[ "$r" = ok ] || show "$t/e-claim.log"
+row "a stick taken out of its box gives nothing to whoever reads it: no file, no key, no name and no recovery code" "$r"
+
+if [ -n "$c" ] && vm --on "$t/stick" --chip "$t/chip-two" --until-restart --run "$asks"'
+until_page "This box is locked"; say_state
+ask /volume/open --data-urlencode "code='"$(echo "$c" | awk '{ $24 = $23; print }')"'" | grep -o "That is not the recovery code"
+ask /setup | grep -o "This box is locked"
+ask /volume/open --data-urlencode "code='"$c"'" | grep -o "The box is open"; sleep 100' "$img" "$t/e-moved.log" >/dev/null \
+    && vm --on "$t/stick" --chip "$t/chip-two" --until-restart --run "$asks"'
+until_page "Sign in"; say_state; cat /data/files/wages
+ask /sign-in -d "name=Sam&password=four ordinary words" >/dev/null
+echo "code: $(ask /users/recovery-code -X POST | code_in)"; reboot; sleep 100' "$img" "$t/e-there.log" >/dev/null \
+    && vm --on "$t/stick" --chip "$t/chip-one" --run "$asks"'
+until_page "This box is locked"; say_state
+ask /volume/open --data-urlencode "code='"$c"'" | grep -o "That is not the recovery code"
+ask /volume/open --data-urlencode "code='"$(said "$t/e-there.log" code)"'" | grep -o "The box is open"' "$img" "$t/e-back.log" >/dev/null \
+    && grep -aq '^data  *locked' "$t/e-moved.log" && grep -aq '^fail: the encrypted data volume opens' "$t/e-moved.log" \
+    && grep -aq '^That is not the recovery code' "$t/e-moved.log" && grep -aq '^This box is locked' "$t/e-moved.log" \
+    && grep -aq '^The box is open' "$t/e-moved.log" \
+    && grep -aq '^data  *encrypted' "$t/e-there.log" && grep -aq '^pass' "$t/e-there.log" && grep -aq '^desk' "$t/e-there.log" \
+    && grep -aq '^wages for May' "$t/e-there.log"; then r=ok; else r=no; show "$t/e-moved.log" "$t/e-there.log" "$t/e-back.log"; fi
+row "started in another machine the box says it is locked, opens with the recovery code and no other, and from then on by itself" "$r"
+grep -aq '^data  *locked' "$t/e-back.log" && grep -aq '^That is not the recovery code' "$t/e-back.log" \
+    && grep -aq '^The box is open' "$t/e-back.log" && r=ok || { r=no; show "$t/e-back.log"; }
+row "after a new recovery code is made, the old one no longer opens the stick, and the machine it left does not either" "$r"
+
+# what is never formatted, and what is: a stick from before, with one file
+# on it, stays as it is; one in a machine without a chip is not written to;
+# and a volume whose making a power cut stopped is made again. (4 short
+# starts, about 40 seconds.)
+rm -rf "$t/chip-one"
+stick "$img" "$t/stick" >/dev/null
+part4=$(locked sbin/sfdisk -d "$t/stick" | sed -n 's/^.*4 : start= *\([0-9]*\), size= *\([0-9]*\),.*$/\1 \2/p')
+data_of() { dd if="$t/stick" bs=512 skip="${part4% *}" count="${part4#* }" status=none; }
+mkdir -p "$t/before"; echo "from before" > "$t/before/old-file"
+truncate -s 64M "$t/data.ext4"
+locked sbin/mke2fs -q -t ext4 -L PIPEOS-DATA -E root_owner=0:0 -d "$t/before" "$t/data.ext4" >/dev/null
+cp --sparse=always "$t/stick" "$t/stick-before"
+dd if="$t/data.ext4" of="$t/stick-before" bs=512 seek="${part4% *}" conv=notrunc status=none
+a=$(data_of | sha256sum)
+if vm --on "$t/stick-before" --run 'cat /data/old-file; su -s /bin/sh pipeos -c "pipeos hardware; pipeos health"' "$img" "$t/p-before.log" >/dev/null \
+    && grep -aq '^from before' "$t/p-before.log" && grep -aq '^data  *not encrypted' "$t/p-before.log" && grep -aq '^pass' "$t/p-before.log" \
+    && vm --on "$t/stick" --no-chip --run "$asks"'
+until_page "Switch on the security chip"; ask /setup/you -d "name=Eve&password=four ordinary words" | grep -o "Switch on the security chip" | head -n 1; say_state' "$img" "$t/p-none.log" >/dev/null \
+    && grep -aq '^Switch on the security chip' "$t/p-none.log" && grep -aq '^data  *not made' "$t/p-none.log" \
+    && [ "$(data_of | sha256sum)" = "$a" ]; then r=ok; else r=no; show "$t/p-before.log" "$t/p-none.log"; fi
+row "a stick with something on it from before is not formatted, and with the security chip off a new one is not touched and setup says how to switch it on" "$r"
+if vm --on "$t/stick" --until 'pipeosd: making the encrypted data volume' "$img" "$t/p-cut.log" >/dev/null \
+    && vm --on "$t/stick" --run 'su -s /bin/sh pipeos -c "pipeos hardware; pipeos health"' "$img" "$t/p-after.log" >/dev/null \
+    && grep -aq '^data  *encrypted' "$t/p-after.log" && grep -aq '^pass' "$t/p-after.log"; then r=ok; else r=no; show "$t/p-cut.log" "$t/p-after.log"; fi
+rm -f "$t/stick-before" "$t/data.ext4"
+row "a power cut while the volume is made does no harm: the next start makes it" "$r"
 
 # the working set (#520), on one stick over three starts: a job is run and
 # the box restarted; it is run again, and the power cut as soon as it ends;
@@ -669,12 +739,12 @@ truncate -s +192M "$t/stick"
 echo "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIPWS+dKEj6Ahx19VuuQVC+5zuW3kW/2PMJQwFrh9Vwn2 left-on-the-stick" > "$t/pipeos-ssh-key.pub"
 part1=$(locked sbin/sfdisk -d "$t/stick" 2>/dev/null | sed -n 's/^.*1 : start= *\([0-9]*\),.*$/\1/p')
 MTOOLS_SKIP_CHECK=1 locked usr/bin/mcopy -i "$t/stick@@$((part1 * 512))" "$t/pipeos-ssh-key.pub" ::/pipeos-ssh-key.pub || echo "the key was not put on the stick"
-if vm --on "$t/stick" --run 'echo "room: $(df -m /data | awk "NR==2 {print \$2}")"; echo "kept: $(ls /data/jobs)"; echo "ssh: $(su -s /bin/sh pipeos -c "pipeos remote" 2>&1 | head -1)"; echo "answers: $(rc-service pipeos-remote status 2>&1 | tail -1)"; sync' "$img" "$t/grow.log" >/dev/null; then
+if vm --on "$t/stick" --run 'echo "room: $(df -m /data | awk "NR==2 {print \$2}")"; echo "kept: $(ls /data/jobs)"; echo "ssh: $(su -s /bin/sh pipeos -c "pipeos remote" 2>&1 | head -1)"; echo "answers: $(rc-service pipeos-remote status 2>&1 | tail -1)"
+for service in pipeos-remote pipeos-clock pipeos-dashboard pipeosd; do rc-service "$service" stop >/dev/null 2>&1; done
+umount /data && e2fsck -fn /dev/mapper/pipeos-data >/dev/null 2>&1; echo "sound: $?"' "$img" "$t/grow.log" >/dev/null; then
     room=$(tr -d '\r' < "$t/grow.log" | sed -n 's/^room: //p') kept=$(tr -d '\r' < "$t/grow.log" | sed -n 's/^kept: //p')
-    part4=$(locked sbin/sfdisk -d "$t/stick" | sed -n 's/^.*4 : start= *\([0-9]*\), size= *\([0-9]*\),.*$/\1 \2/p')
-    dd if="$t/stick" of="$t/data" bs=512 skip="${part4% *}" count="${part4#* }" status=none 2>/dev/null || true
-    [ "${room:-0}" -gt 200 ] && [ "$kept" = first ] && locked sbin/e2fsck -fn "$t/data" >"$t/fsck.log" 2>&1 && r=ok \
-        || { r=no; echo "room $room, kept $kept"; show "$t/fsck.log"; }
+    [ "${room:-0}" -gt 190 ] && [ "$kept" = first ] && grep -aq '^sound: 0' "$t/grow.log" && r=ok \
+        || { r=no; echo "room $room, kept $kept"; grep -a '^sound' "$t/grow.log" || true; }
 else r=no; fi
 [ "$r" = ok ] || show "$t/grow.log"
 s=no
