@@ -21,11 +21,16 @@
 //! bin/              the dashboard's alone: what people deleted
 //! ```
 //!
+//! What one job keeps of this has a largest size ([`room_of`]): its folder,
+//! and what it left in `results/`. The box measures that before a run, during
+//! it and after it, and stops a job that is over. It deletes nothing.
+//!
 //! The user number of a job is the owner of its `files`. There is no second
 //! record of it that could disagree. The rules for what a job may be are
 //! #386's; this is only how one is kept apart from everything else.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::borrow::Cow;
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::fs::{self, DirBuilder, File, OpenOptions};
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt, chown};
@@ -48,13 +53,30 @@ const MOST_JOBS: usize = 50;
 /// How many of its last runs a job is shown with.
 const RUNS_SHOWN: usize = 5;
 
-/// The largest file a job can write, in bytes. How much it writes in all
-/// has no limit yet.
+/// The largest file a job can write, in bytes. How much it keeps in all is
+/// held by [`room_of`].
 const LARGEST_FILE: u64 = 64 * 1024 * 1024;
 
 /// And on a box with build tools: a program built for testing, with what a
 /// debugger reads, is larger than that (pipeOS's own are 57 MB, 2026-12-23).
 const LARGEST_BUILT_FILE: u64 = 1024 * 1024 * 1024;
+
+/// The most one job keeps on the data volume, over all its runs, when it is
+/// not told otherwise; and what a role of the box's own keeps, which checks
+/// out repositories and builds them (one checkout of pipeOS with one build
+/// was 1.7 GB, 2026-12-24).
+const ROOM: u64 = 2 * 1024 * 1024 * 1024;
+const ROLE_ROOM: u64 = 20 * 1024 * 1024 * 1024;
+
+/// What a job keeps is measured again this long after the last time, or
+/// later: a measurement that took long is waited after for this many times as
+/// long, so that measuring is never more than a hundredth of the time.
+const MEASURE_EVERY: Duration = Duration::from_secs(2);
+const MEASURE_SHARE: u32 = 100;
+
+/// How long a job that is kept running, and keeps too much, is left before it
+/// is tried again.
+const FULL_PAUSE: Duration = Duration::from_secs(10 * 60);
 
 /// How many processes a job has at once.
 const MOST_PROCESSES: u32 = 512;
@@ -98,6 +120,9 @@ struct Plan {
     role: Option<String>,
     /// For a role's job: what the box is called, which is its address.
     box_name: Option<String>,
+    /// The most it keeps, in bytes, if it is told otherwise than [`room_of`]
+    /// would have it.
+    room: Option<u64>,
 }
 
 /// How long after it last started a job that is kept running is started
@@ -466,6 +491,7 @@ pub fn remove(data: &Path, name: &str, working: &Working) -> Result<(), String> 
         results::remove(&results::folder(data).join("meta").join(name))
     };
     remove().map_err(|e| format!("the job {name} was not removed: {e}"))?;
+    FULL.lock().unwrap_or_else(PoisonError::into_inner).remove(&folder);
     working.forget_history(name);
     Ok(())
 }
@@ -636,17 +662,24 @@ fn at(moment: u64, zone: Option<&when::Zone>) -> String {
 /// Why a run did not work, for somebody in an office: no numbers a script
 /// ended with, and nothing the system said. What was written down stays in
 /// the history as it was.
-fn in_plain_words(problem: Option<&str>, code: Option<i32>) -> Option<&'static str> {
+fn in_plain_words(problem: Option<&str>, code: Option<i32>) -> Option<Cow<'static, str>> {
     let Some(why) = problem else {
         return match code {
             Some(0) => None,
-            Some(_) => Some("the script reported that it failed"),
-            None => Some("it was stopped before it finished"),
+            Some(_) => Some("the script reported that it failed".into()),
+            None => Some("it was stopped before it finished".into()),
         };
     };
+    // what `room_left` says
+    if let Some((_, size)) = why.split_once(" keeps more than ") {
+        return Some(
+            format!("it keeps more than {size} on the box, the most it may, so the box stopped it and deleted nothing")
+                .into(),
+        );
+    }
     // what `run` and `results::gather` say
     let of_results = why.starts_with("what it left ");
-    Some(if why.contains(" was stopped after ") {
+    let said = if why.contains(" was stopped after ") {
         "it took too long, so the box stopped it"
     } else if why.starts_with("it left a file with a name") {
         "it left a file with a name this box does not take"
@@ -658,9 +691,12 @@ fn in_plain_words(problem: Option<&str>, code: Option<i32>) -> Option<&'static s
         "too many of its results are waiting for approval"
     } else if of_results {
         "the box could not keep what it left"
+    } else if why.starts_with("what it keeps cannot be measured") {
+        "the box could not measure what it keeps"
     } else {
         "something went wrong on the box"
-    })
+    };
+    Some(said.into())
 }
 
 /// What a run did on the network, short enough for the list of jobs:
@@ -731,7 +767,9 @@ pub fn due(data: &Path, now: u64) -> Result<(Vec<String>, Vec<String>), String> 
         let plan = plan_of(&folder);
         if plan.kept {
             let running = RUNNING.lock().unwrap_or_else(PoisonError::into_inner).contains(&folder);
-            if !running && last_started(&folder).is_none_or(|started| started + KEPT_PAUSE <= now) {
+            let full = FULL.lock().unwrap_or_else(PoisonError::into_inner);
+            let full = full.get(&folder).is_some_and(|since| since.elapsed() < FULL_PAUSE);
+            if !running && !full && last_started(&folder).is_none_or(|started| started + KEPT_PAUSE <= now) {
                 due.push(name);
             }
             continue;
@@ -881,6 +919,80 @@ fn write_started(folder: &Path) -> io::Result<u64> {
     Ok(now)
 }
 
+/// The most a job keeps: what its plan says, or else what its kind does. The
+/// coordinator of a team builds nothing, and has no more than any job.
+fn room_of(plan: &Plan) -> u64 {
+    let coordinator = cluster::Role::Coordinator.name();
+    plan.room.unwrap_or(match plan.role.as_deref() {
+        Some(role) if role != coordinator => ROLE_ROOM,
+        _ => ROOM,
+    })
+}
+
+/// A size in whole gigabytes, or whole megabytes if it is not one.
+fn size(bytes: u64) -> String {
+    const MB: u64 = 1024 * 1024;
+    if bytes >= 1024 * MB {
+        format!("{} GB", bytes / (1024 * MB))
+    } else {
+        format!("{} MB", bytes / MB)
+    }
+}
+
+/// What a job keeps on the data volume, as the room it takes there: its
+/// folder, and what it left that waits or is published. No link is followed,
+/// and a file with two names is counted once.
+fn keeps(data: &Path, name: &str) -> io::Result<u64> {
+    // gone, or no longer a folder, since it was listed: the job is at work
+    let gone = |e: &io::Error| matches!(e.kind(), io::ErrorKind::NotFound | io::ErrorKind::NotADirectory);
+    let results = results::folder(data);
+    let mut to_see = vec![data.join("jobs").join(name)];
+    to_see.extend(["held", "published", "meta"].map(|side| results.join(side).join(name)));
+    let (mut bytes, mut linked) = (0u64, HashSet::new());
+    while let Some(folder) = to_see.pop() {
+        let entries = match fs::read_dir(&folder) {
+            Err(e) if gone(&e) => continue,
+            entries => entries?,
+        };
+        for entry in entries {
+            let entry = entry?;
+            let found = match entry.metadata() {
+                Err(e) if gone(&e) => continue,
+                found => found?,
+            };
+            if found.is_dir() {
+                to_see.push(entry.path());
+            } else if found.nlink() > 1 && !linked.insert((found.dev(), found.ino())) {
+                continue;
+            }
+            bytes = bytes.saturating_add(found.blocks().saturating_mul(512));
+        }
+    }
+    Ok(bytes)
+}
+
+/// Whether a job keeps no more than it may, or why it is not to go on. What
+/// cannot be measured is not taken to be little.
+fn room_left(data: &Path, name: &str, room: u64) -> Result<(), String> {
+    match keeps(data, name) {
+        Ok(bytes) if bytes <= room => Ok(()),
+        Ok(_) => Err(format!("the job {name} keeps more than {}", size(room))),
+        Err(e) => Err(format!("what it keeps cannot be measured: {e}")),
+    }
+}
+
+/// The jobs that were last found to keep too much, and when.
+static FULL: Mutex<BTreeMap<PathBuf, Instant>> = Mutex::new(BTreeMap::new());
+
+fn found_full(folder: &Path, full: bool) {
+    let mut found = FULL.lock().unwrap_or_else(PoisonError::into_inner);
+    if full {
+        found.insert(folder.into(), Instant::now());
+    } else {
+        found.remove(folder);
+    }
+}
+
 /// Runs a job as its own user, and waits for it. Whatever it started and
 /// left running is stopped with it.
 pub fn run(
@@ -901,6 +1013,26 @@ pub fn run(
     let user = user_of(&folder)?;
     let plan = plan_of(&folder);
     let limit = if plan.kept { door::KEPT_LIMIT } else { limit };
+    // before anything of the last run is emptied: a job that keeps too much
+    // is not started, and all it wrote stays as it is
+    let room = room_of(&plan);
+    let has_room = room_left(data, name, room);
+    found_full(&folder, has_room.is_err());
+    if let Err(why) = has_room {
+        let started = write_started(&folder).map_err(|e| format!("the job {name} was not started: {e}"))?;
+        let line = Kept {
+            code: None,
+            network: EgressSummary::default(),
+            problem: Some(why.clone()),
+            seconds: 0,
+            started,
+        };
+        let line = serde_json::to_string(&line).unwrap_or_default();
+        if let Err(why) = running.ended(working, name, &line) {
+            eprintln!("pipeosd: {why}");
+        }
+        return Err(why);
+    }
     let mut output = OpenOptions::new()
         .read(true)
         .write(true)
@@ -994,16 +1126,33 @@ pub fn run(
         Err(e) => return Err(format!("the job {name} did not start: {e}")),
     };
     let began = Instant::now();
-    let ended = loop {
+    let mut measure_at = began + MEASURE_EVERY;
+    let mut ended = loop {
         match child.try_wait() {
             Ok(Some(status)) => break Ok(status),
-            Ok(None) if began.elapsed() < limit => thread::sleep(Duration::from_millis(50)),
+            Ok(None) if began.elapsed() < limit => {
+                let now = Instant::now();
+                if now >= measure_at {
+                    if let Err(why) = room_left(data, name, room) {
+                        break Err(why);
+                    }
+                    measure_at = Instant::now() + MEASURE_EVERY.max(now.elapsed() * MEASURE_SHARE);
+                }
+                thread::sleep(Duration::from_millis(50));
+            }
             Ok(None) => break Err(format!("the job {name} was stopped after {} seconds", limit.as_secs())),
             Err(e) => break Err(format!("the job {name} could not be waited for: {e}")),
         }
     };
     let swept = stop_all_of(user);
     let egress_summary = proxy.finish();
+    // once more, now that it writes nothing: one that was quick, or wrote
+    // much at the end, has failed too
+    let has_room = room_left(data, name, room);
+    found_full(&folder, has_room.is_err());
+    if let Err(why) = has_room {
+        ended = ended.and(Err(why));
+    }
     let code = ended.as_ref().ok().and_then(ExitStatus::code);
     // only once nothing of the job's is left running to change it
     let gathered = match (&swept, code) {
@@ -1224,7 +1373,7 @@ mod tests {
                 Some("too many of its results are waiting for approval"),
             ),
         ] {
-            assert_eq!(in_plain_words(problem, code), said, "{problem:?} {code:?}");
+            assert_eq!(in_plain_words(problem, code).as_deref(), said, "{problem:?} {code:?}");
         }
     }
 
@@ -1249,6 +1398,45 @@ mod tests {
         assert_eq!(seen(), (1, None));
         drop(run);
         fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_job_has_room_by_its_kind_unless_it_is_told_otherwise() {
+        let of = |role: Option<&str>, room| {
+            room_of(&Plan {
+                role: role.map(Into::into),
+                room,
+                ..Plan::default()
+            })
+        };
+        assert_eq!(of(None, None), ROOM);
+        assert_eq!(of(Some("coordinator"), None), ROOM);
+        assert_eq!(of(Some("builder"), None), ROLE_ROOM);
+        assert_eq!(of(Some(crate::resident::JOB), None), ROLE_ROOM);
+        assert_eq!(of(Some("builder"), Some(5)), 5);
+        assert_eq!(size(ROOM), "2 GB");
+    }
+
+    #[test]
+    fn what_a_job_keeps_counts_a_file_once_and_follows_no_link() {
+        let data = std::env::temp_dir().join(format!("pipeosd-keeps-{}", std::process::id()));
+        let files = data.join("jobs/report/files");
+        let held = data.join("results/held/report/1");
+        fs::create_dir_all(&files).unwrap();
+        fs::create_dir_all(&held).unwrap();
+        fs::create_dir_all(data.join("other")).unwrap();
+        fs::write(data.join("other/big"), vec![1; 4 << 20]).unwrap();
+        fs::write(files.join("one"), vec![1; 1 << 20]).unwrap();
+        fs::write(held.join("two"), vec![1; 1 << 20]).unwrap();
+        fs::hard_link(files.join("one"), files.join("again")).unwrap();
+        std::os::unix::fs::symlink(data.join("other"), files.join("link")).unwrap();
+        let bytes = keeps(&data, "report").unwrap();
+        assert!((2 << 20..3 << 20).contains(&bytes), "{bytes}");
+        assert!(room_left(&data, "report", 3 << 20).is_ok());
+        let why = room_left(&data, "report", 1 << 20).unwrap_err();
+        let said = in_plain_words(Some(&why), None).unwrap();
+        assert!(said.starts_with("it keeps more than 1 MB on the box"), "{said}");
+        fs::remove_dir_all(&data).unwrap();
     }
 
     #[test]
