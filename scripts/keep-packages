@@ -1,0 +1,29 @@
+#!/bin/sh
+# Put the locked packages a release was built from into one file, which is
+# published with the release (docs/releases.md, "What is kept for each
+# release"). Alpine removes a package when it publishes a newer one;
+# scripts/fetch-packages then takes it from here.
+#
+#   scripts/keep-packages OUT
+#
+# OUT is what scripts/build-release has built. Writes
+# OUT/pipeos-packages-<version>.tar: the image's packages and the build
+# tools', each checked again against the lock of the tagged commit.
+set -eu
+[ $# -eq 1 ] || { echo "usage: scripts/keep-packages OUT" >&2; exit 2; }
+out=$(cd "$1" && pwd)
+no() { rm -f "$out/pipeos-packages"*; echo "keep-packages: refused: $*" >&2; exit 1; }
+version=$(cat "$out/VERSION")
+kept=$out/pipeos-packages-$version.tar
+"$out/source/scripts/fetch-packages" "$out/source/image/packages.lock" "$out/packages" >/dev/null || no "the image's packages are not whole"
+"$out/source/scripts/fetch-packages" "$out/source/image/tools.lock" "$out/tool-packages" >/dev/null || no "the build tools' packages are not whole"
+# a package both name is the same file
+t=$(mktemp -d "$out/keep.XXXXXX")
+trap 'rm -rf "$t"' EXIT
+ln -f "$out"/packages/*.apk "$out"/tool-packages/*.apk "$t/" 2>/dev/null || cp "$out"/packages/*.apk "$out"/tool-packages/*.apk "$t/"
+if [ -f "$out/source/image/apk-tools" ]; then
+    "$out/source/scripts/fetch-packages" "$out/source/image/apk-tools" "$out/keep-tool" >/dev/null || no "the package tool is not there"
+    mv "$out"/keep-tool/*.apk "$t/"; rm -rf "$out/keep-tool"
+fi
+( cd "$t" && tar --owner=0 --group=0 --sort=name -cf "$kept" -- *.apk ) || no "the file was not written"
+echo "keep-packages: $(tar -tf "$kept" | wc -l) packages in $(basename "$kept")"

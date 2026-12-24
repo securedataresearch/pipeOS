@@ -1,5 +1,5 @@
 #!/bin/sh
-# inputs: Cargo.toml Cargo.lock crates/ vendor/ rust-toolchain.toml rustfmt.toml .cargo/ image/ scripts/ .gitignore LICENSE NOTICE
+# inputs: .github/workflows/release-next.yml Cargo.toml Cargo.lock crates/ vendor/ rust-toolchain.toml rustfmt.toml .cargo/ image/ scripts/ .gitignore LICENSE NOTICE
 #
 # A release is built from its tag and from nothing else, and carries the
 # tag's version number. (#380: "A release cannot be published from a branch
@@ -54,6 +54,8 @@ unset PIPEOS_PACKAGE_CACHE
 grep -v '^#' image/tools.lock | while read -r sum url; do echo "$sum  file://$t/tools/${url##*/}"; done > "$t/repo/image/tools.lock"
 # and what is new, without which there is no release
 for v in 2027.03 2027.04; do mkdir -p "$t/repo/changes"; echo "What is new in it." > "$t/repo/changes/$v"; done
+echo "the package tool" > "$t/tools/apk-tools-static-1.0-r0.apk"
+echo "$(sha256sum "$t/tools/apk-tools-static-1.0-r0.apk" | cut -d' ' -f1)  file://$t/tools/apk-tools-static-1.0-r0.apk" > "$t/repo/image/apk-tools"
 g() { git -C "$t/repo" -c user.name=check -c user.email=check@invalid -c init.defaultBranch=next "$@"; }
 g init -q
 g checkout -q -b next 2>/dev/null || true
@@ -99,6 +101,41 @@ row "the packages it holds are the ones the tagged commit's lock names" "$r"
 echo "changed after it was locked" >> "$t/mirror/two-2.0-r0.apk"
 refused changed v2027.03 "two-2.0-r0.apk has checksum" && [ ! -e "$t/changed/packages/two-2.0-r0.apk" ] && r=ok || r=no
 row "a package that changed after it was locked is refused" "$r"
+
+# Alpine removes a version when it publishes a newer one: the build then
+# takes what was kept with the release (#381). What follows the packages is
+# the same build as above
+scripts/keep-packages "$t/out" >"$t/keep.log" 2>&1 && [ "$(tar -tf "$t/out/pipeos-packages-2027.03.tar" | grep -c '^\(one\|two\)-')" = 2 ] && r=ok || { r=no; cat "$t/keep.log"; }
+rm "$t"/mirror/*.apk
+PIPEOS_KEPT_PACKAGES="file://$t/no-such.tar file://$t/out/pipeos-packages-2027.03.tar" \
+    scripts/fetch-packages "$t/out/source/image/packages.lock" "$t/again" >"$t/again.log" 2>&1 \
+    && diff -r "$t/out/packages" "$t/again" >/dev/null && [ ! -e "$t/again.kept" ] || { r=no; cat "$t/again.log"; }
+row "a tag whose packages are gone from Alpine's mirrors still builds: they are taken from what was kept with the release, and checked the same" "$r"
+
+# the source of every package in the image is published with the release, and
+# without one there is no release (#381). A package here says what it was
+# built from as Alpine's do, and the recipe names a patch of its own and a file
+# that is kept elsewhere
+commit=$(printf '%040d' 1)
+mkdir -p "$t/recipes/$commit/main/one" "$t/distfiles" "$t/built"
+printf 'pkgname = one-libs\norigin = one\npkgver = 1.0-r0\ncommit = %s\n' "$commit" > "$t/built/.PKGINFO"
+tar -czf "$t/built/one-libs-1.0-r0.apk" -C "$t/built" .PKGINFO
+echo "the source" > "$t/distfiles/one-1.0.tar.gz"
+echo "a patch" > "$t/recipes/$commit/main/one/fix.patch"
+{
+    printf 'pkgname=one\nsource="https://example.invalid/one-1.0.tar.gz\n\tfix.patch"\nsha512sums="\n'
+    ( cd "$t/distfiles" && sha512sum one-1.0.tar.gz ); ( cd "$t/recipes/$commit/main/one" && sha512sum fix.patch )
+    echo '"'
+} > "$t/recipes/$commit/main/one/APKBUILD"
+sources() { PIPEOS_APORTS=$t/recipes PIPEOS_DISTFILES=file://$t/distfiles scripts/fetch-sources "$t/built" "$t/$1" "$t/$1-files" >"$t/$1.log" 2>&1; }
+sources whole && cmp -s "$t/whole/one-1.0-r0/one-1.0.tar.gz" "$t/distfiles/one-1.0.tar.gz" && [ "$(tar -tf "$t/whole-files-1.tar" | grep -c '^one-1.0-r0/\(APKBUILD\|fix.patch\|one-1.0.tar.gz\)$')" = 3 ] && r=ok || { r=no; cat "$t/whole.log"; }
+echo "changed" >> "$t/distfiles/one-1.0.tar.gz"
+! sources differs && grep -q 'one-1.0.tar.gz of one is not the one' "$t/differs.log" || { r=no; cat "$t/differs.log"; }
+rm "$t/distfiles/one-1.0.tar.gz"
+! sources lacks && grep -q 'one-1.0.tar.gz of one is missing' "$t/lacks.log" || { r=no; cat "$t/lacks.log"; }
+# and the workflow fetches them before it publishes
+[ "$(grep -n 'scripts/fetch-sources' .github/workflows/release-next.yml | cut -d: -f1)" -lt "$(grep -n -e '--verify-tag' .github/workflows/release-next.yml | cut -d: -f1)" ] || r=no
+row "a release that lacks the source of a package in its image is not published" "$r"
 
 # the real lock, as far as it can be judged without the network
 lines=$(grep -v '^#' image/packages.lock)

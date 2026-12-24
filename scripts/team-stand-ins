@@ -2,7 +2,7 @@
 # What is not ours, for the checks of a team of boxes (#578): pipe's board is
 # a folder, Claude Code is a script that answers as the assistant would, and
 # GitHub is a folder of repositories with a file for each pull request. Read
-# with `.` by scripts/check-team and scripts/check-cluster, which have set $s
+# with `.` by scripts/check-team and scripts/check-cluster-work, which have set $s
 # to a folder every user can reach, and have `within`. A role's job finds
 # them by their names in its own bin, before the system's, and a sleep
 # there too.

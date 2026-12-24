@@ -1,0 +1,109 @@
+# shellcheck shell=sh disable=SC2034  # what is set here is used by the checks
+# Several boxes on one network, for the checks of a cluster (scripts/check-cluster,
+# scripts/check-cluster-work and scripts/check-cluster-back), which read this
+# file once they are root in a network of their own. $t is where a box's
+# files are, and $bin where the programs are.
+# the boxes' data, where the user of a job can reach it whatever TMPDIR says
+d=$(mktemp -d /tmp/check-cluster.XXXXXX)
+chmod 0755 "$d"
+
+n=0; fail=0
+row() { n=$((n + 1)); if [ "$2" = ok ]; then echo "PASS $n $1"; else echo "FAIL $n $1"; fail=1; fi; }
+programs=''
+# shellcheck disable=SC2329  # run by the trap
+finish() {
+    for p in $programs; do kill -KILL "$p" 2>/dev/null || true; done
+    rm -rf "$d"
+    [ "$fail" = 0 ] || tail -n 12 "$t"/box?/daemon.log "$t"/box?/web.log
+}
+trap finish EXIT
+ip link add switch type bridge; ip link set switch up; ip addr add 10.9.0.1/24 dev switch
+
+# box N: its own network, 10.9.0.1N, and its own data
+in_box() { number=$1; shift; eval "holder=\$holder$number"; nsenter -t "$holder" -n "$@"; }
+plug() { ip link set "cable$1" up; }
+unplug() { ip link set "cable$1" down; }
+make_box() {
+    unshare -n sleep 3600 & eval "holder$1=$!"; programs="$programs $!"
+    until [ "$(readlink "/proc/$!/ns/net")" != "$(readlink /proc/$$/ns/net)" ]; do sleep 0.05; done
+    ip link add "cable$1" type veth peer name port netns "$!"
+    ip link set "cable$1" master switch
+    in_box "$1" ip link set lo up; in_box "$1" ip link set port up
+    in_box "$1" ip addr add "10.9.0.1$1/24" dev port
+    mkdir -p "$t/box$1" "$d/box$1"
+    ln -s "$d/box$1" "$t/box$1/data"
+    echo "/dev/sda4 $d/box$1 ext4 rw 0 0" > "$t/box$1/mounts"
+}
+switch_on() {
+    b=$t/box$1
+    rm -f "$b/door.sock"
+    eval "holder=\$holder$1"
+    # in the box's own network, as its jobs then are: each has its own ports
+    # shellcheck disable=SC2086  # nothing, or two options and their values
+    PATH="$t/bin:$PATH" nsenter -t "$holder" -n "$t/pipeosd-2027.03" --allow-uid "$(id -u)" --manage-uid 802 --socket "$b/door.sock" --sys-root "$t/sys" \
+        --data-volume "$d/box$1" --mounts "$b/mounts" --release-keys "$PWD/image/trial-keys" ${drive_options:-} 2>>"$b/daemon.log" &
+    eval "daemon$1=$!"; programs="$programs $!"
+    until [ -S "$b/door.sock" ]; do sleep 0.05; done
+    nsenter -t "$holder" -n "$bin/pipeos" --socket "$b/door.sock" dashboard 2>>"$b/web.log" &
+    eval "web$1=$!"; programs="$programs $!"
+    plug "$1"
+}
+# as when the power goes: the cable is dead first, so nobody is told
+switch_off() { unplug "$1"; eval "kill -KILL \$web$1 \$daemon$1"; eval "wait \$web$1 \$daemon$1" 2>/dev/null || true; }
+
+# get N PATH [options]: the page from box N, as the person whose cookies are in $t/jar
+get() {
+    number=$1 path=$2; shift 2
+    curl -sk --max-time 10 -b "$t/jar$number" -c "$t/jar$number" -o "$t/page" -w '%{http_code}' -H "Origin: https://10.9.0.1$number" "$@" "https://10.9.0.1$number$path" || true
+}
+# within SECONDS COMMAND: until it is so
+within() {
+    last=$(($(date +%s) + $1)); shift
+    until "$@"; do [ "$(date +%s)" -lt "$last" ] || return 1; sleep 0.3; done
+}
+# who answers for pipeos.local, as somebody on the switch hears it
+holders() {
+    python3 -I - "$@" <<'PY'
+import socket, struct, sys, time
+s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+s.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_IF, socket.inet_aton("10.9.0.1"))
+s.sendto(struct.pack("!6H", 7, 0, 1, 0, 0, 0) + b"\6pipeos\5local\0" + struct.pack("!HH", 1, 1), ("224.0.0.251", 5353))
+found, end = set(), time.monotonic() + 0.7
+while (left := end - time.monotonic()) > 0:
+    s.settimeout(left)
+    try: found.add(s.recvfrom(9000)[1][0])
+    except TimeoutError: break
+print(*sorted(found))
+PY
+}
+held_by() { [ "$(holders)" = "$1" ]; }
+page_has() { number=$1 path=$2 what=$3 many=$4; get "$number" "$path" >/dev/null; [ "$(grep -o "$what" "$t/page" | wc -l)" = "$many" ]; }
+list() { python3 -I -c 'import json,sys; print(json.dumps(json.load(open(sys.argv[1]))["content"]["members"], sort_keys=True))' "$t/box$1/data/state/cluster" 2>/dev/null; }
+same_lists() { for number in "$@"; do [ "$(list "$number")" = "$(list "$1")" ] || return 1; done; }
+
+# they joined in the order of their ids, which differs each time
+joined_as() { for number in 2 3 4; do if grep -q "\"box-$1\"" "$t/box$number/data/state/name"; then echo "$number"; fi; done; }
+# the person every box is told of below
+sign_in() { get "$1" /sign-in -X POST -d 'name=Sam&password=four+ordinary+words' >/dev/null; }
+job_on() { number=$1; shift; "$bin/pipeos" --socket "$t/box$number/door.sock" "$@" >>"$t/jobs-made" 2>&1; }
+id_of() { python3 -I -c 'import json,sys; m=json.load(open(sys.argv[1]))["content"]["members"]; print(next(i for i in m if m[i]["name"]==sys.argv[2]))' "$t/box1/data/state/cluster" "$1"; }
+
+# a_cluster N: the boxes 1 to N, switched on and accepted by the first, with
+# Sam an Owner on every one and signed in there. How that goes is what
+# scripts/check-cluster is about; here it is the beginning.
+a_cluster() {
+    boxes=$(seq 1 "$1")
+    for number in $boxes; do make_box "$number"; switch_on "$number"; done
+    within 30 held_by 10.9.0.11 || echo "no box answers to the name"
+    get 1 /setup/name -X POST -d name=desk >/dev/null
+    get 1 /setup/you -X POST -d 'name=Sam&password=four+ordinary+words' >/dev/null
+    within 40 page_has 1 / 'type="checkbox"' $(($1 - 1)) || echo "the first box does not see the others"
+    ids=$(grep -o 'name="[0-9a-f]\{32\}"' "$t/page" | sed 's/name="\(.*\)"/\1=on/' | tr '\n' '&')
+    get 1 /cluster/accept -X POST -d "${ids%&}" >/dev/null
+    # shellcheck disable=SC2086  # one word for each box
+    within 30 same_lists $boxes && within 30 page_has 1 /cluster 'Working\|Here' "$1" || echo "the boxes are not one cluster"
+    second=$(joined_as 2) third=$(joined_as 3) fourth=$(joined_as 4)
+    get 1 /users/copy -X POST -d 'name=Sam&every=on' >/dev/null
+    for number in $boxes; do sign_in "$number"; done
+    printf '#!/bin/sh\n' > "$t/tidy"
+}
