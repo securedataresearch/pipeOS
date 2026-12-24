@@ -7,13 +7,16 @@ use door::{Request, Response, When};
 
 use super::{Done, ask, ask_within, unexpected};
 
-/// Gives the job the script in `file`.
-pub fn set(socket: &Path, job: String, file: &str) -> Done {
+/// Gives the job the script in `file`. With `new` there must be no job of
+/// that name yet, as for the dashboard's "New job".
+pub fn set(socket: &Path, job: &str, file: &str, new: bool) -> Done {
     let script = std::fs::read_to_string(file).map_err(|e| {
         eprintln!("pipeos: {file} cannot be read: {e}");
         ExitCode::FAILURE
     })?;
-    match ask(socket, &Request::SetJob { job, script })? {
+    door::check_script(&script).map_err(|reason| unexpected(Response::Refused { reason }))?;
+    let job = door::job_name(job);
+    match ask(socket, &Request::SetJob { job, script, new })? {
         Response::JobSaved { job } => {
             println!("{job}: saved");
             Ok(ExitCode::SUCCESS)
@@ -52,22 +55,20 @@ pub fn when(words: &[String]) -> Result<Option<When>, String> {
             .and_then(|at| u8::try_from(at).ok())
     };
     let days: Option<Vec<u8>> = days.split(',').map(number).collect();
-    let time = time
-        .split_once(':')
-        .and_then(|(hour, minute)| Some((hour.parse().ok()?, minute.parse().ok()?)));
-    let (Some(days), Some((hour, minute))) = (days, time) else {
+    let (Some(days), Some((hour, minute))) = (days, door::job_time(time)) else {
         return Err(usage.into());
     };
     Ok(Some(When {
         days,
         hour,
         minute,
-        zone: zone.clone(),
+        zone: zone.trim().into(),
     }))
 }
 
 /// Has a job run by itself at these times, or never.
-pub fn schedule(socket: &Path, job: String, when: Option<When>) -> Done {
+pub fn schedule(socket: &Path, job: &str, when: Option<When>) -> Done {
+    let job = door::job_name(job);
     ask(socket, &Request::SetSchedule { job, when }).and_then(saved)
 }
 

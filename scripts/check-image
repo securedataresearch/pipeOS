@@ -1,12 +1,13 @@
 #!/bin/sh
-# inputs: @image
+# inputs: @image docs/core.md
 # (Not crates/: a change to the programs alone is not run through this
 # check until it is merged, when every check runs. scripts/ci.sh.)
 #
 # The system image is the locked packages, our two programs, our start-up
 # image and nothing else; and building it twice gives the same file. (#380:
 # "The image contains only files that are in the tagged commit"; "Every
-# input to the build is pinned to a version and checked".)
+# input to the build is pinned to a version and checked".) And every tool of
+# the toolbox starts in it (image/toolbox, #440).
 #
 # This builds the real image, from the real lock, on a scratch repository.
 # The packages are downloaded once and kept in PIPEOS_PACKAGE_CACHE (default
@@ -144,6 +145,38 @@ if sign "$ed" "$ml" && [ -s "$img.sig" ] && ! sign "$ed" "$ed" && [ ! -e "$img.s
 rm -f "$img.sig" "$a"/pipeos-installer-*
 row "it carries both release keys: signed with their secrets it checks against them, and with another secret it does not" "$r"
 rm -rf "$t/signed.img" "$t/signed.img.sig" "$t/k"
+
+# the toolbox (#440): every tool image/toolbox names is run inside the image,
+# and they are the tools of the table in docs/core.md. A command that only
+# busybox answers is a missing tool: busybox stands in for grep, sed and
+# others when the real one is not there. No network, and nothing of this
+# machine but /dev.
+grep -v '^[[:space:]]*#' image/toolbox | grep -v '^[[:space:]]*$' > "$t/toolbox"
+awk '{ print $1 }' "$t/toolbox" | sort > "$t/tried"
+awk -F'|' '/^\*\*The toolbox\.\*\*/ { on = 1 } /^\*\*Tool bundles\.\*\*/ { on = 0 } on && /^\|/ { print $3 }' docs/core.md \
+    | grep -o '`[^`]*`' | tr -d '`' | sort > "$t/listed"
+differ=$(comm -3 "$t/listed" "$t/tried" | tr -d '\t')
+unsq -q -n -d "$t/root" "$img" >/dev/null 2>&1 || true
+# shellcheck disable=SC2016  # the two scripts are for the inner shells
+ran=$(scripts/as-root "$t" unshare --mount --net --pid --fork --kill-child sh -c '
+    mount --rbind /dev "$1/dev" && mount -t proc proc "$1/proc" || exit 1
+    exec env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin HOME=/tmp TERM=dumb chroot "$1" /bin/sh -c "$2"' sh "$t/root" '
+    while read -r name tool arguments; do
+        if at=$(command -v "$tool") && [ "$(readlink -f "$at")" != /bin/busybox ]; then
+            timeout 30 "$tool" $arguments </dev/null >/dev/null 2>&1 || echo "$tool does not start"
+        else
+            echo "$tool is missing"
+        fi
+    done
+    echo all tried' < "$t/toolbox" 2>&1) || true
+if [ -s "$t/listed" ] && [ -z "$differ" ] && [ "$ran" = "all tried" ]; then r=ok; else
+    r=no
+    echo "$ran" | grep -v -x 'all tried' || true
+    for name in $differ; do echo "$name is in only one of image/toolbox and the table in docs/core.md"; done
+fi
+row "every tool of the toolbox starts in it, and image/toolbox names the same tools as the table in docs/core.md" "$r"
+chmod -R u+rwX "$t/root" 2>/dev/null || true
+rm -rf "$t/root"
 
 # the image's size, printed so that a change shows. A slot is 3072 MB; the
 # bound is far below that, so that growth is noticed long before it matters.

@@ -218,6 +218,37 @@ echo "$a" | grep -q 'It has not run yet' && echo "$b" | grep -q "${started}Worke
     && r=ok || { r=no; for said in "$a" "$b" "$c" "$d"; do echo "$said" | grep -o '<b>Started[^/]*</b><small>[^<]*' || true; done; }
 row "Each job shows its recent runs with start, duration and result" "$r"
 
+# ---- a job that waits for a secret (#386, #412): two runs by its schedule
+# with no GitHub key on the box, and Home says it in one row all along
+web sam /jobs/save -d new=yes -d job=payroll --data-urlencode 'script=#!/bin/sh
+echo "ran:$GH_TOKEN" >> ran' -d day0=on -d day1=on -d day2=on -d day3=on -d day4=on -d day5=on -d day6=on \
+    -d time="$(date -u -d '1 hour ago' +%H:%M)" -d zone=UTC >/dev/null
+web sam /jobs/kept -d job=payroll -d GH_TOKEN=on >/dev/null
+told() { web "$1" / | grep -o 'The job [a-z]* waits for a key' | tr '\n' '|'; }
+ran=$t/data/jobs/payroll/files/ran
+# as if the box had been off at its time: it is caught up with, by the schedule
+missed() {
+    rm -f "$t/data/jobs/payroll/last-started"
+    sed -i 's/"since":[0-9]*/"since":0/' "$t/data/jobs/payroll/plan"
+    i=0
+    until [ "$(cat "$ran" 2>/dev/null | wc -l)" -ge "$1" ] \
+        && ! web sam '/jobs/one?job=payroll' | grep -q 'Running now'; do
+        i=$((i + 1)); [ "$i" -lt 60 ] || return 1; sleep 1
+    done
+}
+one='The job payroll waits for a key|'
+a=$(told sam)
+missed 1 && b=$(told sam) || b='did not run'
+missed 2 && c=$(told sam) || c='did not run'
+d=$(told Ben)
+web sam /secrets/keep -d name=GH_TOKEN -d value=at-last >/dev/null
+e=$(told sam)
+web sam /secrets/forget -d name=GH_TOKEN >/dev/null
+[ "$a" = "$one" ] && [ "$b" = "$one" ] && [ "$c" = "$one" ] && [ -z "$d$e" ] && [ "$(grep -cx 'ran:' "$ran")" = 2 ] \
+    && r=ok || { r=no; echo "$a / $b / $c / $d / $e"; cat "$ran"; tail -5 "$t/run/log"; }
+ask remove-job payroll
+row "A job that waits for a secret tells the owner once, not on every run" "$r"
+
 # ---- the assistant's program, fetched when an Owner turns it on (#578)
 # Anthropic's site is a folder served on this machine: the newest version,
 # its list of builds, and the program
@@ -312,6 +343,74 @@ soon 'has:second' || a=no
 took=$(($(date +%s) - before))
 [ "$a" = ok ] && [ "$took" -lt 60 ] && r=ok || { r=no; cat "$seen"; tail -5 "$t/run/log"; }
 row "a key that is typed in again reaches a job that is kept running and has it, within a minute ($took seconds)" "$r"
+
+# ---- the same jobs, good and bad, to the page and to the command (#386): each
+# is refused by both or by neither, and each as it should be. A job on the
+# command line is `new-job` or `set-job`, and then `schedule`
+printf '#!/bin/sh\ntrue\n' > "$t/good"
+: > "$t/empty"
+echo true > "$t/no-first-line"
+# of exactly the longest length, nearly all line ends, which a browser writes
+# longer; one byte more; and far more than fits in a request
+{ echo '#!/bin/sh'; head -c 32758 /dev/zero | tr '\0' '\n'; } > "$t/longest"
+{ cat "$t/longest"; echo; } > "$t/too-long"
+{ echo '#!/bin/sh'; head -c 300000 /dev/zero | tr '\0' '#'; } > "$t/far-too-long"
+taken() { ask remove-job "$1"; ask set-job taken "$t/good"; }
+# same WANT new|change NAME SCRIPT DAYS TIME ZONE, where DAYS is mon,fri or never
+same() {
+    plain=$(echo "$3" | tr '[:upper:]' '[:lower:]' | tr -d ' ')
+    command=set-job fresh=''
+    [ "$2" = change ] || command=new-job fresh=yes
+    sed 's/$/\r/' "$t/$4" > "$t/sent"  # as a browser sends it
+    ticked=''
+    case $5 in *mon*) ticked="$ticked -d day0=on" ;; esac
+    case $5 in *fri*) ticked="$ticked -d day4=on" ;; esac
+    taken "$plain"
+    # shellcheck disable=SC2086  # options, or nothing
+    code=$(web sam /jobs/save -o "$t/answer" -w '%{http_code}' --data-urlencode "new=$fresh" --data-urlencode "job=$3" \
+        --data-urlencode "script@$t/sent" $ticked --data-urlencode "time=$6" --data-urlencode "zone=$7") || true
+    case $code in 303) page=yes ;; 200) page=no ;; *) page=$code ;; esac
+    taken "$plain"
+    ask "$command" "$3" "$t/$4"
+    if [ "$rc" = 0 ]; then
+        if [ "$5" = never ]; then ask schedule "$3" never; else ask schedule "$3" "$5" "$6" "$7"; fi
+    fi
+    [ "$rc" = 0 ] && line=yes || line=no
+    ask remove-job "$plain"
+    compared=$((compared + 1))
+    [ "$page/$line" = "$1/$1" ] || {
+        r=no; echo "$2 '$3' $4 $5 '$6' '$(echo "$7" | head -c 80)': wanted $1, the page said $page, the command $line"
+    }
+}
+r=ok compared=0
+long=$(head -c 63 /dev/zero | tr '\0' a)
+#    want new?   name        script         days    time     zone
+same yes new    payday        good          mon,fri 16:00    Europe/London
+same yes new    '  PayDay  '  good          mon     ' 9:05 ' ' Europe/London '
+same yes new    payday        good          never   ''       ''
+same no  new    ''            good          never   ''       ''
+same no  new    'pay day'     good          never   ''       ''
+same no  new    -payday       good          never   ''       ''
+same yes new    "$long"       good          never   ''       ''
+same no  new    "${long}a"    good          never   ''       ''
+same no  new    taken         good          never   ''       ''
+same no  new    ' Taken '     good          never   ''       ''
+same yes change taken         good          never   ''       ''
+same no  new    payday        empty         never   ''       ''
+same no  new    payday        no-first-line never   ''       ''
+same yes new    payday        longest       never   ''       ''
+same no  new    payday        too-long      never   ''       ''
+same no  new    payday        far-too-long  never   ''       ''
+same no  new    payday        good          mon     ''       UTC
+same no  new    payday        good          mon     9:5      UTC
+same no  new    payday        good          mon     16:00pm  UTC
+same no  new    payday        good          mon     24:00    UTC
+same no  new    payday        good          mon     16:00    ''
+same no  new    payday        good          mon     16:00    Europe/Nowhere
+same no  new    payday        good          mon     16:00    "$(head -c 5000 /dev/zero | tr '\0' a)"
+ask remove-job taken
+[ "$compared" = 23 ] || r=no
+row "The dashboard and the command line accept and refuse exactly the same jobs." "$r"
 
 echo "$((n))/$n rows run"
 exit "$fail"

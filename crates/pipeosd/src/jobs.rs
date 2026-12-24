@@ -59,9 +59,6 @@ const LARGEST_BUILT_FILE: u64 = 1024 * 1024 * 1024;
 /// How many processes a job has at once.
 const MOST_PROCESSES: u32 = 512;
 
-/// The longest script: as JSON it must fit in a request.
-const LONGEST_SCRIPT: usize = 32 * 1024;
-
 /// The most sites one job may be allowed, and how long their names may be
 /// together: every job's are in the answer that lists the jobs.
 const MOST_HOSTS: usize = 20;
@@ -174,14 +171,10 @@ pub fn directory(dir: &Path, owner: u32, group: u32, mode: u32) -> io::Result<()
     Ok(())
 }
 
-/// Gives a job what it runs. A new job gets its folder and its user.
-pub fn set(data: &Path, name: &str, script: &str) -> Result<(), String> {
-    if script.len() > LONGEST_SCRIPT {
-        return Err(format!("a script is at most {} KB", LONGEST_SCRIPT / 1024));
-    }
-    if !script.starts_with("#!") {
-        return Err("a script's first line says what runs it, such as #!/bin/sh".into());
-    }
+/// Gives a job what it runs. A new job gets its folder and its user. One
+/// that is meant as new does not take the place of one that is there.
+pub fn set(data: &Path, name: &str, script: &str, new: bool) -> Result<(), String> {
+    door::check_script(script)?;
     // what a browser sends has other line ends, and the first line would
     // name a program that is not there
     let script = &script.replace("\r\n", "\n");
@@ -190,6 +183,9 @@ pub fn set(data: &Path, name: &str, script: &str) -> Result<(), String> {
     let folder = jobs.join(name);
     let failed = |e: io::Error| format!("the job {name} was not saved: {e}");
     if folder.exists() {
+        if new {
+            return Err(format!("there is a job {name} already"));
+        }
         let user = user_of(&folder)?;
         return write_script(&folder, user, script).map_err(failed);
     }
@@ -510,6 +506,7 @@ pub fn printed(data: &Path, name: &str) -> String {
 
 /// Every job, and how it is getting on.
 pub fn list(data: &Path, working: &Working) -> Result<Vec<Job>, String> {
+    let held = keys(data);
     let jobs = names(data)?.into_iter().map(|name| {
         let folder = data.join("jobs").join(&name);
         let plan = plan_of(&folder);
@@ -529,6 +526,7 @@ pub fn list(data: &Path, working: &Working) -> Result<Vec<Job>, String> {
             .collect();
         let running = RUNNING.lock().unwrap_or_else(PoisonError::into_inner).contains(&folder);
         let current = started.map(|started| current_run(started, zone.as_ref(), now()));
+        let waits = waits_for(&plan.keys, plan.role.as_deref(), &held);
         Job {
             name,
             when: plan.when,
@@ -540,9 +538,40 @@ pub fn list(data: &Path, working: &Working) -> Result<Vec<Job>, String> {
             egress: plan.egress,
             kept: plan.kept,
             keys: plan.keys,
+            waits,
         }
     });
     Ok(jobs.collect())
+}
+
+/// The keys a job waits for: those it is handed and the box does not hold,
+/// as a person says them. Nothing is remembered of it, so however often the
+/// job runs there is one thing to tell, until the key is typed in.
+fn waits_for(handed: &[String], role: Option<&str>, held: &[String]) -> Vec<String> {
+    let has = |keys: &[String], name: &str| keys.iter().any(|key| key == name);
+    // Claude is paid for in one of two ways, and either key will do
+    const CLAUDE: [&str; 2] = ["ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN"];
+    let claude_held = CLAUDE.iter().any(|name| has(handed, name) && has(held, name));
+    let (mut claude, mut others) = (Vec::new(), Vec::new());
+    for (name, called) in door::KEYS {
+        if !has(handed, name) || has(held, name) {
+            continue;
+        }
+        let said = format!("the {called} key");
+        if CLAUDE.contains(&name) {
+            if !claude_held {
+                claude.push(said);
+            }
+        // the box's own assistant is handed GitHub's key if there is one,
+        // and does its work without
+        } else if !(role == Some(crate::resident::JOB) && name == "GH_TOKEN") {
+            others.push(said);
+        }
+    }
+    if !claude.is_empty() {
+        others.insert(0, claude.join(" or "));
+    }
+    others
 }
 
 /// One line of a job's history, as it is kept. The fields are in the order
@@ -1105,6 +1134,34 @@ fn is_live_and_of(status: &str, user: u32) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_job_waits_for_the_keys_it_is_handed_and_the_box_has_not() {
+        let names = |names: &[&str]| names.iter().map(|name| (*name).to_string()).collect::<Vec<_>>();
+        let all = names(&door::KEYS.map(|key| key.0));
+        assert_eq!(waits_for(&[], None, &[]), names(&[]));
+        assert_eq!(waits_for(&names(&["GH_TOKEN"]), None, &[]), names(&["the GitHub key"]));
+        assert_eq!(waits_for(&all, None, &all), names(&[]));
+        assert_eq!(
+            waits_for(&all, None, &[]),
+            names(&[
+                "the Claude key or the Claude subscription key",
+                "the GitHub key",
+                "the pipe key"
+            ])
+        );
+        // either of Claude's two does, if the job is handed the one there is
+        let subscription = names(&["CLAUDE_CODE_OAUTH_TOKEN", "GH_TOKEN", "PIPE_RELAY_TOKEN"]);
+        assert_eq!(waits_for(&all, None, &subscription), names(&[]));
+        assert_eq!(
+            waits_for(&names(&["ANTHROPIC_API_KEY"]), None, &subscription),
+            names(&["the Claude key"])
+        );
+        // the box's own assistant works without GitHub's, and only it
+        let held = names(&["ANTHROPIC_API_KEY", "PIPE_RELAY_TOKEN"]);
+        assert_eq!(waits_for(&all, Some(crate::resident::JOB), &held), names(&[]));
+        assert_eq!(waits_for(&all, Some("builder"), &held), names(&["the GitHub key"]));
+    }
 
     #[test]
     fn a_process_is_told_by_its_user_and_not_counted_once_dead() {

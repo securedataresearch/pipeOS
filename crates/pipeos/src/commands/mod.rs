@@ -20,9 +20,8 @@ pub fn takes(command: &str) -> usize {
         "press" => 33,
         "schedule" => 4,
         "dashboard" => 3,
-        "set-job" | "egress" | "egress-lan" | "egress-tls12" | "allow" | "assistant" | "board" | "tools" | "remote" => {
-            2
-        }
+        "set-job" | "new-job" | "egress" | "egress-lan" | "egress-tls12" | "allow" => 2,
+        "assistant" | "board" | "tools" | "remote" => 2,
         "remove-job" | "name" | "role" | "update" | "upgrade" | "run-job" | "set-clock" | "updates" | "look"
         | "make-stick" | "measure" | "show" => 1,
         _ => 0,
@@ -94,11 +93,11 @@ pub fn run(command: &str, socket: &Path, given: Vec<String>, yes: bool) -> Resul
         "updates" => versions::updates(socket, first),
         "look" if yes => crate::look::daily(socket, first.as_deref()),
         "look" => versions::look(socket, first.as_deref()),
-        "set-job" => {
+        "set-job" | "new-job" => {
             let (Some(job), Some(file)) = (first, given.next()) else {
-                return Err("set-job needs the job's name and the script's file".into());
+                return Err(format!("{command} needs the job's name and the script's file"));
             };
-            jobs::set(socket, job, &file)
+            jobs::set(socket, &job, &file, command == "new-job")
         }
         "assistant" => the_box::fetched(socket, door::Program::Claude, first.as_deref(), given.next().as_deref()),
         "tools" => the_box::tools(socket, first.as_deref(), given.next().as_deref()),
@@ -107,7 +106,7 @@ pub fn run(command: &str, socket: &Path, given: Vec<String>, yes: bool) -> Resul
         "schedule" => {
             let job = needs("the job's name")?;
             let words: Vec<String> = given.collect();
-            jobs::schedule(socket, job, jobs::when(&words)?)
+            jobs::schedule(socket, &job, jobs::when(&words)?)
         }
         "remove-job" => jobs::remove(socket, needs("the job's name")?),
         "run-job" => jobs::run(socket, needs("the job's name")?),

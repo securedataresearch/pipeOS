@@ -78,9 +78,17 @@ pub const SEEN: Part = Part {
     upgrade: |_, content| content,
 };
 
+/// The jobs other members last said they have (`membership.rs`).
+pub const HEARD_JOBS: Part = Part {
+    name: "heard-jobs",
+    writes: 1,
+    reads: 1..=1,
+    upgrade: |_, content| content,
+};
+
 /// Every part there is. Anything else in the state directory is not saved
 /// state.
-pub const PARTS: &[&Part] = &[&NAME, &ACCOUNTS, &CERTIFICATES, &CLUSTER, &SEEN];
+pub const PARTS: &[&Part] = &[&NAME, &ACCOUNTS, &CERTIFICATES, &CLUSTER, &SEEN, &HEARD_JOBS];
 
 /// A part as it lies in its file.
 #[derive(Serialize, Deserialize)]

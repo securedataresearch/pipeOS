@@ -229,6 +229,28 @@ impl EgressSummary {
     }
 }
 
+/// What one box says of a job of its own to the others of its cluster.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ListedJob {
+    /// Its name.
+    pub name: String,
+    /// When it runs next, if it runs by itself.
+    pub next: Option<String>,
+    /// Whether it runs at this moment.
+    pub running: bool,
+}
+
+/// The jobs a box last said it has.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct HeardJobs {
+    /// When it said so, in seconds since 1970.
+    pub at: u64,
+    /// Them.
+    pub jobs: Vec<ListedJob>,
+}
+
 /// A job, and how it is getting on.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -258,6 +280,10 @@ pub struct Job {
     /// The keys it is handed when it starts, by their names in [`KEYS`].
     #[serde(default)]
     pub keys: Vec<String>,
+    /// The keys it waits for, as a person says them: it is handed each, and
+    /// the box holds none. It is what the box holds now, not what a run met.
+    #[serde(default)]
+    pub waits: Vec<String>,
 }
 
 /// Something a person asked the team for (#578).
@@ -537,6 +563,9 @@ pub enum Request {
         job: String,
         /// The script, whole, with its first line saying what runs it.
         script: String,
+        /// It is meant as a new job: refused if there is one with the name.
+        #[serde(default)]
+        new: bool,
     },
     /// Every job, and where results are.
     Jobs {},
@@ -784,12 +813,15 @@ pub enum Request {
         /// It.
         members: cluster::Members,
     },
-    /// When the dashboard last heard other members, so that it can still say
-    /// it after a restart. Of two times for a box the later one is kept:
-    /// `pipeosd` holds it, and writes it now and then.
+    /// When the dashboard last heard other members, and the jobs they said
+    /// they have, so that it can still say both after a restart. Of two for
+    /// a box the later one is kept: `pipeosd` holds it, and writes it now
+    /// and then.
     Seen {
         /// By id, in seconds since 1970. Empty only asks what is kept.
         seen: std::collections::BTreeMap<String, u64>,
+        /// By id. Empty only asks what is kept.
+        jobs: std::collections::BTreeMap<String, HeardJobs>,
     },
     /// The authority for `pipeos.local`, to hand to another member. It is
     /// refused when that box is not one at this moment.
@@ -1187,6 +1219,8 @@ pub enum Response {
     Seen {
         /// What is kept now, for the boxes that are members.
         seen: std::collections::BTreeMap<String, u64>,
+        /// The jobs kept now, for the same.
+        jobs: std::collections::BTreeMap<String, HeardJobs>,
     },
     /// The answer to [`Request::CopyOfAccount`].
     AccountCopy {
@@ -1323,6 +1357,41 @@ pub fn write_frame(mut stream: impl Write, message: &impl Serialize) -> Result<(
     Ok(())
 }
 
+// How what a person typed about a job is read. The dashboard and the
+// command line both read it with these, so that they accept the same jobs.
+
+/// The longest script, in bytes: as JSON it must fit in a request.
+pub const LONGEST_SCRIPT: usize = 32 * 1024;
+
+/// A job's name as it was meant: a capital letter, or a space before or
+/// after it, is not what makes it another job.
+pub fn job_name(typed: &str) -> String {
+    typed.trim().to_lowercase()
+}
+
+/// A time of day as `16:00` or `9:05`, with or without spaces around it.
+/// Whether there is such a time is `pipeosd`'s to say.
+pub fn job_time(typed: &str) -> Option<(u8, u8)> {
+    let (hour, minute) = typed.trim().split_once(':')?;
+    let digits = |text: &str| text.bytes().all(|byte| byte.is_ascii_digit());
+    if !(1..=2).contains(&hour.len()) || minute.len() != 2 || !digits(hour) || !digits(minute) {
+        return None;
+    }
+    Some((hour.parse().ok()?, minute.parse().ok()?))
+}
+
+/// Whether a job can be given this script. Its length is counted with the
+/// line ends it is kept with: a browser sends longer ones.
+pub fn check_script(script: &str) -> Result<(), String> {
+    if script.len() - script.matches("\r\n").count() > LONGEST_SCRIPT {
+        return Err(format!("a script is at most {} KB", LONGEST_SCRIPT / 1024));
+    }
+    if !script.starts_with("#!") {
+        return Err("a script's first line says what runs it, such as #!/bin/sh".into());
+    }
+    Ok(())
+}
+
 /// Turns one line into a request, or says why it is not one.
 pub fn parse_request(line: &[u8]) -> Result<Request, DoorError> {
     serde_json::from_slice(line).map_err(|e| DoorError::Malformed(e.to_string()))
@@ -1355,6 +1424,22 @@ pub fn ask_within(socket: &Path, request: &Request, wait: Duration) -> Result<Re
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_is_typed_about_a_job_is_read_one_way() {
+        assert_eq!(job_name("  Weekly-Report "), "weekly-report");
+        assert_eq!(job_time(" 16:00 "), Some((16, 0)));
+        assert_eq!(job_time("9:05"), Some((9, 5)));
+        for bad in [
+            "", "16", "9:5", "16:005", "16:00pm", "16:00:00", "+9:00", "009:00", "16 : 00",
+        ] {
+            assert_eq!(job_time(bad), None, "{bad}");
+        }
+        let longest = format!("#!{}", "\n".repeat(LONGEST_SCRIPT - 2));
+        assert!(check_script(&longest.replace('\n', "\r\n")).is_ok());
+        assert!(check_script(&format!("{longest}x")).is_err());
+        assert!(check_script("").is_err());
+    }
 
     #[test]
     fn a_decision_is_written_as_the_lines_in_the_file_are() {
@@ -1396,6 +1481,7 @@ mod tests {
             Request::SetJob {
                 job: "x".into(),
                 script: "#!/bin/sh\n".into(),
+                new: true,
             },
             Request::SetEgress {
                 job: "x".into(),

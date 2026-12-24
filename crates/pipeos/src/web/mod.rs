@@ -354,9 +354,11 @@ impl Web {
             // a file is let in only from someone who may put one here, and
             // a few at a time: each is held whole
             let putting = self.putting.clone();
-            let most = if self.may_put(&asked) && Arc::strong_count(&putting) <= PUT_AT_ONCE + 1 {
+            let most = if self.may_send_more(&asked, "/files/put") && Arc::strong_count(&putting) <= PUT_AT_ONCE + 1 {
                 stream.sock.set_until(Instant::now() + TO_PUT);
                 files::MOST_SENT
+            } else if self.may_send_more(&asked, "/jobs/save") {
+                http::LONGEST_JOB
             } else {
                 http::LONGEST_BODY
             };
@@ -382,10 +384,11 @@ impl Web {
         }
     }
 
-    /// Whether this is a file from someone whose role lets them put one
-    /// here. Asked before the file is read; the page asks again.
-    fn may_put(&self, asked: &Asked) -> bool {
-        if (asked.method.as_str(), asked.path.as_str()) != ("POST", "/files/put") {
+    /// Whether this is sent to `path`, which takes more than a form does, by
+    /// someone whose role lets them. Asked before it is read; the page asks
+    /// again.
+    fn may_send_more(&self, asked: &Asked, path: &str) -> bool {
+        if (asked.method.as_str(), asked.path.as_str()) != ("POST", path) {
             return false;
         }
         let Ok(accounts) = self.accounts() else {
@@ -393,7 +396,7 @@ impl Web {
         };
         let token = asked.cookie(COOKIE).unwrap_or_default();
         let who = held(&self.sessions).whose(token, &accounts.people);
-        who.is_some() && routes::who_may("POST", "/files/put").includes(who.map(|who| who.role))
+        who.is_some() && routes::who_may("POST", path).includes(who.map(|who| who.role))
     }
 
     /// What holds for every page is seen to here, and only then is the page

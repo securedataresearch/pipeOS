@@ -1,5 +1,5 @@
 #!/bin/sh
-# inputs: @programs scripts/door-stand-ins scripts/as-root scripts/team-stand-ins image/trial-keys/
+# inputs: @programs scripts/door-stand-ins scripts/as-root scripts/team-stand-ins image/trial-keys/ docs/cluster.md
 #
 # Four boxes on one network (#359, #400, #428): the two programs as built for
 # a box, four times, each in a network of its own with a cable to one switch.
@@ -113,6 +113,13 @@ there=$(for number in 2 3 4; do sed -n 's/.*its page shows \([0-9 ]*\)$/\1/p' "$
 get 2 /setup >/dev/null; grep -q 'Another box can take this one in' "$t/page" || r=no
 row "new boxes appear on the first box's page, and each shows the same six digits there and on itself" "$r"
 
+# the box is still by itself, with three that wait
+a=$(get 1 /cluster -D "$t/head")
+[ "$a" = 303 ] && grep -qi '^location: /.$' "$t/head" && get 1 / >/dev/null && grep -q '<h1>Home</h1>' "$t/page" \
+    && ! grep -q 'href="/cluster"' "$t/page" && r=ok || { r=no; echo "$a"; cat "$t/head"; }
+row "on a single box the page does not exist; the ordinary dashboard is shown" "$r"
+get 1 /leaving >/dev/null; cp "$t/page" "$t/leaving-alone"
+
 grep -o 'name="[0-9a-f]\{32\}"' "$t/page" | head -1 >/dev/null
 ids=$(grep -o 'name="[0-9a-f]\{32\}"' "$t/waiting" | sed 's/name="\(.*\)"/\1=on/' | tr '\n' '&')
 for number in 1 2 3 4; do
@@ -195,12 +202,40 @@ within 20 listed || r=no
 [ "$r" = ok ] || { cat "$t/jobs-made"; sed 's/<[^>]*>/ /g' "$t/page" | tr -s ' \n' ' ' | cut -c1-1500; }
 row "jobs, waiting reviews and notices from every box appear in one list, each marked with its box" "$r"
 
+# the same page from the first box and from box-2. Left out is what is about
+# the box itself: the sidebar, which row is "This box", that its own links
+# name no box, and that it cannot take itself out
+the_page() {
+    get "$1" /cluster >/dev/null
+    python3 -I - "$t/page" <<'PY'
+import re, sys
+page = open(sys.argv[1]).read().partition("<main>")[2]
+page = re.sub(r'<form data-sure="Take this box out.*?</form>', "", page, flags=re.S)
+page = re.sub(r'href="https://[a-z0-9-]+\.local/', 'href="/', page)
+page = page.replace('<span class="quiet">This box</span>', "").replace('<a class="btn" href="/">Open</a>', "")
+print(page.replace("><", ">\n<"))
+PY
+}
+sign_in "$second"
+alike() {
+    the_page 1 > "$t/from-1"; the_page "$second" > "$t/from-2"
+    grep -q 'report waits for approval' "$t/from-1" && cmp -s "$t/from-1" "$t/from-2"
+}
+within 20 alike && r=ok || { r=no; diff "$t/from-1" "$t/from-2" | head -n 20; }
+row "the page is the same whichever box serves it" "$r"
+
+get 1 /leaving >/dev/null
+grep -q '<h2>Shown to the other boxes</h2>' "$t/page" && grep -q 'The name and size of each file. Never what is in it.' "$t/page" \
+    && grep -q '<h2>This box</h2>' "$t/leaving-alone" && ! grep -q 'other boxes</h2>' "$t/leaving-alone" && r=ok || r=no
+row "\"What leaves this box\" also lists what this box shows to the other boxes" "$r"
+
 # what a member is told of a file, and that there is no asking for what is in it
 mkdir -p "$d/box$second/files"
 echo 'the early shift is Kim' > "$d/box$second/files/rota.txt"
-# ask_member LINE: the first box sends it to box-2, as a box does
-ask_member() {
-    in_box 1 env PIPEOS_ASK_DOOR="$t/box1/door.sock" PIPEOS_ASK_AT="10.9.0.1$second" PIPEOS_ASK="$1" \
+# ask_member LINE: the first box sends it to the second, as a box does
+ask_member() { asks 1 "$second" "$1"; }
+asks() { # asks FROM TO LINE
+    in_box "$1" env PIPEOS_ASK_DOOR="$t/box$1/door.sock" PIPEOS_ASK_AT="10.9.0.1$2" PIPEOS_ASK="$3" \
         "$t/ask-a-member" --exact boxes::tests::ask_a_member --ignored --nocapture 2>&1 | grep -o 'answered .*'
 }
 refused='answered {"no":{"why":"that is not something one box may ask another"}}'
@@ -295,6 +330,10 @@ for number in $third $fourth; do get "$number" /updates >/dev/null; ! grep -q 'r
 row "if a box returns to its previous version by itself, the remaining boxes are not updated, and the Owner is told why" "$r"
 sign_in "$second"
 
+# a job on the box that is switched off further down (#433): the first box is
+# to have heard of it by then, with nobody opening a page for that
+job_on "$fourth" set-job nightly "$t/tidy" || echo "box-4 was given no job"
+
 # the four boxes build something (#578). What is not ours stands in
 # (scripts/team-stand-ins); the boxes, their jobs and the pages are real.
 # Every pipeosd here is in one set of processes and gives its first job the
@@ -347,6 +386,7 @@ row "every box that is up takes a share of a measurement, and the page shows eac
 nice=$(ps -eLo ni,pcpu,comm | awk '$3 == "pipeos" && $2 > 5 { print $1 }' | sort -u)
 [ "$nice" = 19 ] || { r=no; echo "priorities: $nice"; }
 get 1 /cluster >/dev/null; grep -q '<h2>The cluster is working</h2>' "$t/page" && whole=ok || whole=no
+within 90 grep -qs '"nightly"' "$t/box1/data/state/heard-jobs" || echo "the first box has not heard of box-4's job"
 gone=$(date +%s)
 switch_off "$fourth"
 within 240 measured && grep -q '4,118,054,813 primes and 40 record gaps' "$t/page" && grep -q 'stopped answering' "$t/page" || { r=no; get 1 /cluster; }
@@ -375,6 +415,15 @@ within 30 last_seen && at=$(date -u -d "$(seen)" +%s) && [ "$at" -le "$gone" ] &
 [ "$r" = ok ] || { echo "switched off at $(date -u -d "@$gone")"; grep -o '<b>[a-z0-9-]*</b><small>[^<]*' "$t/page"; }
 row "the page lists every member, with a box that is not answering shown as such, with when it was last seen" "$r"
 
+# the pages of the first box have been started again since box-4 went
+down_jobs() {
+    get 1 /cluster >/dev/null
+    grep -q '<h2>Not running while box-4 is down</h2>' "$t/page" && grep -q '<b>nightly</b><small>No time set for it</small>' "$t/page" \
+        && grep -q 'As box-4 last said, on [0-9-]* [0-9:]* UTC\.' "$t/page"
+}
+within 40 down_jobs && r=ok || { r=no; sed 's/<[^>]*>/ /g' "$t/page" | tr -s ' \n' ' ' | cut -c1-1500; }
+row "while a box is down, the cluster page lists the jobs that are not running because of it" "$r"
+
 verdicts() {
     get 1 /cluster >/dev/null
     grep -q '<h2>The cluster needs somebody</h2><p class="quiet">box-4 is not answering\.</p>' "$t/page" \
@@ -392,6 +441,9 @@ row "it gives one verdict for the cluster and one for each box: another box bein
 # taken out while it was off: it hears of it when it is back
 rest=$(echo 1 2 3 4 | sed "s/ $fourth//")
 id=$(python3 -I -c 'import json,sys; m=json.load(open(sys.argv[1]))["content"]["members"]; print(next(i for i in m if m[i]["place"]==4))' "$t/box1/data/state/cluster")
+get 1 /cluster >/dev/null
+grep -q '<form data-sure="Take this box out of the cluster?" data-lost="Every phone and computer that trusted pipeos.local will be asked to trust it again\.' "$t/page" && r=ok || r=no
+row "the page that removes a box says, before the Owner confirms, that every device will be asked to trust again" "$r"
 get 1 /cluster/remove -X POST -d "id=$id" >/dev/null
 authority() { python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["content"]["pipeos.local"]["authority"])' "$t/box$1/data/state/certificates"; }
 same_authority() { for number in $rest; do [ "$(authority "$number")" = "$(authority 1)" ] || return 1; done; }
@@ -415,6 +467,32 @@ while [ "$(date +%s)" -lt "$last" ]; do
 done
 [ -n "$(holders)" ] || r=no
 row "a new box that nobody has accepted never answers to pipeos.local while a cluster on the same network does" "$r"
+
+# what an Owner may do, asked by a member; what a member may, asked by the box
+# that was taken out, which may still hear that it was, and by one that never
+# was a member, which is not spoken to; and the table in the design is the
+# list in the program
+r=ok
+member=$(echo "$rest" | tr ' ' '\n' | grep -v '^1$' | grep . | head -n 1)
+for owners in set-job run-job decide set-egress set-key add-account set-role set-password new-recovery-code \
+        remove-member make-stick back-up go-back; do
+    a=$(asks "$member" 1 "{\"$owners\":{}}") || true
+    [ "$a" = "$refused" ] || { r=no; echo "a member asked for $owners: $a"; }
+done
+a=$(asks "$member" 1 '{"files":{}}') || true
+case $a in 'answered {"files":'*) ;; *) r=no; echo "a member asked for files: $a" ;; esac
+for members in '{"authority":{}}' '{"work":{}}' '{"files":{}}' '{"update":{}}' '{"drop-account":{"name":"Sam"}}' \
+        '{"take-key":{"name":"GH_TOKEN","value":"x"}}'; do
+    a=$(asks "$fourth" 1 "$members") || true
+    [ "$a" = 'answered {"no":{"why":"that is not something this box may ask"}}' ] || { r=no; echo "a box that was taken out asked $members: $a"; }
+done
+a=$(asks 5 1 '{"files":{}}') || true
+[ -z "$a" ] || { r=no; echo "a stranger asked for files: $a"; }
+sed -n '/^pub enum Ask {/,/^}/s/^    \([A-Z][A-Za-z]*\).*/\1/p' crates/pipeos/src/boxes/talk.rs \
+    | sed 's/\(.\)\([A-Z]\)/\1-\2/g' | tr 'A-Z' 'a-z' | sort > "$t/asked"
+sed -n '/^| Question |/,/^$/p' docs/cluster.md | cut -d'|' -f2 | grep -o '`[a-z-]*`' | tr -d '`' | sort > "$t/listed"
+[ -s "$t/asked" ] && cmp "$t/asked" "$t/listed" || { r=no; diff "$t/asked" "$t/listed" || true; }
+row "a box is never treated as an Owner, and can do nothing that is not listed for it" "$r"
 
 echo "$((n))/$n rows run"
 exit "$fail"

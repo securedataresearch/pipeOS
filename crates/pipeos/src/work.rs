@@ -8,6 +8,7 @@ use std::fs;
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 
+pub use door::ListedJob as Task;
 use door::{Job, Request, Response};
 use serde::{Deserialize, Serialize};
 
@@ -24,15 +25,6 @@ pub struct Work {
     pub waiting: Vec<Review>,
     /// What went wrong, a sentence each.
     pub notices: Vec<String>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Task {
-    pub name: String,
-    /// When it runs next, if it runs by itself.
-    pub next: Option<String>,
-    pub running: bool,
 }
 
 /// A result that waits for somebody to approve it.

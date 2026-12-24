@@ -52,6 +52,8 @@ struct Left {
 
 struct JobDraft<'a> {
     job: Option<&'a Job>,
+    /// It is being made, and must not take the place of one that is there.
+    new: bool,
     name: &'a str,
     script: &'a str,
     when: Option<&'a When>,
@@ -102,6 +104,7 @@ impl Web {
             let draft = JobDraft {
                 printed: "",
                 job: None,
+                new: true,
                 name: "",
                 script: EXAMPLE,
                 when: None,
@@ -119,6 +122,7 @@ impl Web {
         let draft = JobDraft {
             printed: &printed,
             job: Some(&job),
+            new: false,
             name,
             script: &script,
             when: job.when.as_ref(),
@@ -160,7 +164,7 @@ impl Web {
             );
         // the page puts this device's own zone in a new one
         let new = if when.is_none() { " data-zone" } else { "" };
-        if job.is_none() {
+        if draft.new {
             what += r#"<input type="hidden" name="new" value="yes">"#;
         }
         let mut body = problem(why)
@@ -200,14 +204,24 @@ impl Web {
     }
 
     pub(super) fn save_job(&self, who: &Account, asked: &Asked) -> Result<Answer, String> {
-        let job = asked.typed("job").trim().to_lowercase();
+        let job = door::job_name(asked.typed("job"));
         let script = asked.typed("script");
+        let new = !asked.typed("new").is_empty();
         let days: Vec<u8> = (0..7)
             .filter(|day| !asked.typed(&format!("day{day}")).is_empty())
             .collect();
-        let time = asked.typed("time").split_once(':');
-        let time = time.and_then(|(hour, minute)| Some((hour.parse().ok()?, minute.get(..2)?.parse().ok()?)));
-        let when = match time {
+        let again = |when: Option<&When>, why: &str| {
+            let draft = JobDraft {
+                printed: "",
+                job: None,
+                new,
+                name: &job,
+                script,
+                when,
+            };
+            Ok(self.job_form(who, &draft, why))
+        };
+        let when = match door::job_time(asked.typed("time")) {
             _ if days.is_empty() => None,
             Some((hour, minute)) => Some(When {
                 days,
@@ -215,42 +229,15 @@ impl Web {
                 minute,
                 zone: asked.typed("zone").trim().into(),
             }),
-            None => {
-                let draft = JobDraft {
-                    printed: "",
-                    job: None,
-                    name: &job,
-                    script,
-                    when: None,
-                };
-                return Ok(self.job_form(who, &draft, "that is not a time of day"));
-            }
+            None => return again(None, "that is not a time of day"),
         };
-        // a new job must not take the place of one with its name
-        if !asked.typed("new").is_empty() && self.the_jobs()?.0.iter().any(|one| one.name == job) {
-            let why = format!("there is a job {job} already");
-            let draft = JobDraft {
-                printed: "",
-                job: None,
-                name: &job,
-                script,
-                when: when.as_ref(),
-            };
-            return Ok(self.job_form(who, &draft, &why));
-        }
         let save = Request::SetJob {
             job: job.clone(),
             script: script.into(),
+            new,
         };
-        if let Err(why) = self.ask(&save) {
-            let draft = JobDraft {
-                printed: "",
-                job: None,
-                name: &job,
-                script,
-                when: when.as_ref(),
-            };
-            return Ok(self.job_form(who, &draft, &why));
+        if let Err(why) = door::check_script(script).and_then(|()| self.ask(&save).map(drop)) {
+            return again(when.as_ref(), &why);
         }
         let schedule = Request::SetSchedule { job: job.clone(), when };
         if let Err(why) = self.ask(&schedule) {

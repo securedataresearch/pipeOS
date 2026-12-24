@@ -57,7 +57,11 @@ a_box() { # a pipeosd and its pages, on what is in $t/data now
 }
 gone() { kill "$web"; wait "$web" 2>/dev/null || true; web=''; stop; }
 
+# the version list a box keeps, once it has accepted the one with that number
+a_list() { echo '{"number":'"$1"',"signed":"2026-12-01","list":""}'; }
+
 # ---- a box with a name, two people, a file and a key; a day is two seconds
+mkdir -p "$t/data/state"; a_list 5 > "$t/data/state/version-list"
 every='--back-up-every 2'
 a_box
 post none /setup/name --data-urlencode name=desk >/dev/null
@@ -95,7 +99,8 @@ row "left plugged in, the drive gets a new backup when a day has passed; pulled 
 # ---- another machine, with nothing on it but the drive
 gone
 every=''
-mv "$t/data" "$t/was"; mkdir "$t/data"
+mv "$t/data" "$t/was"; mkdir -p "$t/data/state"
+a_list 9 > "$t/data/state/version-list"
 a_box
 a=$(get none /setup); grep -q 'href="/setup/back"' "$t/page" || a=hidden
 b=$(get none /setup/back); grep -q 'Kingston DataTraveler' "$t/page" || b=nodrive
@@ -117,5 +122,11 @@ i=$(post sam2 /backup/now -d drive=sdc-7)
 [ "$a$b$c$d$e$f$g$h$i" = 200200200200303303200200303 ] && r=ok || { r=no; echo "$a $b $c $d $e $f $g $h $i"; cat "$t/daemon.log"; }
 row "a new box is brought back from the drive with the recovery code, with the same name, people, files and keys; another code changes nothing" "$r"
 
-echo "$n/3 rows run"
+# ---- a version that was withdrawn stays withdrawn (#456): the old box had
+# list 5 when its backup was made, and this one has seen list 9
+grep -q '"number":5,' "$t/was/state/version-list" && a_list 9 | cmp -s - "$t/data/state/version-list" \
+    && r=ok || { r=no; cat "$t/data/state/version-list"; }
+row "restoring a backup does not lower the highest version-list number the box has accepted" "$r"
+
+echo "$n/4 rows run"
 exit "$fail"

@@ -22,7 +22,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use cluster::{Authority, EVERY, Member, Members, Name, QUIET};
 use crypto::password;
 use crypto::tls::{Identity, KnownBy, Link, Timed};
-use door::{Request, Response, Verdict};
+use door::{HeardJobs, Request, Response, Verdict};
 
 use crate::announce;
 use crate::asks::{Asks, NOT_AN_ANSWER};
@@ -67,6 +67,13 @@ const MOST_ASKERS: usize = 8;
 
 /// How long a box that waits listens before it answers for `pipeos.local`.
 const LISTEN_FIRST: Duration = Duration::from_secs(5);
+
+/// How often each other box is asked for its jobs, so that they can still be
+/// said when it is down.
+const JOBS_EVERY: Duration = Duration::from_secs(60);
+
+/// The most jobs of one box that are kept.
+const MOST_JOBS: usize = 100;
 
 /// How often the box looks at its own health for the others to see.
 const HEALTH_EVERY: Duration = Duration::from_secs(60);
@@ -137,6 +144,10 @@ struct State {
     seen: BTreeMap<String, u64>,
     /// Whether it was asked for that yet.
     seen_read: bool,
+    /// The jobs each other member last said it has, kept as `seen` is.
+    jobs: BTreeMap<String, HeardJobs>,
+    /// When each was last asked for them.
+    jobs_asked: BTreeMap<String, Instant>,
 }
 
 #[derive(Debug)]
@@ -231,6 +242,8 @@ impl Boxes {
                 well: None,
                 seen: BTreeMap::new(),
                 seen_read: false,
+                jobs: BTreeMap::new(),
+                jobs_asked: BTreeMap::new(),
             }),
             links: Mutex::new((Limit::new(STRANGER_LINKS), BTreeMap::new())),
             asking: Mutex::default(),
@@ -346,11 +359,7 @@ impl Boxes {
             if one.is_this {
                 return work::of(&self.door).ok();
             }
-            let known = |who: &KnownBy| who.id() == one.id;
-            match self.open(*at.get(&one.id)?, known).ok()?.ask(&Ask::Work {}) {
-                Ok(Told::Work(work)) => Some(work),
-                _ => None,
-            }
+            self.work_of(&one.id, *at.get(&one.id)?).ok()
         };
         thread::scope(|scope| {
             let asked: Vec<_> = self
@@ -364,6 +373,25 @@ impl Boxes {
                 .map(|(work, one)| (one, work))
                 .collect()
         })
+    }
+
+    /// Asks another box for its work, and keeps the jobs it says.
+    fn work_of(&self, id: &str, at: Ipv4Addr) -> Result<Work, String> {
+        let known = |who: &KnownBy| who.id() == id;
+        let Told::Work(work) = self.open(at, known)?.ask(&Ask::Work {})? else {
+            return Err(NOT_AN_ANSWER.into());
+        };
+        let said = HeardJobs {
+            at: now(),
+            jobs: work.jobs.iter().take(MOST_JOBS).cloned().collect(),
+        };
+        held(&self.state).jobs.insert(id.into(), said);
+        Ok(work)
+    }
+
+    /// The jobs a box last said it has, if it ever did.
+    pub fn jobs_of(&self, id: &str) -> Option<HeardJobs> {
+        held(&self.state).jobs.get(id).cloned()
     }
 
     /// Whether this box has listened long enough to say who is not there.
@@ -644,6 +672,23 @@ impl Boxes {
         for at in others.iter().filter_map(|(_, at)| *at) {
             let _ = self.on_a_thread(move |boxes| boxes.greet(at));
         }
+        for (id, _, at) in self.others() {
+            let Some(at) = at else { continue };
+            let due = {
+                let mut state = held(&self.state);
+                let due = state
+                    .jobs_asked
+                    .get(&id)
+                    .is_none_or(|last| last.elapsed() >= JOBS_EVERY);
+                if due {
+                    state.jobs_asked.insert(id.clone(), Instant::now());
+                }
+                due
+            };
+            if due {
+                let _ = self.on_a_thread(move |boxes| boxes.work_of(&id, at).map(drop));
+            }
+        }
         // a member whose address is not known, or is not its own any more
         let missing = {
             let state = held(&self.state);
@@ -692,24 +737,31 @@ impl Boxes {
         Ok(())
     }
 
-    /// Tells `pipeosd` when the others were last heard, each time: it holds
-    /// that while these pages are started again, and says when it is written.
+    /// Tells `pipeosd` when the others were last heard and the jobs they
+    /// said, each time: it holds that while these pages are started again,
+    /// and says when it is written.
     fn keep_seen(&self) -> Result<(), String> {
-        let (seen, read) = {
+        let (seen, jobs, read) = {
             let state = held(&self.state);
             let at = |(id, peer): (&String, &Peer)| (id.clone(), now().saturating_sub(peer.heard.elapsed().as_secs()));
             let seen: BTreeMap<String, u64> = state.peers.iter().map(at).collect();
-            (seen, state.seen_read)
+            (seen, state.jobs.clone(), state.seen_read)
         };
         if read && seen.is_empty() {
             return Ok(());
         }
-        let Response::Seen { seen } = self.door.ask(&Request::Seen { seen })? else {
+        let Response::Seen { seen, jobs } = self.door.ask(&Request::Seen { seen, jobs })? else {
             return Err(NOT_AN_ANSWER.into());
         };
         let mut state = held(&self.state);
         state.seen = seen;
         state.seen_read = true;
+        for (id, said) in jobs {
+            // one heard while this was on its way is later, and stays
+            if state.jobs.get(&id).is_none_or(|mine| said.at > mine.at) {
+                state.jobs.insert(id, said);
+            }
+        }
         Ok(())
     }
 
@@ -727,6 +779,7 @@ impl Boxes {
         state.members.clone_from(members);
         state.authority.clone_from(authority);
         state.peers.retain(|id, _| members.get(id).is_some());
+        state.jobs.retain(|id, _| members.get(id).is_some());
         Ok(())
     }
 

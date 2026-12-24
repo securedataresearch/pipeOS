@@ -183,7 +183,8 @@ replace, is settled part by part.
 
 **The toolbox.** A named, published list of tools every box has, for people
 in the terminal and for job scripts alike. Every release runs each tool once.
-A tool is added by a pull request that adds it to this list and to that test.
+A tool is added by a pull request that adds it to this list and to that test:
+`image/toolbox`, which `scripts/check-image` runs inside the built image.
 
 | Group | Tools |
 |---|---|
@@ -333,6 +334,8 @@ Sam, by answering questions.
    - The TPM is on in the firmware of all four boxes (read 2026-12-24).
      `crates/pipeosd/src/chip.rs` tries it at every start and `pipeos
      hardware` tells it: asked the same at the next start, it answers the same.
+     Seen on one of the Infineon chips, box-4's, over two restarts
+     (2026.12.9, 2026-12-24).
 6. **Add-ons** (#444), which shape what the core must leave room for:
    - An add-on is one signed, read-only bundle on the data volume, with its
      own data folder. No containers, and no system packages.
@@ -418,6 +421,17 @@ Sam, by answering questions.
      in UTC, marked so, for a job with no schedule. Why a run did not work is
      said in plain words; the number the script ended with and what the system
      said stay in the history (`scripts/check-jobs`).
+   - The dashboard and the command line accept and refuse the same jobs
+     (#386). Both read what was typed the same way (`crates/door`): a name
+     with capitals or spaces around it is the name in small letters without
+     them, a time is `16:00` or `9:05`, spaces around a time or a time zone
+     do not count, and a script's 32 KB are counted as it is kept, whatever
+     line ends a browser sent. `pipeosd` judges the rest. "New job" on the
+     page and `new-job` on the command line are refused if there is a job of
+     that name; a job's own page and `set-job` change it (`set-job` also
+     makes one that is not there). The script and its times are saved one
+     after the other on both: with times that are refused, the script stays
+     (`scripts/check-jobs`).
    - The uncommitted script-jobs work for the frozen version is the worked
      example the Rust job rules are written from (#386).
 8. **The toolbox** (section 6). The package rule proposed on 2026-12-10 is
@@ -476,6 +490,15 @@ Sam, by answering questions.
    stick, and so does when each job last started, so that a job is not run
    twice.
 3. **Secrets are never shown again** once saved (#521).
+   - A job that waits for one tells the Owner once, not on every run (#386;
+     the frozen version's defect, #412). The box sends no message: Home
+     shows an Owner one row under "Needs you" for each job that is handed a
+     key the box does not hold, naming the keys. It is worked out from what
+     the box holds each time the page is made, so no run adds to it and a
+     restart changes nothing. It goes when the keys are typed in, and is
+     there again if one is forgotten. Either of Claude's two keys does for a
+     job handed both, and the box's own assistant does not wait for
+     GitHub's. The job still runs at its times, without the key.
 4. **The Files page does everything**: look, download, upload, change and
    delete, for Owners and Reviewers. A Viewer sees and downloads published
    results only. What is deleted stays in a bin for 30 days, and is emptied
