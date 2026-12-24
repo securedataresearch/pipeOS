@@ -70,6 +70,11 @@ fn to_other_boxes() -> String {
         ("no", "Notices", "A short sentence each, such as that a job did not work. Not why."),
         ("file", "Files", "The name and size of each file. Never what is in it."),
         (
+            "person",
+            "Who the Owners are",
+            "Their names, so that only they are told of this box’s jobs while it is off.",
+        ),
+        (
             "boxes",
             "Help with a measurement",
             "When the cluster is measured, this box works out part of a sum and says what it found. Nothing of the office’s is in it.",
@@ -81,7 +86,7 @@ fn to_other_boxes() -> String {
     group(
         "Shown to the other boxes",
         &rows,
-        "Only the boxes in this cluster are shown this, on the office’s network. Passwords and the keys on the Secrets page are not part of it: an account or a key goes to another box only when an Owner sends it.",
+        "Only the boxes in this cluster are shown this, on the office’s network. Somebody signed in on another box sees of it what their account here allows. Passwords and the keys on the Secrets page are not part of it: an account or a key goes to another box only when an Owner sends it.",
     )
 }
 

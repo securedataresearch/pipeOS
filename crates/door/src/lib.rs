@@ -217,6 +217,18 @@ pub struct ListedJob {
     pub running: bool,
 }
 
+/// Who somebody is across the boxes of a cluster: a copied account has the
+/// same name on each, and was made on the same box. Two accounts made apart
+/// with one name are two people.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Person {
+    /// Their name, as that box has it.
+    pub name: String,
+    /// The id of the box their account was made on.
+    pub made_on: String,
+}
+
 /// The jobs a box last said it has.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -225,6 +237,9 @@ pub struct HeardJobs {
     pub at: u64,
     /// Them.
     pub jobs: Vec<ListedJob>,
+    /// Who was an Owner there then, and so may be told of them.
+    #[serde(default)]
+    pub owners: Vec<Person>,
 }
 
 /// A job, and how it is getting on.

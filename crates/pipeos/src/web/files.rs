@@ -23,6 +23,8 @@ use super::html::{esc, group, icon, page_link, problem, row};
 use super::http::{Answer, Asked};
 use super::jobs::{a_file, encoded, size};
 use super::pages::moment;
+use crate::boxes::{Shown, Theirs};
+use crate::work::Named;
 
 /// The largest file a person puts here.
 const LARGEST: usize = 32 * 1024 * 1024;
@@ -158,6 +160,12 @@ impl Web {
                 body += &group("Bin", &binned, "What is deleted stays here for 30 days.");
             }
         }
+        // the box that holds the name lists what the others have too
+        if self.boxes.members().iter().any(|one| one.is_this && one.has_name) {
+            for (one, files) in self.boxes.files_elsewhere(who) {
+                body += &elsewhere(&one, files);
+            }
+        }
         body += &group(
             "From jobs",
             &page_link(&icon("file", ""), "Results", "/results"),
@@ -258,6 +266,32 @@ impl Web {
             Err(e) => self.files(who, &format!("{} was not put back: {e}", one.name)),
         }
     }
+}
+
+/// The files of another box, by name and size. Each leads to the box that
+/// has it: nothing of what is in one is here.
+fn elsewhere(one: &Shown, files: Theirs<Vec<Named>>) -> String {
+    let name = &one.name;
+    let nothing = |what: &str| row(&icon("box", ""), what, "", "");
+    let rows = match files {
+        Theirs::Shown(files) if files.is_empty() => nothing("No files there"),
+        Theirs::Shown(files) => files
+            .iter()
+            .map(|file| {
+                let open = format!(
+                    r#"<a class="btn" href="https://{}.local/files/one?name={}">Open</a>"#,
+                    esc(name),
+                    encoded(&file.name)
+                );
+                row(&icon("file", ""), &file.name, &size(file.bytes), &open)
+            })
+            .collect(),
+        Theirs::NoAccount => nothing("You have no account there"),
+        Theirs::Closed => nothing("Your role there does not open its files"),
+        Theirs::Silent if one.up => nothing("It did not say which files it has"),
+        Theirs::Silent => nothing("It is not answering"),
+    };
+    group(&format!("Files on {name}"), &rows, "")
 }
 
 #[cfg(test)]

@@ -11,7 +11,7 @@ use crate::work::{Named, Work};
 use cluster::{Members, Said};
 use crypto::tls::{KnownBy, Link};
 use crypto::{password, sha256};
-use door::{AccountCopy, Secret, SharedAuthority};
+use door::{AccountCopy, Person, Secret, SharedAuthority};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
@@ -26,12 +26,21 @@ pub enum Ask {
     Here(Here),
     /// The authority for `pipeos.local`. From a member.
     Authority {},
-    /// Your jobs, what waits for review, and your notices, for the cluster
-    /// page: names and times. From a member.
+    /// Your jobs, what waits for review, and your notices: names and times.
+    /// For the jobs a box is remembered by while it is down, and from a box
+    /// on the version before, whose cluster page asks it. From a member.
     Work {},
-    /// The names and sizes of your files. There is no question that gets what
-    /// is in one. From a member.
-    Files {},
+    /// The same, as much as this person's role on your box lets them see, for
+    /// the cluster page. From a member, which is believed about who is signed
+    /// in on it.
+    WorkFor(Person),
+    /// The names and sizes of your files, if this person's role on your box
+    /// opens them. There is no question that gets what is in one. From a
+    /// member.
+    FilesFor(Person),
+    /// Who your Owners are, so that only they are told of your jobs while you
+    /// are down. From a member.
+    Owners {},
     /// Sieve this piece, and say what is in it: how many primes, the first
     /// and the last, and the largest gaps. From a member.
     Count(Piece),
@@ -70,6 +79,13 @@ pub enum Told {
     Files {
         files: Vec<Named>,
     },
+    Owners {
+        people: Vec<Person>,
+    },
+    /// The person asked for has no account here.
+    NoAccount {},
+    /// Their role here does not open that.
+    Closed {},
     /// Not finished yet, said every second.
     StillCounting {},
     /// What a sieve of the piece found.
