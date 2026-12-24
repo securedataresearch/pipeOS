@@ -72,6 +72,13 @@ pub(super) struct JobDraft<'a> {
     pub(super) printed: &'a str,
 }
 
+/// What an Owner reads before handing a job a key (#521).
+const USING_A_KEY: &str = "A job never sees a key you hand it, but can use it while it runs. \
+    With a Claude key it can use up your Claude allowance. With the GitHub key it can read and push to \
+    every repository that key reaches, and open and merge pull requests, which starts whatever runs on a \
+    change. With \
+    the pipe key it can read and post as you on every board that key reaches.";
+
 impl Web {
     pub(super) fn the_jobs(&self) -> Result<(Vec<Job>, PathBuf), String> {
         match self.ask(&Request::Jobs {})? {
@@ -759,7 +766,7 @@ fn about(job: &Job, trusts: &str) -> String {
     }
     let always = small_form(
         "/jobs/kept",
-        &(hidden("job", &job.name) + &group("All the time, and with keys", &always, "")),
+        &(hidden("job", &job.name) + &group("All the time, and with keys", &always, USING_A_KEY)),
         "Save",
     );
     let trusts = if trusts.is_empty() {

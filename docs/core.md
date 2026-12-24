@@ -417,10 +417,23 @@ Sam, by answering questions.
      in a team is (#578). An Owner types a key in once on the Secrets page:
      for Claude, for GitHub, for the pipe board, and no other name, so none
      can be one that changes how a program runs. It is kept in the vault,
-     never shown again, and handed to the jobs the Owner ticks, which hold
-     it while they run and can still reach only their allowed sites. The
-     box adding a key to a request, so that no job holds it, is still to
-     come (#521). The keys are in a backup (`scripts/check-jobs`,
+     never shown again, and handed to the jobs the Owner ticks. No job
+     holds one (#521): for each run and key a job gets a word, and its
+     tool sends a request with that word to the run's port, or for gh to a
+     socket only that job can open. The box builds a new request and sends
+     it with the key to the one site the key is for, over TLS checked
+     against the site, if that site is also on the job's list. Only listed
+     requests go (`crates/pipeosd/src/egress/keyed.rs`): Claude's
+     messages, git's fetch and push, of GitHub's API the list of a
+     branch's pull requests and the opening, reading and merging of one
+     (nothing of GraphQL, so no `gh pr` or `gh repo`: the roles ask with
+     `gh api`), and reading and posting on pipe's boards. A refusal says
+     which request it was. An answer comes back with few of its
+     headers, never as a redirect, and is cut off if the key is in it. A
+     job can still use a key for all of that while it runs. A script that
+     sends a key to a site itself, with curl say, holds only the word and
+     is refused by the site. A key that is forgotten is taken from the jobs
+     a person gave it to. The keys are in a backup (`scripts/check-jobs`,
      `scripts/check-backup`).
    - The assistant is off until an Owner turns it on, on the Secrets page
      or with `pipeos assistant on`. pipeOS ships nothing of Anthropic's:

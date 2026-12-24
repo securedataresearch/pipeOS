@@ -27,8 +27,6 @@ use std::time::{Duration, Instant};
 
 use door::{DEFAULT_EGRESS_MAX_BYTES, EgressPolicy, EgressSummary, HostTraffic, OTHER_SITES};
 
-// nothing hands a job a word yet: the pull request that does takes this away
-#[allow(dead_code)]
 pub mod keyed;
 
 /// First loopback port reserved for per-run egress proxies (matched by `firewall.nft`).
