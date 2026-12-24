@@ -14,6 +14,7 @@ use super::http::{Answer, Asked};
 use super::pages::{moment, verdict};
 use crate::asks::NOT_AN_ANSWER;
 use crate::wanted::{self, Wanted};
+use crate::work::{names, runs};
 
 const DAYS: [&str; 7] = [
     "Monday",
@@ -727,26 +728,13 @@ fn egress_rows(folder: &Path, one: &Left) -> String {
 /// The runs in a folder, the latest first. What has a name that `pipeosd`
 /// gives nothing is not one.
 fn left(side: &Path) -> Vec<Left> {
-    let names = |dir: &Path| -> Vec<String> {
-        let entries = fs::read_dir(dir).into_iter().flatten().flatten();
-        entries
-            .filter_map(|entry| entry.file_name().into_string().ok())
-            .collect()
-    };
-    let mut runs: Vec<(u64, String)> = Vec::new();
-    for job in names(side) {
-        let of_job = names(&side.join(&job)).into_iter().filter_map(|run| run.parse().ok());
-        runs.extend(of_job.map(|run| (run, job.clone())));
-    }
-    runs.sort_by(|one, other| other.cmp(one));
-    // the older ones are on the box still, and not looked into
-    runs.truncate(LISTED);
     let files = |(run, job): (u64, String)| {
         let mut files = names(&side.join(&job).join(run.to_string()));
         files.sort();
         Left { job, run, files }
     };
-    runs.into_iter().map(files).collect()
+    // the older ones are on the box still, and not looked into
+    runs(side, LISTED).into_iter().map(files).collect()
 }
 
 /// Who approved it, and when.

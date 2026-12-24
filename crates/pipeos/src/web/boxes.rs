@@ -3,13 +3,14 @@
 
 use std::time::Duration;
 
-use door::Account;
+use door::{Account, Role};
 
 use super::Web;
 use super::html::{alone, esc, group, icon, is_owner, problem, row};
 use super::http::{Answer, Asked};
-use super::pages::{hero, small_form, verdict};
+use super::pages::{hero, moment, small_form, verdict};
 use crate::boxes::{Measured, SHORT, STANDARD, Share, Shown};
+use crate::work::Work;
 
 impl Web {
     /// The boxes, as they are this moment. The page asks for it again every
@@ -24,7 +25,9 @@ impl Web {
     pub(super) fn cluster_now(&self, who: &Account) -> String {
         let mut now = String::new();
         if self.boxes.in_a_cluster() {
-            let rows: String = self.boxes.members().iter().map(member).collect();
+            let members = self.boxes.members();
+            now += &as_a_whole(&members, self.boxes.has_listened());
+            let rows: String = members.iter().map(member).collect();
             now += &group("Boxes", &rows, "Each keeps its own people, jobs and files.");
             now += &self.count();
             if is_owner(who) {
@@ -110,6 +113,10 @@ impl Web {
 
     pub(super) fn cluster(&self, who: &Account, why: &str) -> Answer {
         let mut body = problem(why) + &self.live(who);
+        // asked when the page is opened, and not every few seconds with it
+        if self.boxes.in_a_cluster() {
+            body += &one_list(who, &self.boxes.work());
+        }
         let others: Vec<Shown> = self.boxes.members().into_iter().filter(|one| !one.is_this).collect();
         if is_owner(who) && !others.is_empty() {
             let all = self.boxes.members();
@@ -246,6 +253,87 @@ impl Web {
     }
 }
 
+/// The verdict on the cluster: whether every box answers and none says of
+/// itself that it needs somebody.
+fn as_a_whole(members: &[Shown], listened: bool) -> String {
+    if !listened && members.iter().any(|one| !one.up) {
+        return verdict("", "Looking for the other boxes", "A moment.");
+    }
+    let needs: Vec<String> = members
+        .iter()
+        .filter_map(|one| match (one.up, one.well) {
+            (false, _) => Some(format!("{} is not answering.", one.name)),
+            (true, Some(false)) => Some(format!("{} needs somebody.", one.name)),
+            _ => None,
+        })
+        .collect();
+    if needs.is_empty() {
+        let text = "Every box answers, and none says that it needs somebody.";
+        verdict(&icon("yes", "big ok"), "The cluster is working", text)
+    } else {
+        verdict(&icon("no", "big bad"), "The cluster needs somebody", &needs.join(" "))
+    }
+}
+
+/// Notices, waiting reviews and jobs of every box in one list, each marked
+/// with its box and leading there. What this person's role here does not open
+/// is left out.
+fn one_list(who: &Account, work: &[(Shown, Option<Work>)]) -> String {
+    let link = |one: &Shown, path: &str| {
+        let at = if one.is_this {
+            String::new()
+        } else {
+            format!("https://{}.local", one.name)
+        };
+        format!(r#"<a class="btn" href="{}">Open</a>"#, esc(&(at + path)))
+    };
+    let each = || {
+        work.iter()
+            .filter_map(|(one, work)| Some((one, work.as_ref()?, format!("On {}", one.name))))
+    };
+    let mut rows = String::new();
+    for (one, work, on) in each() {
+        for notice in &work.notices {
+            rows += &row(&icon("no", "bad"), notice, &on, &link(one, "/"));
+        }
+    }
+    if who.role != Role::Viewer {
+        for (one, work, on) in each() {
+            for waiting in &work.waiting {
+                let name = format!("{} waits for approval", waiting.job);
+                let second = format!("{on}, run on {}", moment(waiting.run));
+                rows += &row(&icon("file", ""), &name, &second, &link(one, "/results"));
+            }
+        }
+    }
+    if is_owner(who) {
+        for (one, work, on) in each() {
+            for job in &work.jobs {
+                let second = match (&job.next, job.running) {
+                    (_, true) => format!("{on}, running now"),
+                    (Some(next), false) => format!("{on}, next {next}"),
+                    (None, false) => on.clone(),
+                };
+                rows += &row(&icon("clock", ""), &job.name, &second, &link(one, "/jobs"));
+            }
+        }
+    }
+    if rows.is_empty() {
+        rows = row(&icon("yes", "ok"), "Nothing to show", "", "");
+    }
+    let silent: Vec<&str> = work
+        .iter()
+        .filter(|(_, work)| work.is_none())
+        .map(|(one, _)| one.name.as_str())
+        .collect();
+    let hint = if silent.is_empty() {
+        String::new()
+    } else {
+        format!("Not in this list, because they did not say: {}.", silent.join(", "))
+    };
+    group("On every box", &rows, &hint)
+}
+
 fn member(one: &Shown) -> String {
     let mut second = Vec::new();
     if one.up {
@@ -266,9 +354,8 @@ fn member(one: &Shown) -> String {
             second.push(format!("version {}", one.version));
         }
     } else {
-        second.push(match one.heard {
-            Some(ago) if ago.as_secs() < 120 => format!("Not answering, last heard {} seconds ago", ago.as_secs()),
-            Some(ago) => format!("Not answering, last heard {} minutes ago", ago.as_secs() / 60),
+        second.push(match one.seen {
+            Some(at) => format!("Not answering, last seen {}", moment(at)),
             None => "Not answering".into(),
         });
     }
