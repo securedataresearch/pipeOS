@@ -270,6 +270,9 @@ fn take_stock(settings: &Settings, list: &mut List) {
 
 /// The bytes that may still be written to the file system `folder` is on by
 /// a program that is not root, and how many it has in all.
+///
+/// The same as `room` in `crates/pipeos/src/work.rs`, on purpose: the crate the
+/// two programs share (`door`) calls nothing of the system's.
 #[allow(unsafe_code)]
 fn room(folder: &Path) -> Option<(u64, u64)> {
     let path = CString::new(folder.as_os_str().as_bytes()).ok()?;

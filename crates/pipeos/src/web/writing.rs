@@ -36,7 +36,7 @@ fn press_to(to: &str, hidden: &str, look: Look, words: &str) -> String {
 /// The way to the draft's page, from a row about it.
 fn open(draft: &Draft) -> String {
     let label = format!("Open the new job {}", draft.name);
-    labelled_link(Look::Soft, &label, DRAFT, "Open")
+    labelled_link(&label, DRAFT)
 }
 
 /// Where what the trial left is, and the names of it.
@@ -117,7 +117,7 @@ impl Web {
             .map(|name| {
                 let field = format!("file:{name}");
                 let on = if typed(&field).is_empty() { "" } else { "checked" };
-                choice_at_end("checkbox", &field, on, name)
+                choice_at_end(&field, on, name)
             })
             .collect();
         if files.is_empty() {

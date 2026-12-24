@@ -176,14 +176,14 @@ pub fn link_button(look: Look, to: &str, words: &str) -> String {
     format!(r#"<a class="{}" href="{}">{}</a>"#, look.class(), esc(to), esc(words))
 }
 
-/// A link button whose name, for a screen reader, says more than its words.
-pub fn labelled_link(look: Look, label: &str, to: &str, words: &str) -> String {
+/// The link button "Open", whose name, for a screen reader, says what it
+/// opens.
+pub fn labelled_link(label: &str, to: &str) -> String {
     format!(
-        r#"<a class="{}" href="{}" aria-label="{}">{}</a>"#,
-        look.class(),
+        r#"<a class="{}" href="{}" aria-label="{}">Open</a>"#,
+        Look::Soft.class(),
         esc(to),
-        esc(label),
-        esc(words)
+        esc(label)
     )
 }
 
@@ -295,12 +295,12 @@ pub fn choice(kind: &str, name: &str, more: &str, words: &str, second: &str) -> 
     )
 }
 
-/// The same with the mark at the end.
-pub fn choice_at_end(kind: &str, name: &str, more: &str, words: &str) -> String {
+/// The same for a tick box, with the mark at the end.
+pub fn choice_at_end(name: &str, more: &str, words: &str) -> String {
     format!(
         r#"<li><label class="row">{}{}</label></li>"#,
         chosen_words(words, ""),
-        mark(kind, name, more)
+        mark("checkbox", name, more)
     )
 }
 

@@ -168,6 +168,9 @@ pub fn nearly_full(free: u64, whole: u64) -> bool {
 
 /// The bytes a program that is not root may still write to the file system
 /// `folder` is on, and how many it has in all.
+///
+/// The same as `room` in `crates/pipeosd/src/notices.rs`, on purpose: the crate the
+/// two programs share (`door`) calls nothing of the system's.
 #[allow(unsafe_code)]
 pub fn room(folder: &Path) -> Option<(u64, u64)> {
     let path = CString::new(folder.as_os_str().as_bytes()).ok()?;

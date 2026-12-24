@@ -50,11 +50,5 @@ fn sticks(socket: &Path) -> Result<Vec<BlankStick>, ExitCode> {
 }
 
 fn describe(stick: &BlankStick) -> String {
-    let holds = if stick.empty { "empty" } else { "has something on it" };
-    format!(
-        "{}  {}, {} GB, {holds}",
-        stick.id,
-        stick.what,
-        stick.size / 1_000_000_000
-    )
+    format!("{}  {}", stick.id, crate::install::describe(stick))
 }

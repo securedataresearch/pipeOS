@@ -91,7 +91,7 @@ impl Web {
                     None => icon("clock", ""),
                 };
                 let label = format!("Open {}", job.name);
-                let end = labelled_link(Look::Soft, &label, &format!("/jobs/one?job={}", job.name), "Open");
+                let end = labelled_link(&label, &format!("/jobs/one?job={}", job.name));
                 match job.runs.first() {
                     Some(last) if last.problem.is_some() => {
                         warning_row(&mark, &job.name, &how(job), &end, Warning::JobFailed)
@@ -169,7 +169,7 @@ impl Web {
             .map(|(number, day)| {
                 let on = when.is_some_and(|when| when.days.iter().any(|on| usize::from(*on) == number));
                 let on = if on { "checked" } else { "" };
-                choice_at_end("checkbox", &format!("day{number}"), on, day)
+                choice_at_end(&format!("day{number}"), on, day)
             })
             .collect();
         let time = when.map_or("09:00".into(), |when| format!("{:02}:{:02}", when.hour, when.minute));

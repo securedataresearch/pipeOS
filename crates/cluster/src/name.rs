@@ -72,11 +72,6 @@ impl Name {
             .map(|(id, (_, said))| (id.as_str(), *said))
     }
 
-    /// Whether another box is up.
-    pub fn is_up(&self, id: &str, now: Duration) -> bool {
-        self.up(now).any(|(up, _)| up == id)
-    }
-
     /// Decides, as things are `now`, whether this box has the name; it is
     /// asked every few seconds. `order` is the cluster in its join order, with
     /// this box in it. What is returned is what to tell the others.
