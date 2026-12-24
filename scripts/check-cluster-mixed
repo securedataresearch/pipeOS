@@ -11,14 +11,14 @@ if [ "${1:-}" != inside ]; then
     # built outside, where the user's own files are
     . scripts/door-stand-ins
     as_version 2027.03
-    last=$(git describe --tags --abbrev=0 --match 'v2*' HEAD^)
-    kept=$PWD/target/released/$last
+    released=$(git describe --tags --abbrev=0 --match 'v2*' HEAD^)
+    kept=$PWD/target/released/$released
     (
         flock 8
         if [ ! -e "$kept/pipeosd-2027.03" ]; then
             from=$(mktemp -d "$PWD/target/released.XXXXXX")
-            git archive "$last" | tar -x -C "$from"
-            (cd "$from" && PIPEOS_VERSION=${last#v} CARGO_NET_OFFLINE=true CARGO_TARGET_DIR=$PWD/built \
+            git archive "$released" | tar -x -C "$from"
+            (cd "$from" && PIPEOS_VERSION=${released#v} CARGO_NET_OFFLINE=true CARGO_TARGET_DIR=$PWD/built \
                 cargo build --locked --release --target "$target" >"$t/of-last" 2>&1) || { tail -n 20 "$t/of-last"; exit 1; }
             mkdir -p "$kept"
             cp "$from/built/$target/release/pipeos" "$kept/"
@@ -28,9 +28,9 @@ if [ "${1:-}" != inside ]; then
         fi
     ) 8>"$PWD/target/released.lock"
     mkdir "$t/before" && cp "$kept"/* "$t/before/"
-    scripts/as-root "$t" unshare --net --pid --fork --kill-child --mount-proc sh "$0" inside "$t" "$bin" "$last"; exit
+    scripts/as-root "$t" unshare --net --pid --fork --kill-child --mount-proc sh "$0" inside "$t" "$bin" "$released"; exit
 fi
-t=$2 bin=$3 last=$4
+t=$2 bin=$3 released=$4
 . scripts/cluster-boxes
 
 for number in 1 2 3; do runs "$number" "$t/before"; done
@@ -75,9 +75,9 @@ change() { # change N FOLDER: box N restarts into other programs, with its data
 
 r=ok
 for number in 1 2 3; do
-    "$bin/pipeos" --socket "$t/box$number/door.sock" version | grep -q "pipeosd ${last#v}" || { echo "box $number is not on $last"; r=no; }
+    "$bin/pipeos" --socket "$t/box$number/door.sock" version | grep -q "pipeosd ${released#v}" || { echo "box $number is not on $released"; r=no; }
 done
-works 1 "all on $last"
+works 1 "all on $released"
 [ "$r" = ok ] || { echo "the beginning is not right"; fail=1; }
 change "$second" ''
 works 1 "one new, asked on an old box"
