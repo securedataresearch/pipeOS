@@ -164,6 +164,14 @@ Decided on 2026-12-11 (#454), built for #360:
 6. It publishes the image and its two signatures as a pre-release that is
    never marked latest (`scripts/check-release-channel`).
 
+The steps between the tag and the publishing are listed once, in
+`scripts/release-steps`, and the workflow runs that list. Before a tag is
+pushed, `scripts/rehearse-release VERSION` runs the same list on a
+workstation, on a scratch tag with the trial's keys and the real packages
+(about 25 minutes): a step that cannot work is found there, and not at
+GitHub after the tag (2026-12-24, when a step that nothing here had run on
+the real packages stopped a release). It publishes nothing.
+
 - The version list (#456) and add-on bundles (#444) will be signed the same
   way. The format of a signature, with its algorithm identifier,
   is in "The signature file" below.
