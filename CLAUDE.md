@@ -49,6 +49,11 @@ belongs to the whole repository, not to a branch.
   without that line runs on every change, and `sh scripts/ci.sh --all` runs
   every one (`scripts/check-ci` holds the rules). A push goes up only when that run
   passes here.
+- **Merges go through `scripts/pieces merge NUMBER...`**, and pieces for the
+  team of boxes through `scripts/pieces post` (since 2026-12-24). It joins
+  the pull requests, runs the checks on the joined files and merges them. It
+  refuses while GitHub's run on `next` goes on or when it failed, and a
+  team's piece that has not passed as it is now.
 - GitHub runs nothing on a pull request (since 2026-12-21: it was most of
   what the runs cost). The run here before the push is the pull request's
   check, and it is merged on that.

@@ -11,7 +11,7 @@ use crate::{
     Settings, accounts, back_up, backup, bring_back, certificates, clock, close_directories, fetched, given, hardware,
     health, installer, job_requests, jobs, keep_backup_key, look_at_backup, make_stick, membership, name, notices,
     offers, places, remote, resident, restart, results, run_dir, screen, state, team, the_chip, the_clock, the_offer,
-    tools, updating, volume, with_code_for_volume, write_out,
+    tools, updating, usage, volume, with_code_for_volume, write_out,
 };
 
 /// The whole of what `pipeosd` can do. One arm per request on the list.
@@ -144,6 +144,10 @@ fn carried_out(request: &Request, settings: &Settings) -> Result<Response, Strin
             };
             team::ask(data, text, &how, by)?;
             the_team(data)
+        }
+        Request::Usage {} => {
+            close_directories(settings)?;
+            the_usage(settings)?
         }
         Request::JobRequests {} => {
             close_directories(settings)?;
@@ -436,6 +440,21 @@ fn the_team(data: &Path) -> Response {
         role: role.and_then(|role| cluster::Role::named(&role)),
         asked: team::asked(data),
     }
+}
+
+fn the_usage(settings: &Settings) -> Result<Response, String> {
+    let data = &settings.data_volume;
+    if let Err(why) = usage::take_in(data, &settings.working) {
+        eprintln!("pipeosd: {why}");
+    }
+    // the box has one time zone that an Owner chose: the backup's
+    let zone = backup::chosen(&state::State::at(&settings.state_dir)).map(|chosen| chosen.when.zone);
+    Ok(usage::figures(
+        &settings.working,
+        fetched::version(data, door::Program::Claude).is_some(),
+        zone.as_deref(),
+        clock::now(),
+    ))
 }
 
 fn the_program(data: &Path, program: door::Program) -> Response {

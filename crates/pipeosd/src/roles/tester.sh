@@ -43,6 +43,11 @@ try_it() {
     else
         base=$(git symbolic-ref --short -q refs/remotes/origin/HEAD) || return
     fi
+    # a person merged it before it was tried, and nothing was added since
+    if person_merges "$detail" && git merge-base --is-ancestor "origin/$branch" "$base" 2>/dev/null; then
+        printf 'merged %s\n\nIt is in already, all of it, so I did not try it.\n' "$url" | reply "$id" && say "in already: $title"
+        return
+    fi
     git checkout -q -f -B trying "origin/$branch" && git clean -qfd || {
         say "the branch $branch is not in $repository"
         return
@@ -64,7 +69,7 @@ How this repository is worked in, and how its tests are run, is said in its file
     prompt="$prompt
 
 Say in a few plain sentences what you tried and what you found. Then end with one last line, which is exactly PASS, or FAIL: and the reason in one sentence."
-    said=$(claude -p "$prompt" --permission-mode bypassPermissions 2>&1) || {
+    said=$(ask "" "$prompt" --permission-mode bypassPermissions) || {
         say "the assistant stopped: $(printf '%s\n' "$said" | tail -n 1)"
         sleep 60
         return
@@ -112,7 +117,15 @@ pass() {
         # as it is now: trying the one before may have taken a while
         detail=$(thread "${one%:*}") || return 0
         case "$(state_of "$detail")" in
-        offered) try_it "${one%:*}" "$detail" ;;
+        offered)
+            # one that names another box is that one's, whoever asked it
+            case $(tester_named "$detail") in
+            '' | "$BOX") ;;
+            *) continue ;;
+            esac
+            time_for_a_piece
+            try_it "${one%:*}" "$detail"
+            ;;
         passed) is_it_in "${one%:*}" "$detail" ;;
         esac
         cd "$HOME" || exit 1

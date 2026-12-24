@@ -108,6 +108,7 @@ pub fn run(command: &str, socket: &Path, given: Vec<String>, yes: bool) -> Resul
         "tools" => the_box::tools(socket, first.as_deref(), given.next().as_deref()),
         "board" => the_box::fetched(socket, door::Program::Pipe, first.as_deref(), given.next().as_deref()),
         "jobs" => jobs::list(socket),
+        "usage" => the_box::usage(socket),
         "schedule" => {
             let job = needs("the job's name")?;
             let words: Vec<String> = given.collect();

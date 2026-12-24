@@ -413,7 +413,7 @@ Sam, by answering questions.
      (`crates/pipeosd/src/job_requests.rs`, #389).
    - A job can be one the box keeps running: started again each time it
      ends, fifteen seconds after it last started at the soonest, and
-     stopped after an hour if it has not ended. That is what a box's role
+     stopped after two hours if it has not ended. That is what a box's role
      in a team is (#578). An Owner types a key in once on the Secrets page:
      for Claude, for GitHub, for the pipe board, and no other name, so none
      can be one that changes how a program runs. It is kept in the vault,

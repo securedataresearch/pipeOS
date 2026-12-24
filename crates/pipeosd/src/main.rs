@@ -32,6 +32,7 @@ mod state;
 mod team;
 mod tools;
 mod updating;
+mod usage;
 mod volume;
 mod watchdog;
 mod when;
@@ -773,6 +774,10 @@ fn run_jobs_on_time(settings: &Arc<Settings>) {
                     Response::Name { name } => name,
                     _ => None,
                 };
+                // before a job's role changes, so that each call is its role's
+                if let Err(why) = usage::take_in(&settings.data_volume, &settings.working) {
+                    eprintln!("pipeosd: {why}");
+                }
                 // each is settled, whatever became of the other
                 let team = team::settle(&settings.data_volume, role, box_name.as_deref(), &settings.working);
                 resident::settle(&settings.data_volume, box_name.as_deref(), &settings.working).and(team)
@@ -837,6 +842,9 @@ fn run_jobs_on_time(settings: &Arc<Settings>) {
 /// Writes the working set to the stick, if the data volume is mounted.
 fn write_out(settings: &Settings) -> Result<(), String> {
     health::data_volume_is_mounted(&places(settings))?;
+    if let Err(why) = usage::take_in(&settings.data_volume, &settings.working) {
+        eprintln!("pipeosd: {why}");
+    }
     settings.working.write_out()
 }
 

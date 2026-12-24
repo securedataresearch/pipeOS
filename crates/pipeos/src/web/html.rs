@@ -530,6 +530,7 @@ const PAGES: &[(&str, &str, &str)] = &[
     ("/updates", "Updates", "down"),
     ("/backup", "Backup", "down"),
     ("/secrets", "Secrets", "key"),
+    ("/usage", "Usage", "clock"),
     ("/leaving", "What leaves this box", "world"),
     ("/users", "Users", "person"),
     (help::INDEX, "Help", "help"),

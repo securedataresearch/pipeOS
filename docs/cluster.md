@@ -591,6 +591,15 @@ runs it (runner). What a role does is still to come; this is who has which.
   `merged` does, and the runner puts nothing out for it. The tester looks
   at every request's first open piece on each round, so one that waits for
   a person holds up no other request.
+- **What the tester leaves alone.** A piece with the line `tester: NAME`
+  is tried by that box, and by no other. Where a person merges, a piece that
+  is in the branch already, with all that the builder sent, is `merged` and
+  not tried. A thread of the group's owner that begins with `repository:`
+  and has no mark is taken up by nobody, and the builder replies so.
+- **How long a run is.** A role's job ends by itself within the hour and is
+  started again at once, and begins no piece later than a quarter of an hour
+  into it. A piece it is on may take it to two hours; then the box stops it, and
+  what it did on that piece is lost.
 - **A key that changes.** A role's job takes its keys when it starts, and
   runs for most of an hour. When a key is typed in again, or forgotten,
   the box ends every kept job that is handed that key, and starts it again
