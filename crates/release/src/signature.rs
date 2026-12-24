@@ -42,6 +42,9 @@ pub enum Purpose {
     Image,
     /// The version list.
     VersionList,
+    /// The version list of the lab's boxes, which also names releases that
+    /// are still being tried.
+    LabVersionList,
     /// An add-on bundle.
     AddOn,
     /// The bootable installer. No box takes one: the signature is for people.
@@ -55,6 +58,7 @@ impl Purpose {
         match self {
             Self::Image => "image",
             Self::VersionList => "version-list",
+            Self::LabVersionList => "lab-version-list",
             Self::AddOn => "add-on",
             Self::Installer => "installer",
         }

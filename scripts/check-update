@@ -288,6 +288,22 @@ updates   none newer, by the list of $today
     && r=ok || { r=no; echo "$said"; cat "$t/published/version-list"; }
 row "a release put on the published list is offered to a box that fetches it, one taken off is not, and one that is not well signed cannot be put on" "$r"
 
+# two lists (#381). The lab's names a version that the ordinary one does not.
+# An ordinary box is handed the lab's list in the place of its own
+mkdir "$t/two"; cp "$t/published/version-list" "$t/published/version-list.sig" "$t/two/"
+LAB=yes KEYS=image/trial-keys PIPEOS_RELEASE_KEY_ED25519=$ed PIPEOS_RELEASE_KEY_ML_DSA_87=$ml \
+    scripts/next-version-list "$bin/pipeos-sign" "$t/two" add 2027.04 "$t/image" >/dev/null 2>&1
+pipeosd=$t/pipeosd-2027.03 on_slot a
+ask look "file://$t/two/lab-version-list"; a=$out; ask updates; b=$(echo "$out" | tail -n 1)
+ask lab-box on; ask look "file://$t/two/lab-version-list"; c=$out
+ask lab-box off; d=$(echo "$out" | tail -n 1)
+stop
+echo "$a" | grep -q 'refused\|not a signed one' && ! echo "$a$b$d" | grep -q '2027.04 is newer' \
+    && [ "$b" = "updates   none newer, by the list of $today" ] && [ "$d" = "$b" ] \
+    && echo "$c" | grep -q "^list      the lab's" && echo "$c" | grep -q "^updates   2027.04 is newer, by the list of $today\$" \
+    && r=ok || { r=no; printf '%s\n' "$a" "$b" "$c" "$d"; }
+row "a lab box reads a list of versions of its own, and a version put on it is not offered to an office's box, even one that is handed the lab's list" "$r"
+
 # the same from the web (#376): the box fetches the version its list offers
 # and its signature file from where releases are, here a directory. First
 # there is another image there, as long and as well signed: a version that

@@ -847,6 +847,12 @@ pub enum Request {
     },
     /// Is there a newer version this box may be offered?
     Offer {},
+    /// Make this box one of the lab's, which reads a version list of its own
+    /// with versions that are still being tried on it, or an ordinary one.
+    LabBox {
+        /// Whether it is to be one.
+        on: bool,
+    },
     /// What the clock says, when it was last set, and whether it can be
     /// right. It is not part of the health verdict, which decides whether
     /// an update is kept.
@@ -1233,8 +1239,11 @@ pub enum Response {
         /// The name of the box that came back.
         name: String,
     },
-    /// The answer to [`Request::AcceptList`] and [`Request::Offer`].
+    /// The answer to [`Request::AcceptList`], [`Request::Offer`] and
+    /// [`Request::LabBox`].
     Offer {
+        /// Whether this is one of the lab's boxes, by the lab's list.
+        lab: bool,
         /// The version that is running.
         running: String,
         /// The newest version the box may be offered, if one is newer.
@@ -1647,6 +1656,7 @@ mod tests {
             Request::WriteOut {},
             Request::Clock {},
             Request::Offer {},
+            Request::LabBox { on: true },
             Request::Sticks {},
             Request::MakeStick { stick: "sdb-9".into() },
             Request::Keys {},

@@ -18,9 +18,9 @@ use std::time::Duration;
 
 use door::{Request, Response};
 
-/// Where the list is: the repository's `version-list` branch, which the
-/// workflow that signs it writes.
-const HERE: &str = "https://raw.githubusercontent.com/securedataresearch/pipeOS/version-list/version-list";
+/// Where the lists are: the repository's `version-list` branch, which the
+/// workflow that signs them writes.
+const HERE: &str = "https://raw.githubusercontent.com/securedataresearch/pipeOS/version-list";
 
 /// No list or signature file is larger.
 const LARGEST: &str = "32768";
@@ -30,20 +30,27 @@ const HOUR: u64 = 3600;
 /// Fetches the list at `from`, or where it is published, and gives it to
 /// `pipeosd`.
 pub fn once(socket: &Path, from: Option<&str>) -> Result<(), String> {
-    match door::ask(socket, &fetched(from)?) {
-        Ok(Response::Offer { .. }) => Ok(()),
+    let ask = |request: &Request| match door::ask(socket, request) {
         Ok(Response::Refused { reason }) => Err(reason),
-        Ok(other) => Err(format!("pipeosd gave an answer to a different question: {other:?}")),
+        Ok(answer) => Ok(answer),
         Err(e) => Err(format!("pipeosd not reached at {}: {e}", socket.display())),
-    }
+    };
+    newest(ask, from)
 }
 
-/// The list at `from`, or where it is published, with its signature file:
-/// as the request that gives them to `pipeosd`.
-pub fn fetched(from: Option<&str>) -> Result<Request, String> {
-    let list = fetch(from.unwrap_or(HERE), from.is_none())?;
-    let signature = fetch(&format!("{}.sig", from.unwrap_or(HERE)), from.is_none())?;
-    Ok(Request::AcceptList { list, signature })
+/// The same, by whoever can `ask` pipeosd. Which of the two lists is fetched
+/// is `pipeosd`'s to say: a box of the lab's has another.
+pub fn newest(ask: impl Fn(&Request) -> Result<Response, String>, from: Option<&str>) -> Result<(), String> {
+    let of_offer = |answer| match answer {
+        Response::Offer { lab, .. } => Ok(lab),
+        other => Err(format!("pipeosd gave an answer to a different question: {other:?}")),
+    };
+    let lab = of_offer(ask(&Request::Offer {})?)?;
+    let published = format!("{HERE}/{}", if lab { "lab-version-list" } else { "version-list" });
+    let at = from.unwrap_or(&published);
+    let list = fetch(at, from.is_none())?;
+    let signature = fetch(&format!("{at}.sig"), from.is_none())?;
+    of_offer(ask(&Request::AcceptList { list, signature })?).map(drop)
 }
 
 /// Looks once a day until it is stopped: first within the hour after the
