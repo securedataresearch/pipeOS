@@ -218,6 +218,37 @@ echo "$a" | grep -q 'It has not run yet' && echo "$b" | grep -q "${started}Worke
     && r=ok || { r=no; for said in "$a" "$b" "$c" "$d"; do echo "$said" | grep -o '<b>Started[^/]*</b><small>[^<]*' || true; done; }
 row "Each job shows its recent runs with start, duration and result" "$r"
 
+# ---- a job that waits for a secret (#386, #412): two runs by its schedule
+# with no GitHub key on the box, and Home says it in one row all along
+web sam /jobs/save -d new=yes -d job=payroll --data-urlencode 'script=#!/bin/sh
+echo "ran:$GH_TOKEN" >> ran' -d day0=on -d day1=on -d day2=on -d day3=on -d day4=on -d day5=on -d day6=on \
+    -d time="$(date -u -d '1 hour ago' +%H:%M)" -d zone=UTC >/dev/null
+web sam /jobs/kept -d job=payroll -d GH_TOKEN=on >/dev/null
+told() { web "$1" / | grep -o 'The job [a-z]* waits for a key' | tr '\n' '|'; }
+ran=$t/data/jobs/payroll/files/ran
+# as if the box had been off at its time: it is caught up with, by the schedule
+missed() {
+    rm -f "$t/data/jobs/payroll/last-started"
+    sed -i 's/"since":[0-9]*/"since":0/' "$t/data/jobs/payroll/plan"
+    i=0
+    until [ "$(cat "$ran" 2>/dev/null | wc -l)" -ge "$1" ] \
+        && ! web sam '/jobs/one?job=payroll' | grep -q 'Running now'; do
+        i=$((i + 1)); [ "$i" -lt 60 ] || return 1; sleep 1
+    done
+}
+one='The job payroll waits for a key|'
+a=$(told sam)
+missed 1 && b=$(told sam) || b='did not run'
+missed 2 && c=$(told sam) || c='did not run'
+d=$(told Ben)
+web sam /secrets/keep -d name=GH_TOKEN -d value=at-last >/dev/null
+e=$(told sam)
+web sam /secrets/forget -d name=GH_TOKEN >/dev/null
+[ "$a" = "$one" ] && [ "$b" = "$one" ] && [ "$c" = "$one" ] && [ -z "$d$e" ] && [ "$(grep -cx 'ran:' "$ran")" = 2 ] \
+    && r=ok || { r=no; echo "$a / $b / $c / $d / $e"; cat "$ran"; tail -5 "$t/run/log"; }
+ask remove-job payroll
+row "A job that waits for a secret tells the owner once, not on every run" "$r"
+
 # ---- the assistant's program, fetched when an Owner turns it on (#578)
 # Anthropic's site is a folder served on this machine: the newest version,
 # its list of builds, and the program

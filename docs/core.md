@@ -462,6 +462,15 @@ Sam, by answering questions.
    stick, and so does when each job last started, so that a job is not run
    twice.
 3. **Secrets are never shown again** once saved (#521).
+   - A job that waits for one tells the Owner once, not on every run (#386;
+     the frozen version's defect, #412). The box sends no message: Home
+     shows an Owner one row under "Needs you" for each job that is handed a
+     key the box does not hold, naming the keys. It is worked out from what
+     the box holds each time the page is made, so no run adds to it and a
+     restart changes nothing. It goes when the keys are typed in, and is
+     there again if one is forgotten. Either of Claude's two keys does for a
+     job handed both, and the box's own assistant does not wait for
+     GitHub's. The job still runs at its times, without the key.
 4. **The Files page does everything**: look, download, upload, change and
    delete, for Owners and Reviewers. A Viewer sees and downloads published
    results only. What is deleted stays in a bin for 30 days, and is emptied

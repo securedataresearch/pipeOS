@@ -525,6 +525,7 @@ impl Web {
             && let Ok((jobs, _)) = &jobs
         {
             needs += &self.asks_of(jobs, "/");
+            needs += &notices::waiting_jobs(jobs);
         }
         if let Ok((jobs, results)) = &jobs {
             needs += &notices::failed_jobs(who, jobs);

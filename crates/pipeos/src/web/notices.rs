@@ -1,6 +1,7 @@
 //! The notices on Home for what went wrong (#394): a job that failed, a
-//! version that was rejected, and a disk with no room left. Each is read
-//! from what the box keeps, and is there for as long as that says so.
+//! version that was rejected, and a disk with no room left; and for a job
+//! that waits for a key (#386). Each is read from what the box keeps, and is
+//! there for as long as that says so.
 
 use std::path::Path;
 
@@ -25,6 +26,24 @@ pub(super) fn failed_jobs(who: &Account, jobs: &[Job]) -> String {
         };
         let name = format!("The job {} did not work", job.name);
         Some(row(&icon("no", "bad"), &name, &second, &end))
+    });
+    rows.collect()
+}
+
+/// One row for each job that waits for a key, for an Owner, who alone can
+/// type it in. It is one row however often the job has run meanwhile.
+pub(super) fn waiting_jobs(jobs: &[Job]) -> String {
+    let rows = jobs.iter().filter_map(|job| {
+        let (last, first) = job.waits.split_last()?;
+        let (needs, them) = if first.is_empty() {
+            (last.clone(), "it")
+        } else {
+            (format!("{} and {last}", first.join(", ")), "them")
+        };
+        let name = format!("The job {} waits for a key", job.name);
+        let second = format!("It needs {needs}. Type {them} in on the Secrets page.");
+        let end = r#"<a class="btn" href="/secrets">See secrets</a>"#;
+        Some(row(&icon("key", ""), &name, &second, end))
     });
     rows.collect()
 }
