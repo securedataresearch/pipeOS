@@ -502,10 +502,10 @@ asked_since() { for number in 2 3 4; do grep -qs stays-job "$d/box$number/state/
 within 90 asked_since || { r=no; echo "the others have not asked for the jobs"; }
 same_lists 1 2 3 4 || { r=no; echo "the lists differ"; }
 for number in 2 3 4; do
-    found=$(grep -rlaE 'Staysuser|stays-secret|stays-site|stays-in-the' "$d/box$number")
+    found=$(grep -rlaE 'Staysuser|stays-secret|stays-site|stays-in-the' "$d/box$number" || true)
     [ -z "$found" ] || { r=no; echo "box $number has: $found"; }
     # by name: the job is nowhere but in what was heard, and no file came
-    found=$({ grep -rla stays-job "$d/box$number" | grep -v '/state/heard-jobs$'; find "$d/box$number" -name 'stays-*'; })
+    found=$({ grep -rla stays-job "$d/box$number" | grep -v '/state/heard-jobs$' || true; find "$d/box$number" -name 'stays-*'; })
     [ -z "$found" ] || { r=no; echo "box $number has: $found"; }
 done
 job_on 1 remove-job stays-job || true
