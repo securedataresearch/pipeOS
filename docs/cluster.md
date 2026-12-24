@@ -128,8 +128,12 @@ Nor are the accounts that had been copied to the dead box: they may have been
 changed or taken away since. Each box that made some is asked for them as
 they are now, and counts the replacement as having them from then on, so that
 a later change or removal there reaches it. A box hands them over only while
-it does not hear the dead one. One that is switched off cannot, and the page
-says so: an Owner copies them again afterwards. A member is believed when it
+it does not hear the dead one. One that is switched off cannot, nor can one
+that has only just lost it, and after the dead box was removed nobody has
+them to hand over. The page names who is then not brought back, and an Owner
+copies them again afterwards. If the box would have no Owner that way, the
+Owners in the backup stay, with the passwords it has, and the page says that
+before and after. A member is believed when it
 says that it takes a box's place, so one that somebody got hold of could be
 handed the accounts, with their passwords as kept, of a box that is down.
 Before anything is changed the page says when the backup was made and what
