@@ -35,7 +35,14 @@ t=$2 bin=$3 released=$4
 
 for number in 1 2 3; do runs "$number" "$t/before"; done
 a_cluster 3
-for number in 1 2 3; do job_on "$number" set-job "of-$number" "$t/tidy"; done
+# what each box has and no other: a job that ran, a person and a file
+for number in 1 2 3; do
+    printf '#!/bin/sh\necho said "on box" %s\n' "$number" > "$t/says"
+    job_on "$number" set-job "of-$number" "$t/says" && job_on "$number" run-job "of-$number" || echo "box $number has no job that ran"
+    head -c 300000 /dev/urandom > "$t/file-$number"
+    get "$number" /users/add -X POST -d "name=Only$number&password=seven+other+words+here&role=viewer" >/dev/null
+    get "$number" /files/put -X POST -F "file=@$t/file-$number;filename=rota.bin" >/dev/null
+done
 
 # works: every box shows all three as there; what each has is on the first
 # box's page; an account and a key given on one box reach all, and are taken
@@ -54,6 +61,7 @@ works() {
     within 40 all_there || said="$said; not every box is shown as there"
     within 60 somebody || said="$said; nobody answers to the name"
     within 40 all_jobs || said="$said; not every job is listed"
+    for box in 1 2 3; do holds "$box"; done
     get "$1" /users/add -X POST -d 'name=Ada&password=seven+other+words+here&role=viewer' >/dev/null
     get "$1" /users/copy -X POST -d 'name=Ada&every=on' >/dev/null
     get "$1" /secrets/keep -X POST -d name=GH_TOKEN -d value=for-all -d everywhere=on >/dev/null
@@ -64,6 +72,16 @@ works() {
     given="$given, $(has '"name":"Ada"' state/accounts) $(has for-all vault/key-GH_TOKEN)"
     [ "$given" = 'yyy yyy, nnn nnn' ] || said="$said; an account and a key: $given"
     [ -z "$said" ] || { echo "$2$said"; r=no; }
+}
+# holds N: box N still has its job, and what the job's run left to be read;
+# its person, who signs in; and its file, unchanged
+holds() {
+    get "$1" "/jobs/one?job=of-$1" >/dev/null
+    grep -q "said on box $1" "$t/page" && [ "$(grep -o '>Started ' "$t/page" | wc -l)" = 1 ] || said="$said; the job of box $1"
+    [ "$(get "$1" /files/one?name=rota.bin)" = 200 ] && cmp -s "$t/page" "$t/file-$1" || said="$said; the file of box $1"
+    mv "$t/jar$1" "$t/jar"
+    [ "$(get "$1" /sign-in -X POST -d "name=Only$1&password=seven+other+words+here")" = 303 ] || said="$said; the person of box $1"
+    mv "$t/jar" "$t/jar$1"
 }
 up() { get "$number" /sign-in >/dev/null; [ "$(get "$number" /sign-in)" = 200 ]; }
 change() { # change N FOLDER: box N restarts into other programs, with its data
@@ -86,7 +104,7 @@ change "$third" ''
 works 1 "two new, asked on the old box"
 change 1 ''
 works 1 "all new"
-row "three boxes are updated from the version released last one after another, and at every step each shows all of them, one list has the jobs of all, and an account and a key reach every box and are taken back" "$r"
+row "three boxes are updated from the version released last one after another, and at every step each shows all of them, one list has the jobs of all, an account and a key reach every box and are taken back, and no box has lost a job, a person or a file" "$r"
 
 r=ok
 change "$second" "$t/before"
