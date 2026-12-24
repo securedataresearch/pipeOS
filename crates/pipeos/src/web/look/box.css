@@ -118,6 +118,7 @@ dialog > * + * { margin-top: .85rem; } dialog h2 { font-size: 1.3rem; }
 .bad .todo { display: inline-block; padding: .7rem .25rem; }
 .manual { display: grid; gap: .9rem; } .manual .steps li + li { margin-top: .35rem; } .manual .steps { line-height: 1.45; }
 .form { display: grid; gap: 1.6rem; }
+.list pre { margin: 0; padding: .7rem .9rem; font: .85rem/1.5 monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
 /* a handout (#422): black on white whatever the reader's system, and no task split over two sheets */
 :root:has(.paper) { --window: #ffffff; --ink: #000000; --quiet: #000000; --bright: #000000; color-scheme: light; }
 .paper { max-width: 40rem; margin: 0 auto; padding: 1.5rem 1rem; }

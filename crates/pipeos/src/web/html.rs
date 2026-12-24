@@ -112,6 +112,13 @@ pub fn group(title: &str, rows: &str, hint: &str) -> String {
     format!(r#"<section class="group">{title}<ul class="list">{rows}</ul>{hint}</section>"#)
 }
 
+/// Text as it is, line by line, such as a script: under its title, with a
+/// line of help under it.
+pub fn shown(title: &str, text: &str, hint: &str) -> String {
+    let rows = format!("<li><pre>{}</pre></li>", esc(text));
+    group(title, &rows, hint)
+}
+
 /// What went wrong, said where a person reads next, and what to do.
 pub fn problem(why: &str, warning: Warning) -> String {
     let mut letters = why.chars();

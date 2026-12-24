@@ -39,17 +39,20 @@ pub fn folder(data: &Path) -> PathBuf {
     data.join("results")
 }
 
+/// Where what a run left goes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Goes {
+    /// It waits for somebody to approve it.
+    Held,
+    /// The job is trusted.
+    Published { to_files: bool },
+    /// It was the trial of a script: for the Owner who looks at that.
+    Tried,
+}
+
 /// Copies what a run left in `from`, which belongs to `user`. It says how
 /// many files there were.
-pub fn gather(
-    data: &Path,
-    job: &str,
-    run: u64,
-    from: &Path,
-    user: u32,
-    trusted: bool,
-    to_files: bool,
-) -> Result<usize, String> {
+pub fn gather(data: &Path, job: &str, run: u64, from: &Path, user: u32, goes: Goes) -> Result<usize, String> {
     let _one = ONE.lock().unwrap_or_else(PoisonError::into_inner);
     // each opened once, and looked at and copied through that one opening:
     // something of the job's may have outlived it and swap a name meanwhile
@@ -58,14 +61,18 @@ pub fn gather(
         return Ok(0);
     }
     let results = folder(data);
-    let side = results.join(if trusted { "published" } else { "held" });
+    let side = results.join(match goes {
+        Goes::Held => "held",
+        Goes::Published { .. } => "published",
+        Goes::Tried => "tried",
+    });
     let failed = |e: io::Error| format!("what it left cannot be kept: {e}");
     let copy = || {
         let group = fs::metadata(&results)?.gid();
         let open = |dir: &Path| directory(dir, 0, group, 0o750);
         open(&side)?;
         open(&side.join(job))?;
-        if !trusted && fs::read_dir(side.join(job))?.count() >= MOST_WAITING {
+        if goes == Goes::Held && fs::read_dir(side.join(job))?.count() >= MOST_WAITING {
             return Err(io::Error::other(format!(
                 "{MOST_WAITING} results of this job wait already"
             )));
@@ -92,7 +99,7 @@ pub fn gather(
         File::open(side.join(job))?.sync_all()
     };
     copy().map_err(failed)?;
-    if trusted && to_files {
+    if goes == (Goes::Published { to_files: true }) {
         put_in_files(data, job, run, &side.join(job).join(run.to_string()))?;
     }
     Ok(files.len())

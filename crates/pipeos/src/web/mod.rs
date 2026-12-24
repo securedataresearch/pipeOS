@@ -26,6 +26,7 @@ mod trust;
 mod updates;
 mod usage;
 mod volume;
+mod writing;
 
 use std::collections::BTreeMap;
 use std::io::{self, Write as _};

@@ -106,4 +106,57 @@ echo "$a" | tr '\n' ' ' | grep -q '^1 .*Pipe says: invalid or revoked cluster ke
     && ! grep -rqs cluster-key "$t/data" && r=ok || { r=no; echo "$a" | head -4; echo "$c|$b|$d|$(cat "$t/enrolled")"; grep -rls cluster-key "$t/data"; }
 row "an Owner's cluster key from pipe gives the box a name of its own there: the box keeps the key for that name, and the cluster key nowhere" "$r"
 
+# ---- a task in words becomes a job (#387). The assistant's program is the
+# stand-in, where a job finds the one the box fetched
+ln -s "$t/claude" "$t/data/assistant/claude"
+as 800 sh -c "echo Ada,7.5 > '$t/data/files/hours.csv'; echo not-for-anyone > '$t/data/files/other.txt'"
+writes=$t/data/jobs/assistant-writes
+draft() { web sam /jobs/draft; }
+number() { draft | grep -o 'name="id" value="[0-9]*"' | head -n 1 | grep -o '[0-9]*'; }
+answered() { grep -q '"done":true' "$writes/draft" 2>/dev/null; }
+web sam /jobs/write -d job=total --data-urlencode 'task=Add up the hours.' --data-urlencode 'wanted=One file with the total.' \
+    -d file:hours.csv=on >/dev/null
+before=$(draft); leaves=$(web sam /leaving); early=no
+[ -e "$writes/files/claude-was-given" ] && early=yes
+web sam /jobs/draft/send -d "id=$(number)" >/dev/null
+within 120 answered || true
+given=$(cat "$writes/files/claude-was-given" 2>/dev/null || true)
+seen=$(draft)
+left=$(web sam '/jobs/draft/file?name=total.txt')
+[ "$early" = no ] && echo "$before" | grep -q 'hours.csv' && echo "$before" | grep -q 'Send to Anthropic' \
+    && echo "$leaves" | grep -q 'are sent when an Owner presses Send: what was typed, and hours.csv' \
+    && echo "$seen" | grep -q 'cp &quot;$OFFICE/hours.csv&quot;' && echo "$seen" | grep -q '<pre>added up, key:</pre>' \
+    && echo "$seen" | grep -q 'It asked for rates.example.org' && [ "$left" = Ada,7.5 ] \
+    && echo "$seen" | grep -q 'Add this job' && [ ! -e "$t/data/jobs/total" ] && ! web sam /results | grep -q total.txt \
+    && r=ok || { r=no; echo "$early|$left"; echo "$seen" | tail -40; cat "$writes/draft" "$writes/output" 2>/dev/null; tail -5 "$t/run/log"; }
+row "The owner sees a test result before the job is scheduled" "$r"
+
+web sam /jobs/draft/add -d "id=$(number)" >/dev/null
+ask run-job total; ran="$rc $out"
+ask jobs; jobs=$out
+echo "$given" | grep -q 'Add up the hours' && echo "$given" | grep -q 'Ada,7.5' && ! echo "$given" | grep -q 'not-for-anyone\|claude-key\|subscription\|board-key' \
+    && echo "$ran" | grep -q '^0 added up, key:$' && ! grep -q claude "$t/data/jobs/total/run" \
+    && [ ! -e "$t/data/jobs/total/plan" ] \
+    && [ ! -e "$writes" ] && [ ! -e "$t/data/jobs/assistant-tries" ] && ! echo "$jobs" | grep -q assistant- \
+    && r=ok || { r=no; echo "$ran"; echo "$jobs"; echo "$given"; cat "$t/data/jobs/total/plan" 2>/dev/null; tail -5 "$t/run/log"; }
+row "A task described in words ends as a script job with no assistant in its regular run" "$r"
+
+printf '#!/bin/sh\necho oh no\nexit 3\n' > "$t/broken"
+ask new-job broken "$t/broken"
+ask run-job broken
+page=$(web sam '/jobs/one?job=broken')
+web sam /jobs/look -d job=broken >/dev/null
+web sam /jobs/draft/send -d "id=$(number)" >/dev/null
+within 120 answered || true
+given=$(cat "$writes/files/claude-was-given" 2>/dev/null || true)
+seen=$(draft)
+cmp -s "$t/broken" "$t/data/jobs/broken/run" && same=yes || same=no
+web sam /jobs/draft/add -d "id=$(number)" >/dev/null
+echo "$page" | grep -q 'Ask the assistant to look at it' && echo "$given" | grep -q 'the script reported that it failed' \
+    && echo "$given" | grep -q 'oh no' && echo "$seen" | grep -q 'What the job has now' \
+    && echo "$seen" | grep -q 'What the assistant proposes' && echo "$seen" | grep -q 'put right' && [ "$same" = yes ] \
+    && grep -q 'echo put right' "$t/data/jobs/broken/run" && r=ok \
+    || { r=no; echo "$same"; echo "$given"; echo "$seen" | tail -30; tail -5 "$t/run/log"; }
+row "A failed run offers to have the assistant look at it, which proposes a change for approval and never edits the job by itself" "$r"
+
 ended

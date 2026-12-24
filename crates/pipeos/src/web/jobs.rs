@@ -95,7 +95,8 @@ impl Web {
                 }
             })
             .collect();
-        let new = r#"<div class="go"><a class="btn main pill" href="/jobs/one">New job</a></div>"#;
+        let new = r#"<div class="go"><a class="btn main pill" href="/jobs/one">New job</a></div>"#.to_string()
+            + &self.writing_on_jobs();
         let body = if jobs.is_empty() {
             problem(why, Warning::JobRefused)
                 + &verdict(
@@ -103,9 +104,9 @@ impl Web {
                     "No jobs yet",
                     "A job is a script that the box runs at the times you choose.",
                 )
-                + new
+                + &new
         } else {
-            problem(why, Warning::JobRefused) + &group("Jobs", &rows, "") + new
+            problem(why, Warning::JobRefused) + &group("Jobs", &rows, "") + &new
         };
         Ok(Answer::page(200, self.page(who, "/jobs", "Jobs", &body)))
     }
@@ -217,6 +218,10 @@ impl Web {
             }
             let (_, folder) = self.the_jobs().unwrap_or_default();
             let decisions = fs::read_to_string(folder.join("decisions")).unwrap_or_default();
+            let failed = job.runs.first().is_some_and(|last| last.problem.is_some());
+            if failed && !job.kept && !job.running {
+                body += &self.ask_to_look(&job.name);
+            }
             body += &about(job, &trusts(&decisions, &job.name));
         }
         Answer::page(200, self.page(who, "/jobs", "Jobs", &body))

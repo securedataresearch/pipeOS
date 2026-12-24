@@ -473,6 +473,66 @@ pub struct JobAnswer {
     pub at: u64,
 }
 
+/// A script the assistant is asked to write for a job, or to put right
+/// (#387): what was asked, and what came of it. It is not a job until an
+/// Owner adds it. A box has one at a time.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Draft {
+    /// What the box knows this one by.
+    pub id: u64,
+    /// The job's name.
+    pub name: String,
+    /// It is a change to a job that is there, whose last run failed.
+    pub fix: bool,
+    /// What the job should do, in the Owner's words.
+    pub task: String,
+    /// What should come out of it.
+    pub wanted: String,
+    /// The office's files that are sent.
+    pub files: Vec<String>,
+    /// The sites the assistant may reach besides Claude's.
+    pub sites: Vec<String>,
+    /// An Owner sent it to the assistant.
+    pub sent: bool,
+    /// The assistant and the trial are over.
+    pub done: bool,
+    /// They are going on.
+    pub working: bool,
+    /// Of a change: the script the job has.
+    pub was: String,
+    /// Why its last run failed.
+    pub why: String,
+    /// What that run printed.
+    pub printed: String,
+    /// What the assistant said of its script.
+    pub note: String,
+    /// The script, or empty.
+    pub script: String,
+    /// Why there is none.
+    pub problem: Option<String>,
+    /// What the trial of the script made.
+    pub tried: Option<Trial>,
+    /// The sites the assistant asked for and was refused.
+    pub asked: Vec<String>,
+}
+
+/// One trial of a script: run by the box as a job's run is, without the
+/// assistant and with no site allowed.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Trial {
+    /// Why it did not work, if it did not.
+    pub problem: Option<String>,
+    /// The end of what it printed.
+    pub printed: String,
+    /// What it left is in `tried/JOB/RUN`, in the folder of the results, if
+    /// it left anything.
+    pub run: Option<u64>,
+    /// What it asked for on the network and was refused.
+    pub refused: Vec<String>,
+}
+
 /// A program the box fetches for itself when an Owner turns it on, since
 /// pipeOS ships neither (#578).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -1251,6 +1311,55 @@ pub enum Request {
         /// Whose.
         name: String,
     },
+    /// The script the assistant was asked for, if there is one. Also says
+    /// whether the assistant is on.
+    Draft {},
+    /// Make ready to ask the assistant for a job's script. Nothing is sent
+    /// until [`Request::SendDraft`].
+    StartDraft {
+        /// The job's name.
+        name: String,
+        /// What it should do.
+        task: String,
+        /// What should come out.
+        wanted: String,
+        /// The office's files it reads.
+        files: Vec<String>,
+        /// The account that asked.
+        by: String,
+    },
+    /// Make ready to ask the assistant to look at a job whose last run
+    /// failed. Nothing is sent until [`Request::SendDraft`].
+    FixJob {
+        /// The job.
+        job: String,
+        /// The account that asked.
+        by: String,
+    },
+    /// Send it to the assistant, try what comes back, and answer when both
+    /// are over.
+    SendDraft {
+        /// Which, as [`Draft::id`] says.
+        id: u64,
+    },
+    /// Let the assistant reach a site too, and be ready to send it again.
+    AllowDraftSite {
+        /// Which.
+        id: u64,
+        /// The site.
+        site: String,
+        /// The account that allowed it.
+        by: String,
+    },
+    /// Add the script as a job, or make it the script of the job it changes.
+    AddDraft {
+        /// Which.
+        id: u64,
+        /// The account that added it.
+        by: String,
+    },
+    /// Do not: it is forgotten.
+    DropDraft {},
     /// Run a job now, as its own user, and wait for it: at most
     /// [`JOB_LIMIT`].
     RunJob {
@@ -1637,6 +1746,13 @@ pub enum Response {
         /// The end of what it printed.
         output: String,
     },
+    /// The answer to [`Request::Draft`] and to each request about one.
+    Draft {
+        /// Whether the assistant is on. When it is not, there is no draft.
+        assistant: bool,
+        /// It.
+        draft: Option<Box<Draft>>,
+    },
     /// The request was not carried out.
     Refused {
         /// Why, in words a person can read.
@@ -1879,6 +1995,29 @@ mod tests {
                 by: "Sam".into(),
             },
             Request::RunJob { job: "x".into() },
+            Request::Draft {},
+            Request::StartDraft {
+                name: "x".into(),
+                task: "x".into(),
+                wanted: "x".into(),
+                files: vec!["a.csv".into()],
+                by: "Sam".into(),
+            },
+            Request::FixJob {
+                job: "x".into(),
+                by: "Sam".into(),
+            },
+            Request::SendDraft { id: 1 },
+            Request::AllowDraftSite {
+                id: 1,
+                site: "api.example".into(),
+                by: "Sam".into(),
+            },
+            Request::AddDraft {
+                id: 1,
+                by: "Sam".into(),
+            },
+            Request::DropDraft {},
             Request::WriteOut {},
             Request::Clock {},
             Request::Offer {},

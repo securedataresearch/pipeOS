@@ -63,6 +63,26 @@ claude-key/*) echo "by use" > "$HOME/claude-was-paid" ;;
 *) echo "Invalid API key" >&2; exit 1 ;;
 esac
 printf '%s\n' "$@" > "$HOME/claude-was-asked"
+# asked to write a job's script (#387): what it is given comes on its input,
+# and is kept to look at
+case "$*" in *--tools*)
+    cat > "$HOME/claude-was-given"
+    if grep -q 'did not work' "$HOME/claude-was-given"; then
+        printf 'It no longer ends with 3.\n\n```sh\n#!/bin/sh\necho put right\n```\n'
+    else
+        cat <<'ANSWER'
+It copies the hours.
+
+```sh
+#!/bin/sh
+cp "$OFFICE/hours.csv" "$RESULTS/total.txt"
+echo "added up, key:${ANTHROPIC_API_KEY:-}${CLAUDE_CODE_OAUTH_TOKEN:-}"
+curl -s -m 5 -o /dev/null https://rates.example.org/ || true
+```
+ANSWER
+    fi
+    exit ;;
+esac
 case "$*" in
 *--resume*) echo "You wrote before: $(cat "$HOME/first-said"). And now: $2"; exit ;;
 *"this was written to you"*) printf '%s' "$2" | tail -n 1 > "$HOME/first-said"; echo "I have read it."; exit ;;

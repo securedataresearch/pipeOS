@@ -151,6 +151,15 @@ impl Web {
             ("POST", "/jobs/not-now", Some(_)) => Ok(self.not_now(asked)),
             ("POST", "/jobs/forget", Some(who)) => self.forget_site(who, asked),
             ("POST", "/jobs/remove", Some(who)) => self.remove_job(who, asked.typed("job")),
+            ("GET", "/jobs/write", Some(who)) => self.write_form(who, None, ""),
+            ("POST", "/jobs/write", Some(who)) => self.write_job(who, asked),
+            ("POST", "/jobs/look", Some(who)) => self.look_at_job(who, asked),
+            ("GET", "/jobs/draft", Some(who)) => self.draft_page(who, ""),
+            ("GET", "/jobs/draft/now", Some(_)) => self.draft_part(),
+            ("GET", "/jobs/draft/file", Some(who)) => self.draft_file(who, asked),
+            ("POST", "/jobs/draft/send" | "/jobs/draft/allow" | "/jobs/draft/add" | "/jobs/draft/drop", Some(who)) => {
+                self.draft_pressed(who, asked)
+            }
             ("GET", "/requests", Some(who)) => self.requests(who, ""),
             ("POST", "/requests/ask", Some(who)) => self.ask_for_job(who, asked),
             ("POST", "/requests/answer", Some(who)) => self.answer_request(who, asked),

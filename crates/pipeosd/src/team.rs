@@ -43,9 +43,19 @@ pub fn script(role: Role) -> String {
         Role::Builder => include_str!("roles/builder.sh"),
         Role::Tester => include_str!("roles/tester.sh"),
         Role::Runner => include_str!("roles/runner.sh"),
-        Role::TesterAndRunner => return format!("{}\n{}", include_str!("roles/common.sh"), both()),
+        Role::TesterAndRunner => return format!("{}\n{}", common(), both()),
     };
-    format!("{}\n{part}", include_str!("roles/common.sh"))
+    format!("{}\n{part}", common())
+}
+
+/// What every role's script begins with.
+pub fn common() -> String {
+    format!("{}\n{}", include_str!("roles/common.sh"), include_str!("roles/ask.sh"))
+}
+
+/// What a script begins with that only calls the assistant.
+pub fn common_of_a_call() -> String {
+    format!("#!/bin/sh\nset -u\n{}", include_str!("roles/ask.sh"))
 }
 
 /// The tester's script and the runner's as one: each is a `pass` that is

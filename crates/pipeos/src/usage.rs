@@ -67,6 +67,7 @@ pub fn role(role: &str) -> &str {
         "runner" => "Runner",
         "tester-and-runner" => "Tester and runner",
         "resident" => "This box's own assistant",
+        "writer" => "Writing a job's script",
         other => other,
     }
 }
