@@ -164,6 +164,11 @@ impl Talk {
     /// The next line. One that is not on the list is an error of the kind
     /// `InvalidData`.
     pub fn hear<T: DeserializeOwned>(&mut self) -> io::Result<T> {
+        self.hear_at_most(LONGEST)
+    }
+
+    /// The same, for a line of at most `longest` bytes.
+    pub fn hear_at_most<T: DeserializeOwned>(&mut self, longest: usize) -> io::Result<T> {
         // only what is new is looked through
         let mut looked = 0;
         let end = loop {
@@ -171,7 +176,7 @@ impl Talk {
                 break looked + end;
             }
             looked = self.held.len();
-            if self.held.len() > LONGEST {
+            if self.held.len() > longest {
                 return Err(io::ErrorKind::InvalidData.into());
             }
             let mut piece = [0; 16 * 1024];
@@ -181,6 +186,9 @@ impl Talk {
             }
             self.held.extend(&piece[..length]);
         };
+        if end > longest {
+            return Err(io::ErrorKind::InvalidData.into());
+        }
         let line: Vec<u8> = self.held.drain(..=end).collect();
         serde_json::from_slice(&line).map_err(|_| io::ErrorKind::InvalidData.into())
     }

@@ -234,6 +234,10 @@ impl Web {
     /// never a password or a key. Listed until an Owner says it is done.
     pub(super) fn removed(&self, who: &Account) -> Result<Answer, String> {
         let (taken, silent) = self.boxes.gather_taken_out()?;
+        // a box by itself with nothing to see to has no such page either
+        if taken.is_empty() && !self.boxes.in_a_cluster() {
+            return Ok(Answer::go_to("/"));
+        }
         let mut body = String::new();
         for gone in &taken {
             let mut rows: String = gone
