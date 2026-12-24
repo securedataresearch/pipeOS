@@ -1,5 +1,7 @@
 use super::*;
 
+mod run;
+
 fn goes(name: &str, via: Via, github: bool, method: &str, target: &str) -> bool {
     let (path, query) = target.split_once('?').map_or((target, None), |(p, q)| (p, Some(q)));
     route(name, via, github, method, path, query).is_some()

@@ -43,9 +43,39 @@ ask() { out=$(as 800 "$t/pipeos" --socket "$t/run/door.sock" "$@" 2>&1) && rc=0 
 refusals() { echo "$1" | grep -c 'Permission denied' || true; }
 
 mkdir -m 0755 "$t/run"
-"$t/pipeosd" --allow-uid 800 --socket "$t/run/door.sock" --sys-root "$sys" --data-volume "$t/data" --mounts "$t/mounts" \
+# the sites a key is for (#521), stood in for on this machine with an
+# authority of its own: what reaches them, and with what, is written down
+tls() { openssl req -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 2 "$@" 2>/dev/null; }
+tls -x509 -subj /CN=stand-in-authority -keyout "$t/ca.key" -out "$t/roots"
+tls -subj /CN=stand-in -keyout "$t/site.key" -out "$t/site.csr"
+echo "subjectAltName=DNS:github.com,DNS:api.github.com,DNS:api.anthropic.com,DNS:pipe.online" > "$t/site.names"
+openssl x509 -req -in "$t/site.csr" -CA "$t/roots" -CAkey "$t/ca.key" -CAcreateserial -days 2 -extfile "$t/site.names" -out "$t/site.pem" 2>/dev/null
+cat > "$t/site.py" <<'SITE'
+import http.server, ssl, sys
+class Site(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        with open(sys.argv[1] + "/reached", "a") as log:
+            print(self.headers["Host"], self.path, self.headers["Authorization"], file=log)
+        self.send_response(200)
+        self.send_header("Content-Length", "2")
+        self.end_headers()
+        self.wfile.write(b"{}")
+    def log_message(self, *args):
+        pass
+server = http.server.ThreadingHTTPServer(("127.0.0.1", 443), Site)
+tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+tls.load_cert_chain(sys.argv[1] + "/site.pem", sys.argv[1] + "/site.key")
+server.socket = tls.wrap_socket(server.socket, server_side=True)
+server.serve_forever()
+SITE
+python3 -I "$t/site.py" "$t" >/dev/null 2>&1 &
+sites=$!
+stood_in=''
+for name in github.com api.github.com api.anthropic.com pipe.online; do stood_in="$stood_in --egress-test-host $name=127.0.0.1"; done
+# shellcheck disable=SC2086  # options
+"$t/pipeosd" --egress-test-loopback --egress-test-roots "$t/roots" $stood_in --allow-uid 800 --socket "$t/run/door.sock" --sys-root "$sys" --data-volume "$t/data" --mounts "$t/mounts" \
     --build-tools "$t/build-tools.lock" 2>"$t/run/log" &
-pid=$!
+pid="$! $sites"
 i=0
 until ask version; echo "$out" | grep -q 'pipeosd [0-9u]'; do
     i=$((i + 1)); [ "$i" -lt 200 ] || { echo "pipeosd did not start"; cat "$t/run/log"; exit 1; }
@@ -179,30 +209,49 @@ row "the page says who allowed a site, and an Owner takes it back there with one
 web sam /secrets/keep -d name=GH_TOKEN --data-urlencode 'value=token "with" a quote' >/dev/null
 web sam /secrets/keep -d name=PATH -d value=/tmp >/dev/null
 script='#!/bin/sh
-echo "has:$GH_TOKEN:$ANTHROPIC_API_KEY" >> seen'
+git ls-remote https://github.com/acme/site.git >/dev/null 2>&1
+{ env; cat /proc/[0-9]*/environ; } 2>/dev/null | tr "\0" "\n" > everything
+echo "has:${#GH_TOKEN}:$ANTHROPIC_API_KEY" >> seen'
 for job in helper other; do
     web sam /jobs/save -d new=yes -d job=$job --data-urlencode "script=$script" -d time=06:00 -d zone=UTC >/dev/null
+    ask allow $job github.com
 done
 web sam /jobs/kept -d job=helper -d kept=on -d GH_TOKEN=on -d ANTHROPIC_API_KEY=on >/dev/null
 ask run-job other
 seen=$t/data/jobs/helper/files/seen
 i=0; until [ "$(cat "$seen" 2>/dev/null | wc -l)" -ge 2 ]; do i=$((i + 1)); [ "$i" -lt 60 ] || break; sleep 1; done
-web sam /jobs/kept -d job=helper >/dev/null
 first=$(sort -u "$seen")
+# how git sends a key, and whether it has reached the site so
+basic() { printf 'x-access-token:%s' "$1" | base64 -w0; }
+reached() { i=0; until grep -qF "github.com /acme/site.git/info/refs?service=git-upload-pack Basic $(basic "$1")" "$t/reached" 2>/dev/null; do i=$((i + 1)); [ "$i" -lt 60 ] || return 1; sleep 1; done; }
+reached 'token "with" a quote' && a=ok || a=no
+# a job that was handed its key before the site was kept beside it goes on
+# using it, with nobody touching it
+sed -i 's/,"sites":{[^}]*}//' "$t/data/jobs/helper/plan"
+grep -q sites "$t/data/jobs/helper/plan" && a=no
+: > "$t/reached"
+reached 'token "with" a quote' || a=no
+web sam /jobs/kept -d job=helper >/dev/null
+# the key is nowhere the job can look, and nowhere in what is kept of it
+for key in 'a quote' "$(basic 'token "with" a quote')"; do
+    ! grep -rqaF "$key" "$t/data/jobs" "$t/data/results" "$t/run/log" || a=no
+    ! web sam '/jobs/one?job=helper' | grep -qF "$key" || a=no
+done
+grep -q '^GH_TOKEN=' "$t/data/jobs/helper/files/everything" || a=no
 # typed in again it is replaced, and forgotten the job is handed nothing (#521)
 soon() { i=0; until grep -qx "$1" "$seen"; do i=$((i + 1)); [ "$i" -lt 60 ] || return 1; sleep 1; done; }
 web sam /secrets/keep -d name=GH_TOKEN -d value=second >/dev/null
 web sam /jobs/kept -d job=helper -d kept=on -d GH_TOKEN=on >/dev/null
-soon 'has:second:' && a=ok || a=no
+reached second || a=no
 kept=$(stat -c %a:%u "$t/data/vault/key-GH_TOKEN")
 web sam /secrets/forget -d name=GH_TOKEN >/dev/null
-soon 'has::' && [ ! -e "$t/data/vault/key-GH_TOKEN" ] || a=no
+soon 'has:0:' && [ ! -e "$t/data/vault/key-GH_TOKEN" ] || a=no
 web sam /jobs/kept -d job=helper >/dev/null
-[ "$a" = ok ] && [ "$first" = 'has:token "with" a quote:' ] && [ "$(wc -l < "$seen")" -ge 2 ] \
-    && [ "$(cat "$t/data/jobs/other/files/seen")" = "has::" ] && [ ! -e "$t/data/vault/key-PATH" ] && [ "$kept" = 600:0 ] \
-    && ! web sam /secrets | grep -q 'a quote' && ! web sam '/jobs/one?job=helper' | grep -q 'a quote' \
-    && r=ok || { r=no; cat "$seen"; ls -l "$t/data/vault"; cat "$t/run/log"; }
-row "a key an Owner typed in once reaches the job it is handed to, unchanged, and no other; typed in again it is replaced, and forgotten it is gone; a job that is kept running is started again when it ends" "$r"
+[ "$a" = ok ] && [ "$first" = 'has:64:' ] \
+    && [ "$(cat "$t/data/jobs/other/files/seen")" = "has:0:" ] && [ ! -e "$t/data/vault/key-PATH" ] && [ "$kept" = 600:0 ] \
+    && ! web sam /secrets | grep -q 'a quote' \
+    && r=ok || { r=no; cat "$seen" "$t/reached"; ls -l "$t/data/vault"; cat "$t/run/log"; }
+row "a key an Owner typed in once reaches its site unchanged for the job it is handed to, and no other, and that job never holds it; typed in again it is replaced, and forgotten it is gone; a job that is kept running is started again when it ends" "$r"
 
 # ---- what a job's page says of its runs (#386): one that never ran, one that
 # worked, one that failed and one that is still going
@@ -386,7 +435,7 @@ d=$(stat -c %U:%a "$kept/claude-1.2.3")
 publish 1.3.0 "something else" "$(printf '%064d' 0)"
 ask assistant on http://127.0.0.1:18099; e=$rc$out
 ask assistant; f=$out
-[ "$a" = "the assistant is off" ] && [ "$b" = "the assistant is on: Claude Code 1.2.3" ] && [ "$c" = "claude 1.2.3, key typed-once, others 1" ] && [ "$d" = root:755 ] \
+[ "$a" = "the assistant is off" ] && [ "$b" = "the assistant is on: Claude Code 1.2.3" ] && [ "$c" = "claude 1.2.3, key [a word], others 1" ] && [ "$d" = root:755 ] \
     && echo "$e" | grep -q '^1.*not the program Anthropic published' && [ "$f" = "$b" ] && [ ! -e "$kept/claude-1.3.0" ] \
     && [ -z "$(ls "$kept/incoming")" ] && web Ada /leaving | grep -q 'downloads.claude.ai' && r=ok || { r=no; echo "$a|$b|$c|$d|$e|$f"; ls -la "$kept"; }
 row "an Owner turns the assistant on: the box fetches its program, a job runs it by name with the key it was handed, and one that is not what Anthropic published is refused and changes nothing" "$r"
@@ -406,7 +455,7 @@ claude' -d time=06:00 -d zone=UTC >/dev/null
 web sam /jobs/kept -d job=posts -d PIPE_RELAY_TOKEN=on >/dev/null
 ask run-job posts; c=$(echo "$out" | grep '^pipe\|^claude' | tr '\n' '|')
 d=$(stat -c %U:%a "$t/data/board/pipe-0.9.1")
-[ "$a" = "the board is off" ] && [ "$b" = "the board is on: pipe 0.9.1" ] && [ "$c" = "pipe 0.9.1, token for-the-board|claude 1.2.3, key , others 1|" ] && [ "$d" = root:755 ] \
+[ "$a" = "the board is off" ] && [ "$b" = "the board is on: pipe 0.9.1" ] && [ "$c" = "pipe 0.9.1, token [a word]|claude 1.2.3, key , others 1|" ] && [ "$d" = root:755 ] \
     && web Ada /leaving | grep -q 'release.pipeterminal.com' && web sam /secrets | grep -q 'The board is on' && r=ok || { r=no; echo "$a|$b|$c|$d"; ls -la "$t/data/board"; }
 row "an Owner turns the board on: the box fetches pipe, keeps it if it is what pipe published, and a job runs it by name beside the assistant" "$r"
 
@@ -435,18 +484,18 @@ row "an Owner turns the build tools on: the box takes the files its list names a
 # when it started, and may run for an hour. The box ends it, and starts it
 # again with the new key as it starts any kept job that ended
 script='#!/bin/sh
-echo "has:$GH_TOKEN" >> seen
+git ls-remote https://github.com/acme/site.git >/dev/null 2>&1
 sleep 300'
 web sam /secrets/keep -d name=GH_TOKEN -d value=first >/dev/null
 web sam /jobs/save -d new=yes -d job=stays --data-urlencode "script=$script" -d time=06:00 -d zone=UTC >/dev/null
+ask allow stays github.com
 web sam /jobs/kept -d job=stays -d kept=on -d GH_TOKEN=on >/dev/null
-seen=$t/data/jobs/stays/files/seen
-soon 'has:first' && a=ok || a=no
+reached first && a=ok || a=no
 before=$(date +%s)
-web sam /secrets/keep -d name=GH_TOKEN -d value=second >/dev/null
-soon 'has:second' || a=no
+web sam /secrets/keep -d name=GH_TOKEN -d value=second-time >/dev/null
+reached second-time || a=no
 took=$(($(date +%s) - before))
-[ "$a" = ok ] && [ "$took" -lt 60 ] && r=ok || { r=no; cat "$seen"; tail -5 "$t/run/log"; }
+[ "$a" = ok ] && [ "$took" -lt 60 ] && r=ok || { r=no; cat "$t/reached"; tail -5 "$t/run/log"; }
 row "a key that is typed in again reaches a job that is kept running and has it, within a minute ($took seconds)" "$r"
 
 # ---- the same jobs, good and bad, to the page and to the command (#386): each

@@ -118,6 +118,9 @@ struct Plan {
     kept: bool,
     /// The keys it is handed, by name.
     keys: Vec<String>,
+    /// The site each of them was given for, by name (`egress::keyed`). One
+    /// that was given before this was kept is for the site it is for now.
+    sites: BTreeMap<String, String>,
     /// The role in a team whose job this is, if it is one (`team.rs`).
     role: Option<String>,
     /// For a role's job: what the box is called, which is its address.
@@ -337,8 +340,27 @@ pub fn set_kept(data: &Path, name: &str, kept: bool, keys: &[String], by: &str) 
     eprintln!("pipeosd: {by} had the job {name} kept running: {kept}, with the keys {keys:?}");
     change_plan(data, name, |plan| {
         plan.kept = kept;
-        plan.keys = keys.to_vec();
+        give(plan, keys);
     })
+}
+
+/// Hands a job these keys, each for the site it is for.
+fn give(plan: &mut Plan, keys: &[String]) {
+    plan.keys = keys.to_vec();
+    let sites = keys
+        .iter()
+        .filter_map(|key| Some((key.clone(), egress::keyed::site_of(key)?.into())));
+    plan.sites = sites.collect();
+}
+
+/// The keys a run of a job may use: those it was given, for the site each is
+/// still for, that the box holds.
+fn may_use<'a>(data: &Path, plan: &'a Plan) -> Vec<&'a str> {
+    let still = |key: &str| {
+        let given_for = plan.sites.get(key).map(String::as_str);
+        given_for.is_none_or(|site| egress::keyed::site_of(key) == Some(site)) && key_file(data, key).is_file()
+    };
+    plan.keys.iter().map(String::as_str).filter(|key| still(key)).collect()
 }
 
 /// Whether there is such a job, and then which role's it is, if any.
@@ -365,7 +387,7 @@ pub fn set_role(
         plan.role = role.map(Into::into);
         plan.box_name = box_name.map(Into::into);
         plan.kept = kept;
-        plan.keys = keys.to_vec();
+        give(plan, keys);
     })
 }
 
@@ -432,7 +454,9 @@ pub fn set_key(data: &Path, name: &str, value: Option<&str>) -> Result<(), Strin
 /// Ends the run of every job that is kept running and is handed the key
 /// `name`: a job takes its keys when it starts, so one that runs would go on
 /// with the old one, for most of an hour if it is a role's. The box starts
-/// it again as it does any kept job that ended.
+/// it again as it does any kept job that ended. A key that was forgotten is
+/// also taken from the jobs a person gave it to, so that another typed in
+/// under its name goes to none of them; a role's keys are pipeOS's to say.
 pub fn stop_kept_handed(data: &Path, name: &str) {
     for job in names(data).unwrap_or_default() {
         let folder = data.join("jobs").join(&job);
@@ -441,6 +465,15 @@ pub fn stop_kept_handed(data: &Path, name: &str) {
         if plan.kept && plan.keys.iter().any(|key| key == name) && running() {
             eprintln!("pipeosd: the key {name} changed: the job {job} is started again with it");
             if let Err(why) = stop(data, &job) {
+                eprintln!("pipeosd: {why}");
+            }
+        }
+        if !key_file(data, name).is_file() && plan.role.is_none() && plan.keys.iter().any(|key| key == name) {
+            let taken = change_plan(data, &job, |plan| {
+                plan.keys.retain(|key| key != name);
+                plan.sites.remove(name);
+            });
+            if let Err(why) = taken {
                 eprintln!("pipeosd: {why}");
             }
         }
@@ -580,7 +613,8 @@ pub fn printed_end(data: &Path, name: &str, most: u64) -> String {
         Ok(end)
     };
     let text = String::from_utf8_lossy(&read().unwrap_or_default()).into_owned();
-    text.chars().filter(|c| *c == '\n' || !c.is_control()).collect()
+    let text = text.chars().filter(|c| *c == '\n' || !c.is_control()).collect();
+    egress::keyed::without_words(&data.join("jobs").join(name), text)
 }
 
 /// Every job, and how it is getting on.
@@ -1160,6 +1194,13 @@ pub fn run(
     results::remove(&leaves)
         .and_then(|()| directory(&leaves, user, user, 0o700))
         .map_err(|e| format!("the job {name} has nowhere to leave results: {e}"))?;
+    // its keys, which it never holds: it has a word for each, which the box
+    // trades for the key on the way to the one site that key is for
+    let mut keys = egress::keyed::Keys::new(data.join("vault"), &may_use(data, &plan))?;
+    let gh = folder.join("gh");
+    keys.open_socket(&gh, user)
+        .map_err(|e| format!("the job {name} has no way to GitHub: {e}"))?;
+    keys.remember(&folder);
     // also for a job with no site allowed: what it asks for is refused, and
     // written down, which is how an Owner is asked about it (#386)
     let proxy = egress::RunningProxy::start(
@@ -1167,7 +1208,7 @@ pub fn run(
         reach_of(&plan),
         Instant::now() + limit,
         egress_test.clone(),
-        None,
+        Some(keys),
     )?;
     let started_at = write_started(&folder).map_err(|e| format!("the job {name} was not started: {e}"))?;
     // Another user with no groups of root's, which the standard library
@@ -1229,13 +1270,6 @@ pub fn run(
             .env("DISABLE_AUTOUPDATER", "1")
             .env("USE_BUILTIN_RIPGREP", "0");
     }
-    // its keys, which it holds for as long as it runs: it can still reach
-    // only the sites that were allowed it
-    for key in &plan.keys {
-        if let Ok(value) = fs::read_to_string(key_file(data, key)) {
-            command.env(key, value);
-        }
-    }
     let started = command.spawn();
     let mut child = match started {
         Ok(child) => child,
@@ -1262,6 +1296,9 @@ pub fn run(
     };
     let swept = stop_all_of(user);
     let egress_summary = proxy.finish();
+    if let Err(why) = results::remove(&gh) {
+        eprintln!("pipeosd: {}: {why}", gh.display());
+    }
     // once more, now that it writes nothing: one that was quick, or wrote
     // much at the end, has failed too
     let has_room = room_left(data, name, room);
@@ -1323,7 +1360,7 @@ pub fn run(
         .seek(SeekFrom::Start(length.saturating_sub(OUTPUT_SHOWN)))
         .and_then(|_| output.take(OUTPUT_SHOWN).read_to_end(&mut end))
         .map_err(|e| format!("what the job printed cannot be read: {e}"))?;
-    let mut output = String::from_utf8_lossy(&end).into_owned();
+    let mut output = egress::keyed::without_words(&folder, String::from_utf8_lossy(&end).into_owned());
     if let Some(signal) = status.signal() {
         output.push_str(&format!("\nstopped by signal {signal}"));
     }
@@ -1452,6 +1489,35 @@ mod tests {
         let held = names(&["ANTHROPIC_API_KEY", "PIPE_RELAY_TOKEN"]);
         assert_eq!(waits_for(&all, Some(crate::resident::JOB), &held), names(&[]));
         assert_eq!(waits_for(&all, Some("builder"), &held), names(&["the GitHub key"]));
+    }
+
+    #[test]
+    fn a_job_that_was_handed_a_key_before_keeps_it_for_the_site_it_was_for() {
+        let data = std::env::temp_dir().join(format!("pipeosd-grants-{}", std::process::id()));
+        for folder in ["vault", "jobs/old", "jobs/team"] {
+            fs::create_dir_all(data.join(folder)).unwrap();
+        }
+        // as a plan was written until now: names, and nothing of a site
+        let before = r#"{"kept":true,"keys":["GH_TOKEN","PIPE_RELAY_TOKEN"]}"#;
+        let role = r#"{"kept":true,"keys":["GH_TOKEN"],"role":"builder"}"#;
+        fs::write(data.join("jobs/old/plan"), before).unwrap();
+        fs::write(data.join("jobs/team/plan"), role).unwrap();
+        set_key(&data, "GH_TOKEN", Some("stand-in")).unwrap();
+        let plan = plan_of(&data.join("jobs/old"));
+        assert_eq!(may_use(&data, &plan), ["GH_TOKEN"]);
+        // given for another site than the name is for now: it goes to nobody
+        let mut moved = plan_of(&data.join("jobs/old"));
+        moved.sites.insert("GH_TOKEN".into(), "elsewhere.example".into());
+        assert!(may_use(&data, &moved).is_empty());
+        // forgotten, it is taken from the job a person gave it to, so that the
+        // next under its name is not that job's; a role goes on having it
+        set_key(&data, "GH_TOKEN", None).unwrap();
+        stop_kept_handed(&data, "GH_TOKEN");
+        set_key(&data, "GH_TOKEN", Some("another")).unwrap();
+        assert!(may_use(&data, &plan_of(&data.join("jobs/old"))).is_empty());
+        assert_eq!(plan_of(&data.join("jobs/old")).keys, ["PIPE_RELAY_TOKEN"]);
+        assert_eq!(may_use(&data, &plan_of(&data.join("jobs/team"))), ["GH_TOKEN"]);
+        fs::remove_dir_all(&data).unwrap();
     }
 
     #[test]
