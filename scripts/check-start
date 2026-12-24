@@ -622,8 +622,8 @@ if "$here/scripts/make-broken-image" --frozen "$img" "$t/frozen.squashfs" 2027.0
 else r=no; show "$t/frozen.log"; fi
 row "an update to a version that freezes is written without setting the watchdog off, and the watchdog brings the old version back" "$r"
 
-# the security chip (#439), on one stick over three starts: a value the chip
-# closed is opened by it after a restart, and not by another machine's chip.
+# the security chip (#439), on one stick over three starts: the chip
+# answers the same after a restart, and another machine's chip does not.
 # Directly and not by GRUB: 3 short starts
 rm -f "$t/stick.firmware"
 # shellcheck disable=SC2016  # the command is for the shell in the machine
@@ -632,10 +632,10 @@ if stick "$img" "$t/stick" >/dev/null \
     && vm --on "$t/stick" --chip "$t/chip-one" --run "$chip" "$img" "$t/c-close.log" >/dev/null \
     && vm --on "$t/stick" --chip "$t/chip-one" --run "$chip" "$img" "$t/c-open.log" >/dev/null \
     && vm --on "$t/stick" --chip "$t/chip-two" --run "$chip" "$img" "$t/c-other.log" >/dev/null \
-    && grep -aq '^chip  *TPM 2.0 made by .* bits; closed a value' "$t/c-close.log" \
-    && grep -aq '^chip  *TPM 2.0 made by .* bits; opened what it closed at an earlier start' "$t/c-open.log" \
-    && grep -aq '^chip  *it does not work: ' "$t/c-other.log"; then r=ok; else r=no; show "$t/c-close.log" "$t/c-open.log" "$t/c-other.log"; fi
-row "what the machine's security chip closed it opens after a restart, and another machine's chip does not" "$r"
+    && grep -aq '^chip  *TPM 2.0 made by .* 256 bits; it answers, and is asked the same at the next start' "$t/c-close.log" \
+    && grep -aq '^chip  *TPM 2.0 made by .* 256 bits; it answers as it did at an earlier start' "$t/c-open.log" \
+    && grep -aq '^chip  *it does not work: it does not answer as it did' "$t/c-other.log"; then r=ok; else r=no; show "$t/c-close.log" "$t/c-open.log" "$t/c-other.log"; fi
+row "the machine's security chip gives the same answer after a restart, and another machine's chip does not" "$r"
 
 # the working set (#520), on one stick over three starts: a job is run and
 # the box restarted; it is run again, and the power cut as soon as it ends;
