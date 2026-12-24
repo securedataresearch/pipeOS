@@ -47,13 +47,14 @@ write "$new/bin/ar" "$libs" "$final/root/usr/bin/ar"
 write "$new/bin/ranlib" "$libs" "$final/root/usr/bin/ranlib"
 [ ! -x "$root/usr/bin/make" ] || write "$new/bin/make" "$libs" "$final/root/usr/bin/make"
 
-# Rust, as the Rust project packs it: the compiler, cargo and the standard
-# library for this kind of machine, and nothing else of the file
+# Rust, as the Rust project packs it: the compiler, cargo, the standard
+# library for this kind of machine, and what `cargo fmt` and `cargo clippy`
+# need, which pipeOS's own check of a change runs (scripts/check-build)
 for r in "$packed"/rust-*.tar.xz; do
     [ -f "$r" ] || continue
     top=${r##*/}; top=${top%.tar.xz}
     mkdir -p "$new/unpacked" "$new/rust"
-    for part in rustc cargo rust-std-x86_64-unknown-linux-musl; do
+    for part in rustc cargo rust-std-x86_64-unknown-linux-musl rustfmt-preview clippy-preview; do
         # by the xz of the list: the system's own cannot read this file
         "$root/lib/ld-musl-x86_64.so.1" --library-path "$root/lib:$root/usr/lib" "$root/usr/bin/xz" -dc "$r" \
             | tar -x -o -C "$new/unpacked" "$top/$part"
@@ -62,9 +63,30 @@ for r in "$packed"/rust-*.tar.xz; do
         rm -rf "$new/unpacked/$top"
     done
     rm -rf "$new/unpacked" "$new/rust/manifest.in"
-    for name in rustc rustdoc; do
+    for name in rustc rustdoc rustfmt clippy-driver; do
         write "$new/bin/$name" "$libs:$final/rust/lib" "$final/rust/bin/$name"
     done
+    # `cargo fmt` asks cargo about the checkout, and is told which cargo:
+    # the one that started it names the loader
+    before="export CARGO=\"$final/bin/cargo\" RUSTFMT=\"$final/bin/rustfmt\""
+    write "$new/bin/cargo-fmt" "$libs:$final/rust/lib" "$final/rust/bin/cargo-fmt"
+    before=
+    # `cargo clippy`, as the Rust project's own cargo-clippy does it. That
+    # one looks for clippy-driver beside the program it is, which here is
+    # the loader, so it is not used
+    cat > "$new/bin/cargo-clippy" <<CLIPPY
+#!/bin/sh
+[ "\${1:-}" != clippy ] || shift
+lints=
+for a in "\$@"; do
+    shift
+    if [ -n "\${after:-}" ]; then lints="\$lints\${a}__CLIPPY_HACKERY__"; else
+        if [ "\$a" = -- ]; then after=1; else set -- "\$@" "\$a"; fi
+    fi
+done
+CLIPPY_ARGS=\$lints RUSTC_WORKSPACE_WRAPPER="$final/bin/clippy-driver" exec "$final/bin/cargo" check "\$@"
+CLIPPY
+    chmod 0755 "$new/bin/cargo-clippy"
     # cargo is told which compiler and linker are the box's, and to build
     # the one C library of pipeOS by its own steps
     before="export RUSTC=\"$final/bin/rustc\" RUSTDOC=\"$final/bin/rustdoc\" AWS_LC_SYS_CMAKE_BUILDER=0

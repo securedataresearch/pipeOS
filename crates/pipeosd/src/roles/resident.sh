@@ -42,7 +42,10 @@ if command -v cargo >/dev/null 2>&1; then
   There is no rustup and no other toolchain, and cargo fetches nothing
   that the job's sites do not allow: a checkout of pipeOS builds from its
   own vendor/ folder with cargo build --locked and is tested with
-  cargo test --locked. The slow checks that start virtual machines
+  cargo test --locked. Where cargo fmt and cargo clippy are there
+  (boxes whose build tools were fetched from 2026.12.7 on), a change to
+  pipeOS passes cargo fmt --check and cargo clippy --locked
+  --all-targets -- -D warnings before it is offered. The slow checks that start virtual machines
   (scripts/check-image, scripts/check-start) are not for a box: say that
   they are still to be run.
 NOTE
