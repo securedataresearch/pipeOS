@@ -452,6 +452,9 @@ pub enum Decided {
     /// The sites the job may reach were set: [`Decision::sites`].
     #[serde(rename = "sites")]
     Sites,
+    /// Old published results of the job were cleared.
+    #[serde(rename = "cleared")]
+    Cleared,
 }
 
 /// One run of a job.
@@ -710,6 +713,16 @@ pub enum Request {
         /// Whether to publish it.
         approve: bool,
         /// Who decided.
+        by: String,
+    },
+    /// Erase what a job published from runs that started before a time.
+    /// What waits for approval stays.
+    ClearResults {
+        /// The job.
+        job: String,
+        /// In seconds since 1970.
+        before: u64,
+        /// Who said so.
         by: String,
     },
     /// Write the working set, which is kept in memory, to the stick now.

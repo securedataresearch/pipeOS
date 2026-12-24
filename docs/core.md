@@ -353,8 +353,10 @@ Sam, by answering questions.
      a Viewer see it. The dashboard reads results and changes nothing
      (`crates/pipeosd/src/results.rs`, #389). One run leaves at most 50
      files and 20 MB; 20 runs of a job may wait, and one file a job writes
-     is at most 64 MB. Nothing clears what was published yet, and nothing
-     limits how much a job writes in all.
+     is at most 64 MB. Nothing is cleared by itself: an Owner clears a
+     job's published results older than a month, a year, or all of them,
+     which is written down too. Nothing limits how much a job writes in
+     all.
    - A Reviewer asks for a job in words; an Owner answers yes or no, and
      may open a new job with the request's name in it and no script. Nothing
      a request says is run, so it is not on the list a team is handed

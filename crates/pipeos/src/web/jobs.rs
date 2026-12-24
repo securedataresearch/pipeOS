@@ -5,11 +5,12 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use door::{Account, Decided, Decision, EgressSummary, Job, Request, Response, Role, When};
 
 use super::Web;
-use super::html::{esc, field, group, icon, page_link, problem, row};
+use super::html::{esc, field, group, icon, is_owner, page_link, problem, row};
 use super::http::{Answer, Asked};
 use super::pages::{moment, verdict};
 use crate::asks::NOT_AN_ANSWER;
@@ -42,6 +43,11 @@ const FILES_EACH: usize = 2;
 
 /// How many published runs are shown, the latest first.
 const SHOWN: usize = 50;
+
+/// How many times a job's trust was given or withdrawn are shown.
+const TRUSTS_SHOWN: usize = 10;
+
+const DAY: u64 = 24 * 60 * 60;
 
 /// One run whose files are on the box.
 struct Left {
@@ -203,7 +209,9 @@ impl Web {
             if !asks.is_empty() {
                 body = group("Needs you", &asks, "") + &body;
             }
-            body += &about(job);
+            let (_, folder) = self.the_jobs().unwrap_or_default();
+            let decisions = fs::read_to_string(folder.join("decisions")).unwrap_or_default();
+            body += &about(job, &trusts(&decisions, &job.name));
         }
         Answer::page(200, self.page(who, "/jobs", "Jobs", &body))
     }
@@ -414,6 +422,15 @@ impl Web {
         }
         if published.is_empty() {
             body += &group("Published", &row(&icon("file", ""), "Nothing yet", "", ""), "");
+        } else if is_owner(who) {
+            let choose = r#"<a class="btn" href="/results/old">Choose</a>"#;
+            let old = row(
+                &icon("clock", ""),
+                "Clear old results",
+                "Nothing is cleared by itself",
+                choose,
+            );
+            body += &group("Room on the box", &old, "");
         }
         Ok(Answer::page(200, self.page(who, "/results", "Results", &body)))
     }
@@ -431,6 +448,66 @@ impl Web {
         match self.ask(&decide) {
             Ok(_) => Ok(Answer::go_to("/results")),
             Err(why) => self.results(who, &why),
+        }
+    }
+
+    /// How many published results each job has that are older than each of
+    /// the times there are to choose from, and a button that clears them.
+    pub(super) fn old_results(&self, who: &Account, why: &str) -> Result<Answer, String> {
+        let (_, folder) = self.the_jobs()?;
+        let published = folder.join("published");
+        let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
+        let mut jobs = names(&published);
+        jobs.sort();
+        let mut body = problem(why);
+        let mut any = false;
+        for job in jobs {
+            let runs: Vec<u64> = names(&published.join(&job))
+                .iter()
+                .filter_map(|run| run.parse().ok())
+                .collect();
+            if runs.is_empty() {
+                continue;
+            }
+            any = true;
+            // the time goes with the button, so that what is cleared is what
+            // was counted, however long the page was open
+            let rows: String = [
+                ("Older than a month", now.saturating_sub(30 * DAY)),
+                ("Older than a year", now.saturating_sub(365 * DAY)),
+                ("All of them", now + 1),
+            ]
+            .into_iter()
+            .map(|(name, before)| clear_row(&job, name, before, runs.iter().filter(|run| **run < before).count()))
+            .collect();
+            body += &group(
+                &format!("{job}: {} published", counted(runs.len())),
+                &rows,
+                "What you clear is gone for good: its files cannot be brought back. What still waits for approval is never cleared.",
+            );
+        }
+        if !any {
+            let none = row(&icon("file", ""), "Nothing is published", "", "");
+            body += &group("Old results", &none, "");
+        }
+        Ok(Answer::page(
+            200,
+            self.page(who, "/results", "Clear old results", &body),
+        ))
+    }
+
+    pub(super) fn clear_results(&self, who: &Account, asked: &Asked) -> Result<Answer, String> {
+        let Ok(before) = asked.typed("before").parse() else {
+            return self.old_results(who, "choose how old");
+        };
+        let clear = Request::ClearResults {
+            job: asked.typed("job").into(),
+            before,
+            by: who.name.clone(),
+        };
+        match self.ask(&clear) {
+            Ok(_) => Ok(Answer::go_to("/results/old")),
+            Err(why) => self.old_results(who, &why),
         }
     }
 
@@ -518,8 +595,45 @@ fn lasted(seconds: u64) -> String {
     }
 }
 
+fn counted(results: usize) -> String {
+    format!("{results} result{}", if results == 1 { "" } else { "s" })
+}
+
+/// One choice of how old, with how many that is and the button that clears
+/// them.
+fn clear_row(job: &str, name: &str, before: u64, many: usize) -> String {
+    if many == 0 {
+        return row(&icon("clock", ""), name, "None", "");
+    }
+    let many = counted(many);
+    let job = esc(job);
+    let end = format!(
+        r#"<form method="post" action="/results/clear" data-sure="Clear {many} of {job}?" data-lost="Their files are gone for good."><input type="hidden" name="job" value="{job}"><input type="hidden" name="before" value="{before}"><button class="btn">Clear</button></form>"#
+    );
+    row(&icon("clock", ""), name, &many, &end)
+}
+
+/// Who trusted a job and who withdrew that, the latest first.
+fn trusts(decisions: &str, job: &str) -> String {
+    let lines = decisions.lines().rev();
+    let lines = lines.filter_map(|line| serde_json::from_str::<Decision>(line).ok());
+    lines
+        .filter(|line| line.job == job)
+        .filter_map(|line| {
+            let what = match line.did {
+                Decided::Trusted => "Trusted",
+                Decided::NotTrusted => "Trust withdrawn",
+                _ => return None,
+            };
+            let said = format!("{what} by {}", line.by);
+            Some(row(&icon("person", ""), &said, &moment(line.when), ""))
+        })
+        .take(TRUSTS_SHOWN)
+        .collect()
+}
+
 /// Under the form: how it went, and what else there is to do with it.
-fn about(job: &Job) -> String {
+fn about(job: &Job, trusts: &str) -> String {
     let name = esc(&job.name);
     let press = |to: &str, more: &str, hidden: &str, button: &str| {
         format!(
@@ -620,6 +734,15 @@ fn about(job: &Job) -> String {
         r#"<form method="post" action="/jobs/kept" class="form"><input type="hidden" name="job" value="{name}">{}<div class="go"><button class="btn">Save</button></div></form>"#,
         group("All the time, and with keys", &always, "")
     );
+    let trusts = if trusts.is_empty() {
+        String::new()
+    } else {
+        group(
+            "Who decided about trust",
+            trusts,
+            "While a job is trusted, what it leaves is published with nobody looking at it first.",
+        )
+    };
     group("Recent runs", &runs, "")
         + &group("On the network it may reach", &reaches, hint)
         + &always
@@ -640,6 +763,7 @@ fn about(job: &Job) -> String {
                 )),
             "",
         )
+        + &trusts
 }
 
 fn title(one: &Left) -> String {
