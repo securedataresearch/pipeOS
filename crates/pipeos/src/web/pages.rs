@@ -5,7 +5,7 @@ use door::{Account, Request, Response, Role, Secret};
 
 use super::html::{Holder, On, alone, esc, field, group, icon, is_owner, page, picture, problem, row};
 use super::http::{Answer, Asked};
-use super::{Accounts, Web, held};
+use super::{Accounts, Web, held, notices};
 use crate::asks::NOT_AN_ANSWER;
 
 /// A page that says why there is no other.
@@ -520,11 +520,17 @@ impl Web {
                 end,
             );
         }
+        let jobs = self.the_jobs();
         if is_owner(who)
-            && let Ok((jobs, _)) = self.the_jobs()
+            && let Ok((jobs, _)) = &jobs
         {
-            needs += &self.asks_of(&jobs, "/");
+            needs += &self.asks_of(jobs, "/");
         }
+        if let Ok((jobs, results)) = &jobs {
+            needs += &notices::failed_jobs(who, jobs);
+            needs += &notices::full_disk(who, results);
+        }
+        needs += &self.rejected_update(who);
         if self.boxes.has_listened() {
             for gone in self.boxes.members().iter().filter(|one| !one.up) {
                 needs += &row(
