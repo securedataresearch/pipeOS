@@ -140,6 +140,7 @@ mod tests {
             when: None,
             next: None,
             trusted: false,
+            to_files: false,
             running: false,
             kept: false,
             keys: Vec::new(),

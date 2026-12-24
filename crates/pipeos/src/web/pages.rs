@@ -146,6 +146,7 @@ impl Web {
             ("POST", "/jobs/save", Some(who)) => self.save_job(who, asked),
             ("POST", "/jobs/run", Some(who)) => self.run_job(who, asked.typed("job")),
             ("POST", "/jobs/trust", Some(who)) => self.trust_job(who, asked),
+            ("POST", "/jobs/to-files", Some(who)) => self.job_to_files(who, asked),
             ("POST", "/jobs/allow", Some(who)) => self.allow_site(who, asked),
             ("POST", "/jobs/not-now", Some(_)) => Ok(self.not_now(asked)),
             ("POST", "/jobs/forget", Some(who)) => self.forget_site(who, asked),

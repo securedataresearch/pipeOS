@@ -281,6 +281,9 @@ fn carried_out(request: &Request, settings: &Settings) -> Result<Response, Strin
         Request::SetTrusted { job, trusted, by } => {
             saved(job, settings, |data| jobs::set_trusted(data, job, *trusted, by))?
         }
+        Request::SetToFiles { job, to_files, by } => {
+            saved(job, settings, |data| jobs::set_to_files(data, job, *to_files, by))?
+        }
         Request::SetKept { job, kept, keys, by } => {
             saved(job, settings, |data| jobs::set_kept(data, job, *kept, keys, by))?
         }
@@ -298,7 +301,8 @@ fn carried_out(request: &Request, settings: &Settings) -> Result<Response, Strin
         }
         Request::Decide { job, run, approve, by } => saved(job, settings, |data| {
             let now = clock::look(&settings.state_dir).now;
-            results::decide(data, job, *run, *approve, by, now)
+            let to_files = jobs::goes_to_files(data, job);
+            results::decide(data, job, *run, *approve, to_files, by, now)
         })?,
         Request::ClearResults { job, before, by } => saved(job, settings, |data| {
             let now = clock::look(&settings.state_dir).now;
