@@ -1,0 +1,50 @@
+# The toolbox, as it is tried at every release (#440): one tool per line.
+#
+#   NAME-IN-THE-TABLE  COMMAND  ARGUMENTS
+#
+# The first word is the tool's name in the table under "The toolbox" in
+# docs/core.md section 6. The second is what a person types to run it. The
+# rest makes it start and end at once. scripts/check-image runs every line
+# inside the image it built, and fails if this file and the table do not
+# name the same tools.
+#
+# To add a tool: add it to the table, to image/packages (then
+# scripts/lock-packages) and here, in one pull request.
+
+# shell and text
+bash        bash      --version
+jq          jq        --version
+ripgrep     rg        --version
+gawk        gawk      --version
+grep        grep      --version
+sed         sed       --version
+findutils   find      --version
+diffutils   diff      --version
+coreutils   ls        --version
+less        less      --version
+file        file      --version
+tree        tree      --version
+# working in a terminal
+vim         vim       --version
+nano        nano      --version
+tmux        tmux      -V
+htop        htop      --version
+ncdu        ncdu      --version
+# finding and viewing
+fd          fd        --version
+fzf         fzf       --version
+bat         bat       --version
+pv          pv        --version
+parallel    parallel  --version
+# data and transfer
+python3     python3   -c pass
+curl        curl      --version
+rsync       rsync     --version
+sqlite      sqlite3   --version
+zip         zip       -v
+unzip       unzip     -v
+zstd        zstd      --version
+openssl     openssl   version
+# version control
+git         git       --version
+github-cli  gh        --version
