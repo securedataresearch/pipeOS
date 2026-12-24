@@ -149,7 +149,7 @@ fn job(data: &Path, role: Option<Role>, box_name: Option<&str>, working: &Workin
             if same && jobs::script(data, JOB).is_ok_and(|kept| kept == script) {
                 return Ok(());
             }
-            jobs::set(data, JOB, &script)?;
+            jobs::set(data, JOB, &script, false)?;
             jobs::set_role(data, JOB, Some(role.name()), box_name, true, &keys(role))?;
             let user = jobs::user(data, JOB)?;
             jobs::directory(&asked_folder(data), 0, user, 0o750).map_err(|e| e.to_string())?;
