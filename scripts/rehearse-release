@@ -11,15 +11,14 @@
 # with those, never sees the real ones, and publishes nothing. What it
 # leaves in OUT (default: target/rehearsal) is not a release.
 #
-# It takes about 25 minutes, most of them the sources of the packages
-# (1.8 GB; kept between runs if PIPEOS_SOURCE_CACHE names a directory). It is
-# run before each tag, and is no part of scripts/ci.sh.
+# It takes a few minutes. It is run before each tag, and is no part of
+# scripts/ci.sh.
 set -eu
 case $# in 1|2) ;; *) echo "usage: scripts/rehearse-release VERSION [OUT]" >&2; exit 2 ;; esac
 cd "$(dirname "$0")/.."
 version=$1
 out=${2:-$PWD/target/rehearsal}
-rm -rf "$out" "$out.sources"
+rm -rf "$out"
 PIPEOS_RELEASE_KEY_ED25519=$(cat image/trial-keys/ed25519.seed)
 PIPEOS_RELEASE_KEY_ML_DSA_87=$(cat image/trial-keys/ml-dsa-87.seed)
 export PIPEOS_RELEASE_KEY_ED25519 PIPEOS_RELEASE_KEY_ML_DSA_87

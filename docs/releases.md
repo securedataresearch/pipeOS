@@ -168,7 +168,7 @@ The steps between the tag and the publishing are listed once, in
 `scripts/release-steps`, and the workflow runs that list. Before a tag is
 pushed, `scripts/rehearse-release VERSION` runs the same list on a
 workstation, on a scratch tag with the trial's keys and the real packages
-(about 25 minutes): a step that cannot work is found there, and not at
+(a few minutes): a step that cannot work is found there, and not at
 GitHub after the tag (2026-12-24, when a step that nothing here had run on
 the real packages stopped a release). It publishes nothing.
 
@@ -383,26 +383,19 @@ An Owner reads what changes before installing (#432). The words are written in
 
 ## What is kept for each release
 
-Copies of the locked Alpine packages are not kept (decided 2026-12-24: more
-trouble than it is worth). What is kept, for releases made after 2026-12-24
-(#381, #501):
+Nothing beside the release's own files (decided 2026-12-24). Copies of the
+locked Alpine packages are not kept: more trouble than it was worth. The
+sources of those packages are not fetched or published either (fetching
+them took 19 minutes and 1.8 GB at every release): the sources are the
+ones Alpine offers. Every package in the image says inside which of
+Alpine's recipes it was built from, and at which commit, and
+`image/packages.lock` in the tagged commit names each package; Alpine keeps
+the recipes (aports) and the files they name.
 
-- **The sources of the packages in the image**, because whoever hands out a
-  GPL program has to be able to supply its source for years after:
-  `pipeos-sources-<version>-1.tar` and on. Every package says which of
-  Alpine's recipes it was built from, and at which commit.
-  `scripts/fetch-sources` takes that recipe with its patches, and every file
-  it gives a checksum for from Alpine's archive, and compares it.
-
-They are files on the release itself, which is a pre-release on GitHub. A
-release that lacks the source of a package in its image is not published. On
-2026-12-24 they were 1.8 GB.
-
-What the sources do not hold: what some recipes have their own tools fetch as
-they build, such as the libraries of programs in Rust and Go (`bat`, `fd`,
-`github-cli`). Whether the licence of one of those libraries asks for it has
-not been looked at (#159, the licences of everything in the image). Fetching
-them took 19 minutes, most of it one file of 0.9 GB, the firmware's.
+What that leaves open, for a person to look at before a release goes to
+anybody outside (#159, the licences of everything in the image): whoever
+hands out a GPL program has to be able to supply its source, and pointing
+at Alpine does that only for as long as Alpine keeps those files.
 
 ## At each release
 
