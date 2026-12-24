@@ -119,6 +119,7 @@ a=$(get 1 /cluster -D "$t/head")
     && ! grep -q 'href="/cluster"' "$t/page" && r=ok || { r=no; echo "$a"; cat "$t/head"; }
 row "on a single box the page does not exist; the ordinary dashboard is shown" "$r"
 get 1 /leaving >/dev/null; cp "$t/page" "$t/leaving-alone"
+get 1 /sign-in -X POST -d 'name=Nobody&password=seven+other+words+here' >/dev/null; cp "$t/page" "$t/refused-alone"
 
 grep -o 'name="[0-9a-f]\{32\}"' "$t/page" | head -1 >/dev/null
 ids=$(grep -o 'name="[0-9a-f]\{32\}"' "$t/waiting" | sed 's/name="\(.*\)"/\1=on/' | tr '\n' '&')
@@ -149,7 +150,7 @@ get 2 /setup/you -X POST -d 'name=Eve&password=four+ordinary+words' >/dev/null
 [ "$a" = 0 ] && [ ! -e "$t/box2/data/state/accounts" ] && r=ok || r=no
 row "a box that joined cannot be claimed by a stranger, who would own the whole cluster" "$r"
 
-copied=$(get 1 /users/copy -X POST -d name=Sam)
+copied=$(get 1 /users/copy -X POST -d 'name=Sam&every=on')
 within 20 held_by 10.9.0.11 && r=ok || r=no
 switch_off 1; before=$(date +%s)
 within 60 held_by "10.9.0.1$second" || { r=no; holders; }
@@ -224,13 +225,28 @@ cp "$t/jar1" "$t/jar-sam"
 ben() { rm -f "$t/jar1"; get 1 /sign-in -X POST -d 'name=Ben&password=seven+other+words+here' >/dev/null; get 1 /cluster >/dev/null; }
 sam() { cp "$t/jar-sam" "$t/jar1"; }
 get 1 /users/add -X POST -d 'name=Ben&password=seven+other+words+here&role=owner' >/dev/null
+# Ben's account is on the first box alone, and Nobody has none anywhere: the
+# box that has the name refuses both with the same page
+refused_as() {
+    get "$second" /sign-in -X POST -d "name=$1&password=seven+other+words+here" >/dev/null
+    sed "s/value=\"$1\"/value=\"\"/" "$t/page" > "$t/refused-$1"
+}
+refused_as Ben; refused_as Nobody
+r=ok
+cmp -s "$t/refused-Ben" "$t/refused-Nobody" \
+    && grep -q '<h2>If you signed in here before, your account may be on one of these boxes</h2>' "$t/refused-Ben" \
+    && [ "$(grep -o 'href="https://\(desk\|box-3\|box-4\)\.local/sign-in"' "$t/refused-Ben" | wc -l)" = 3 ] \
+    && ! grep -q 'href="https://box-2.local' "$t/refused-Ben" \
+    && grep -q 'do not belong together' "$t/refused-alone" && ! grep -q 'your account may be' "$t/refused-alone" \
+    || { r=no; sed 's/<[^>]*>/ /g' "$t/refused-Ben" | tr -s ' \n' ' ' | cut -c1-900; }
+row "somebody the box with the name refuses is shown every other box that is up to sign in on, the same whether or not they have an account anywhere; a box by itself shows none" "$r"
 ben
 r=ok
 grep -q '<b>mine</b><small>On desk</small>' "$t/page" && ! grep -q '<b>tidy</b>\|report waits\|The job broken' "$t/page" \
     && grep -q 'Nothing is shown of the boxes you have no account on: [^<]*box-3' "$t/page" \
     && grep -q '<b>box-3</b><small>' "$t/page" || { r=no; sed 's/<[^>]*>/ /g' "$t/page" | tr -s ' \n' ' ' | cut -c1-1500; }
 sam
-get 1 /users/copy -X POST -d name=Ben >/dev/null
+get 1 /users/copy -X POST -d 'name=Ben&every=on' >/dev/null
 get 1 /users/role -X POST -d name=Ben -d role=viewer >/dev/null
 ben
 grep -q '<b>tidy</b><small>On box-3</small>' "$t/page" && grep -q 'report waits for approval' "$t/page" \
@@ -239,6 +255,21 @@ sam
 get 1 /users/uncopy -X POST -d name=Ben >/dev/null
 get 1 /users/remove -X POST -d name=Ben >/dev/null
 row "a person sees on this page only what their role on each box allows; a box they have no account on shows as present, with no contents" "$r"
+
+# an Owner chooses the boxes (#428)
+id_of() { python3 -I -c 'import json,sys; m=json.load(open(sys.argv[1]))["content"]["members"]; print(next(i for i in m if m[i]["name"]==sys.argv[2]))' "$t/box1/data/state/cluster" "$1"; }
+# has_ada: which of the other boxes have the account
+has_ada() { for number in "$second" "$third" "$(joined_as 4)"; do if grep -q '"name":"Ada"' "$t/box$number/data/state/accounts"; then printf 'y'; else printf 'n'; fi; done; }
+get 1 /users/add -X POST -d 'name=Ada&password=seven+other+words+here&role=viewer' >/dev/null
+a=$(get 1 /users/copy -X POST -d name=Ada); none=$(has_ada)
+grep -q 'Tick a box to copy them to' "$t/page" && grep -q "name=\"$(id_of box-2)\"" "$t/page" && r=ok || r=no
+b=$(get 1 /users/copy -X POST -d "name=Ada&$(id_of box-2)=on&$(id_of box-3)=on"); two=$(has_ada)
+get 1 /users >/dev/null; grep -q 'Also on box-2, box-3</small>' "$t/page" || r=no
+c=$(get 1 /users/uncopy -X POST -d name=Ada); after=$(has_ada)
+[ "$a$b$c" = 200303303 ] && [ "$none $two $after" = 'nnn yyn nnn' ] || r=no
+[ "$r" = ok ] || echo "$a $b $c, has it: $none $two $after"
+get 1 /users/remove -X POST -d name=Ada >/dev/null
+row "an Owner copies an account to the boxes they choose and no other, and takes it off all of them with one press" "$r"
 
 # the Files page of the box that has the name, which is the first one since
 # the second handed it on
@@ -422,6 +453,10 @@ sign_in "$second"
 # a job on the box that is switched off further down (#433): the first box is
 # to have heard of it by then, with nobody opening a page for that
 job_on "$fourth" set-job nightly "$t/tidy" || echo "box-4 was given no job"
+# and an account that was made on another box and copied there from it, so
+# that the first box has to ask for it when box-4 is taken out
+get "$second" /users/add -X POST -d 'name=Noor&password=seven+other+words+here&role=viewer' >/dev/null
+get "$second" /users/copy -X POST -d "name=Noor&$(id_of box-4)=on" >/dev/null
 
 # the four boxes build something (#578). What is not ours stands in
 # (scripts/team-stand-ins); the boxes, their jobs and the pages are real.
@@ -533,7 +568,7 @@ id=$(python3 -I -c 'import json,sys; m=json.load(open(sys.argv[1]))["content"]["
 get 1 /cluster >/dev/null
 grep -q '<form data-sure="Take this box out of the cluster?" data-lost="Every phone and computer that trusted pipeos.local will be asked to trust it again\.' "$t/page" && r=ok || r=no
 row "the page that removes a box says, before the Owner confirms, that every device will be asked to trust again" "$r"
-get 1 /cluster/remove -X POST -d "id=$id" >/dev/null
+get 1 /cluster/remove -X POST -d "id=$id" -D "$t/removed-head" >/dev/null
 authority() { python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["content"]["pipeos.local"]["authority"])' "$t/box$1/data/state/certificates"; }
 same_authority() { for number in $rest; do [ "$(authority "$number")" = "$(authority 1)" ] || return 1; done; }
 within 20 same_lists $rest && within 20 same_authority && [ "$(authority 1)" != "$(authority "$fourth")" ] && r=ok || r=no
@@ -543,6 +578,22 @@ alone() { [ "$(list "$fourth" | grep -o '"place"' | wc -l)" = 1 ]; }
 within 30 alone && [ "$(get "$fourth" /sign-in -X POST -d 'name=Sam&password=four+ordinary+words')" = 303 ] \
     && [ "$(get "$fourth" /users)" = 200 ] && ! grep -q 'Copied here' "$t/page" || { r=no; list "$fourth"; }
 row "a box is taken out: the rest have a new authority, and it is by itself again when it is back, with its Owner" "$r"
+
+# what box-4 had (#428): Sam and Ben were copied to every box from the first,
+# Noor to box-4 from box-2, Ada never to box-4; the keys went to every box
+read_list() { get 1 /cluster/removed >/dev/null; grep -q '<h2>box-4 was taken out</h2>' "$t/page"; }
+r=ok
+grep -qi '^location: /cluster/removed.$' "$t/removed-head" && read_list || r=no
+for name in Sam Ben Noor; do grep -q "<b>$name</b><small>Their account was copied to it</small>" "$t/page" || r=no; done
+for key in Claude GitHub pipe; do grep -q "<b>The $key key</b><small>It was given this key</small>" "$t/page" || r=no; done
+grep -q 'should be replaced where it came from' "$t/page" \
+    && ! grep -q '<b>Ada</b>\|claude-key\|gh-key\|board-key\|sk-ant\|pbkdf2' "$t/page" || r=no
+# again later, from the first page too, until an Owner says it is done
+get 1 / >/dev/null; grep -q '<b>box-4 was taken out</b>' "$t/page" && read_list || r=no
+[ "$r" = ok ] || sed 's/<[^>]*>/ /g' "$t/page" | tr -s ' \n' ' ' | cut -c1-1500
+a=$(get 1 /cluster/removed/done -X POST -d "id=$id")
+[ "$a" = 303 ] && ! read_list && get 1 / >/dev/null && ! grep -q 'box-4 was taken out' "$t/page" || { r=no; echo "done: $a"; }
+row "what was copied to a box that is taken out is listed by name, never a value, and can be read again until an Owner says it is done" "$r"
 
 # a fifth box, new, beside the cluster (#428): it listens before it answers
 # to the name, and hears that boxes with an Owner are there
@@ -570,7 +621,7 @@ for owners in set-job run-job decide set-egress set-key add-account set-role set
 done
 a=$(asks "$member" 1 "$files_for") || true
 case $a in 'answered {"files":'*) ;; *) r=no; echo "a member asked for files: $a" ;; esac
-for members in '{"authority":{}}' '{"work":{}}' "$files_for" '{"owners":{}}' '{"update":{}}' '{"drop-account":{"name":"Sam"}}' \
+for members in '{"authority":{}}' '{"work":{}}' "$files_for" '{"owners":{}}' '{"update":{}}' '{"drop-account":{"name":"Sam"}}' '{"given":{"id":"x"}}' \
         '{"take-key":{"name":"GH_TOKEN","value":"x"}}'; do
     a=$(asks "$fourth" 1 "$members") || true
     [ "$a" = 'answered {"no":{"why":"that is not something this box may ask"}}' ] || { r=no; echo "a box that was taken out asked $members: $a"; }

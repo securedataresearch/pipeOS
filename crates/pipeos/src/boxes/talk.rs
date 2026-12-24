@@ -52,6 +52,9 @@ pub enum Ask {
     /// An Owner here typed in a key for every box, or with none has it
     /// forgotten on every box. From a member.
     TakeKey { name: String, value: Option<Secret> },
+    /// What did you give the box `id`, which was taken out? Names of
+    /// accounts and of keys, never a password or a key. From a member.
+    Given { id: String },
     /// An Owner here updates every box: install the newest version you are
     /// offered, as your own button does. Asked again, a box that could not
     /// says why. From a member.
@@ -88,6 +91,11 @@ pub enum Told {
     },
     Owners {
         people: Vec<Person>,
+    },
+    /// The names of what a box was given.
+    Given {
+        accounts: Vec<String>,
+        keys: Vec<String>,
     },
     /// The person asked for has no account here.
     NoAccount {},

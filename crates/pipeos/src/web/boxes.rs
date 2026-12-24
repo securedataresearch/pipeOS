@@ -222,6 +222,50 @@ impl Web {
         Answer::page(200, self.page(who, "/cluster", "Cluster", &body))
     }
 
+    /// The boxes that were taken out, with what each was given: names, and
+    /// never a password or a key. Listed until an Owner says it is done.
+    pub(super) fn removed(&self, who: &Account) -> Result<Answer, String> {
+        let (taken, silent) = self.boxes.gather_taken_out()?;
+        let mut body = String::new();
+        for gone in &taken {
+            let mut rows: String = gone
+                .accounts
+                .iter()
+                .map(|name| row(&icon("person", ""), name, "Their account was copied to it", ""))
+                .collect();
+            for key in &gone.keys {
+                let what = format!("The {} key", key_called(key));
+                rows += &row(&icon("key", ""), &what, "It was given this key", "");
+            }
+            if rows.is_empty() {
+                rows = row(&icon("yes", "ok"), "No account and no key was copied to it", "", "");
+            }
+            let hint = format!(
+                "Taken out on {}. Whoever has {name} may be able to read these there. A key somebody could have \
+                 read there should be replaced where it came from: make a new one there, end the old one, and \
+                 type the new one in under Secrets. Give each person listed a new password.",
+                moment(gone.at),
+                name = gone.name
+            );
+            body += &group(&format!("{} was taken out", gone.name), &rows, &hint);
+            body += &format!(
+                r#"<form method="post" action="/cluster/removed/done" class="form"><input type="hidden" name="id" value="{}"><div class="go"><button class="btn">{} is done</button></div></form>"#,
+                esc(&gone.id),
+                esc(&gone.name)
+            );
+        }
+        if taken.is_empty() {
+            let row = row(&icon("yes", "ok"), "Nothing is left to see to", "", "");
+            body = group("", &row, "");
+        } else if !silent.is_empty() {
+            body = format!(
+                r#"<p class="bad" role="alert">The list may not be whole: {} did not answer. Read it again when every box answers.</p>"#,
+                esc(&silent.join(", "))
+            ) + &body;
+        }
+        Ok(Answer::page(200, self.page(who, "/cluster", "Taken out", &body)))
+    }
+
     pub(super) fn accept_boxes(&self, who: &Account, asked: &Asked) -> Answer {
         let ids: Vec<&str> = asked.form.keys().map(String::as_str).collect();
         let problems = self.boxes.accept(&ids);
@@ -281,6 +325,15 @@ impl Web {
         ) + &group("The other boxes", &rows, "");
         Answer::page(200, alone("Part of a cluster", None, &body))
     }
+}
+
+/// A key's name as a person knows it.
+fn key_called(name: &str) -> &str {
+    if name == door::PIPE_CLUSTER_SHARED_AS {
+        return "pipe cluster";
+    }
+    let found = door::KEYS.iter().find(|(key, _)| *key == name);
+    found.map_or(name, |(_, called)| called)
 }
 
 /// Removing a box replaces the authority for `pipeos.local`

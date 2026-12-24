@@ -22,7 +22,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use cluster::{Authority, EVERY, Member, Members, Name, QUIET};
 use crypto::password;
 use crypto::tls::{Identity, KnownBy, Link, Timed};
-use door::{Account, HeardJobs, Person, Request, Response, Role, Verdict};
+use door::{Account, HeardJobs, Person, Request, Response, Role, TakenOut, Verdict};
 
 use crate::announce;
 use crate::asks::{Asks, NOT_AN_ANSWER};
@@ -586,7 +586,16 @@ impl Boxes {
     /// Takes a box out of the cluster, and tells it if it is there.
     pub fn remove(&self, id: &str) -> Result<(), String> {
         let at = held(&self.state).peers.get(id).map(|peer| peer.at);
+        let name = self.members().into_iter().find(|one| one.id == id).map(|one| one.name);
         self.change(&Request::RemoveMember { id: id.into() })?;
+        // what it was given is listed for the Owner from now on. The box is
+        // out already, and the others are to hear that whatever becomes of
+        // the list
+        let note = Request::NoteTakenOut {
+            id: id.into(),
+            name: name.unwrap_or_default(),
+        };
+        let listed = self.door.ask(&note);
         // the others first, so that there is nobody left who would listen to it
         let others: Vec<Ipv4Addr> = {
             let state = held(&self.state);
@@ -605,19 +614,30 @@ impl Boxes {
                 let _ = talk.ask(&Ask::Here(here));
             }
         }
-        Ok(())
+        listed
+            .map(drop)
+            .map_err(|why| format!("the box is taken out, but what it was given could not be listed: {why}"))
     }
 
-    /// Copies an account to every other box that answers, or takes the
-    /// copies away. It says which boxes have it afterwards, by id, and what
-    /// went wrong with the others, by name.
-    pub fn copy_account(&self, name: &str, had: &[String], take_away: bool) -> (Vec<String>, Vec<String>) {
-        let (mut have, mut failed) = (Vec::new(), Vec::new());
+    /// Copies an account to the boxes `to`, or takes the copies away from
+    /// them. `had` are the boxes that have it already. It says which boxes
+    /// have it afterwards, by id, and what went wrong with the others, by
+    /// name.
+    pub fn copy_account(
+        &self,
+        name: &str,
+        had: &[String],
+        to: &[String],
+        take_away: bool,
+    ) -> (Vec<String>, Vec<String>) {
+        // those that are not asked keep what they have
+        let mut have: Vec<String> = had.iter().filter(|id| !to.contains(id)).cloned().collect();
+        let mut failed = Vec::new();
         for (id, box_name, at) in self.others() {
-            let has = had.contains(&id);
-            if take_away && !has {
+            if !to.contains(&id) {
                 continue;
             }
+            let has = had.contains(&id);
             let done = at.ok_or_else(|| "it does not answer".to_string()).and_then(|at| {
                 let ask = if take_away {
                     Ask::DropAccount { name: name.into() }
@@ -647,6 +667,69 @@ impl Boxes {
             }
         }
         (have, failed)
+    }
+
+    /// Has `pipeosd` add to what the box `to` was given, and says all of
+    /// it: the names of accounts and of keys.
+    fn note_given(&self, to: &str, accounts: &[String], keys: &[String]) -> Result<(Vec<String>, Vec<String>), String> {
+        let request = Request::Given {
+            to: to.into(),
+            accounts: accounts.to_vec(),
+            keys: keys.to_vec(),
+        };
+        match self.door.ask(&request)? {
+            Response::Given { accounts, keys } => Ok((accounts, keys)),
+            _ => Err(NOT_AN_ANSWER.into()),
+        }
+    }
+
+    fn listed_as_taken_out(&self, request: &Request) -> Result<Vec<TakenOut>, String> {
+        match self.door.ask(request)? {
+            Response::TakenOut { boxes } => Ok(boxes),
+            _ => Err(NOT_AN_ANSWER.into()),
+        }
+    }
+
+    /// The boxes that were taken out and that no Owner is done with, as this
+    /// box has them written down.
+    pub fn taken_out(&self) -> Result<Vec<TakenOut>, String> {
+        self.listed_as_taken_out(&Request::TakenOut {})
+    }
+
+    /// The same, after asking every other box what it gave them, which is
+    /// written down here too. With it, the names of the boxes that did not
+    /// say: what they gave may be missing.
+    pub fn gather_taken_out(&self) -> Result<(Vec<TakenOut>, Vec<String>), String> {
+        let mut silent = BTreeSet::new();
+        for gone in self.taken_out()? {
+            let others = self
+                .members()
+                .into_iter()
+                .filter(|one| !one.is_this && one.id != gone.id)
+                .collect();
+            let said = self.of_each(others, |one, at| {
+                self.ask_box(&one.id, at, &Ask::Given { id: gone.id.clone() })
+            });
+            for (one, said) in said {
+                match said {
+                    Some(Told::Given { accounts, keys }) => {
+                        if !accounts.is_empty() || !keys.is_empty() {
+                            self.note_given(&gone.id, &accounts, &keys)?;
+                        }
+                    }
+                    _ => {
+                        silent.insert(one.name);
+                    }
+                }
+            }
+        }
+        Ok((self.taken_out()?, silent.into_iter().collect()))
+    }
+
+    /// An Owner is done with a box that was taken out.
+    pub fn taken_out_done(&self, id: &str) -> Result<(), String> {
+        self.listed_as_taken_out(&Request::TakenOutDone { id: id.into() })
+            .map(drop)
     }
 
     /// Asks another box to install the newest version it is offered. False
@@ -787,7 +870,13 @@ impl Boxes {
                     value: value.cloned(),
                 };
                 let known = |who: &KnownBy| who.id() == id;
-                self.open(at, known)?.ask(&ask).map(drop)
+                let mut talk = self.open(at, known)?;
+                // written down before it leaves. The key for ssh is the
+                // public half, and nothing to replace
+                if value.is_some() && name != door::REMOTE_SHARED_AS {
+                    self.note_given(&id, &[], &[name.into()])?;
+                }
+                talk.ask(&ask).map(drop)
             });
             let what = if value.is_some() { "given to" } else { "taken back from" };
             match done {
@@ -1278,6 +1367,10 @@ impl Boxes {
                 },
                 None => Told::NoAccount {},
             }),
+            Ask::Given { id: gone } if member => {
+                let (accounts, keys) = self.note_given(&gone, &[], &[])?;
+                Ok(Told::Given { accounts, keys })
+            }
             Ask::Owners {} if member => Ok(Told::Owners {
                 people: self
                     .accounts()?
@@ -1303,14 +1396,20 @@ impl Boxes {
             } if member && name == door::PIPE_CLUSTER_SHARED_AS => {
                 let (key, nick) = crate::pipe_key::enroll(&cluster_key, &self.name_at_pipe())?;
                 self.door.ask(&Request::TakeKey {
-                    from: id,
+                    from: id.clone(),
                     name: "PIPE_RELAY_TOKEN".into(),
                     value: Some(key),
                 })?;
+                // a key typed there is there too
+                self.note_given(&id, &[], &[name])?;
                 eprintln!("pipeos: this box is {nick} at pipe");
                 Ok(Told::Done {})
             }
             Ask::TakeKey { name, value } if member => {
+                // a key typed there is there too
+                if value.is_some() && name != door::REMOTE_SHARED_AS {
+                    self.note_given(&id, &[], std::slice::from_ref(&name))?;
+                }
                 self.door.ask(&Request::TakeKey { from: id, name, value })?;
                 Ok(Told::Done {})
             }
