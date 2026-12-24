@@ -11,6 +11,12 @@
 # With PIPEOS_PACKAGE_CACHE set to a directory, a file already there is used
 # in place of a download, and a download is kept there. Its checksum is
 # compared all the same, so the cache can only save time.
+#
+# A package that cannot be downloaded from its address, because Alpine
+# removes a version when it publishes a newer one, is taken from the copies
+# kept with a release (scripts/keep-packages): from the files whose addresses
+# are in PIPEOS_KEPT_PACKAGES, and then from the newest releases that have
+# one. The checksum is the lock's here too.
 set -eu
 [ $# -eq 2 ] || { echo "usage: scripts/fetch-packages LOCK DEST" >&2; exit 2; }
 lock=$1
@@ -21,7 +27,35 @@ no() { echo "fetch-packages: refused: $*" >&2; exit 1; }
 mkdir -p "$dest"
 
 t=$(mktemp -d)
-trap 'rm -rf "$t"' EXIT
+trap 'rm -rf "$t" "$dest.kept"' EXIT
+
+# from_kept NAME CHECKSUM: copies it to DEST from a release's kept packages.
+# What one release kept is some hundreds of MB, so it is put beside DEST and
+# not in the directory for small files, and the next release's is fetched only
+# if this one's has not got it.
+from_kept() {
+    if [ ! -e "$t/kept-from" ]; then
+        {
+            # shellcheck disable=SC2086  # addresses, with spaces between
+            printf '%s\n' ${PIPEOS_KEPT_PACKAGES:-}
+            curl --fail --silent --max-time 30 'https://api.github.com/repos/securedataresearch/pipeOS/releases?per_page=10' \
+                | grep -o 'https://[^"]*/pipeos-packages-[0-9.]*\.tar' || true
+        } | grep . > "$t/kept-from" || true
+    fi
+    while :; do
+        one=$dest.kept/$1
+        if [ -f "$one" ] && [ "$(sha256sum "$one" | cut -d' ' -f1)" = "$2" ]; then
+            cp "$one" "$dest/$1"
+            return 0
+        fi
+        from=$(head -n 1 "$t/kept-from")
+        [ -n "$from" ] || return 1
+        sed -i 1d "$t/kept-from"
+        mkdir -p "$dest.kept"
+        echo "fetch-packages: $1 is gone from its address; looking in $from" >&2
+        curl --fail --silent --show-error --location --max-time 1800 "$from" | tar -x -f - -C "$dest.kept" || true
+    done
+}
 grep -v '^[[:space:]]*#' "$lock" | grep -v '^[[:space:]]*$' > "$t/lines" || true
 [ -s "$t/lines" ] || no "$lock names nothing"
 if grep -Evq '^[0-9a-f]{64}  [^[:space:]]+$' "$t/lines"; then
@@ -41,8 +75,11 @@ while read -r want url; do
         cp "$cache/$name" "$f"
         continue
     fi
-    curl --fail --silent --show-error --location --retry 3 --max-time 600 -o "$f.part" "$url" \
-        || { rm -f "$f.part"; no "could not download $url"; }
+    if ! curl --fail --silent --show-error --location --retry 3 --max-time 600 -o "$f.part" "$url"; then
+        rm -f "$f.part"
+        from_kept "$name" "$want" || no "could not download $url, and no release has kept it"
+        mv "$f" "$f.part"
+    fi
     have=$(sha256sum "$f.part" | cut -d' ' -f1)
     if [ "$have" != "$want" ]; then
         rm -f "$f.part"

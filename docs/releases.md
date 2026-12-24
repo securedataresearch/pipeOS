@@ -51,8 +51,10 @@ How a release is numbered and what it is built from (issue #380). Signing is
   `image/apk-tools`.
 - Packages are not kept in the repository. The cost: Alpine removes a
   version from its mirrors when it publishes a newer one, so an old lock can
-  stop downloading. The fix is to run `scripts/lock-packages` and review what
-  changed.
+  stop downloading. `scripts/fetch-packages` then takes the package from what
+  was kept with a release ("What is kept for each release", below). One that
+  was locked and removed between two releases is in none: the fix is to run
+  `scripts/lock-packages` and review what changed.
 - Firmware: the kernel package would bring all 112 of Alpine's firmware
   packages. The list takes none until the start-up image is tried on an
   M920q (#404).
@@ -375,15 +377,31 @@ An Owner reads what changes before installing (#432). The words are written in
 
 ## What is kept for each release
 
-Decided by Sam on 2026-12-15 (#501); not built yet.
+Decided by Sam on 2026-12-15 (#501). Built for releases made after 2026-12-24
+(#381).
 
-- **The locked Alpine packages**, so that an old tag still builds after
-  Alpine has removed them. `scripts/fetch-packages` falls back to our copies.
+- **The locked Alpine packages**, the image's and the build tools', so that
+  an old tag still builds after Alpine has removed them:
+  `pipeos-packages-<version>.tar`, made by `scripts/keep-packages`.
+  `scripts/fetch-packages` looks there for a package its address no longer
+  has: in the tag's own release, then in the ten newest. The lock's checksum
+  decides, wherever a package came from.
 - **The sources of the packages in the image**, because whoever hands out a
-  GPL program has to be able to supply its source for years after.
+  GPL program has to be able to supply its source for years after:
+  `pipeos-sources-<version>-1.tar` and on. Every package says which of
+  Alpine's recipes it was built from, and at which commit.
+  `scripts/fetch-sources` takes that recipe with its patches, and every file
+  it gives a checksum for from Alpine's archive, and compares it.
 
 Both are files on the release itself, which is a pre-release on GitHub. A
-release that lacks the source of a package in its image is not published.
+release that lacks the source of a package in its image is not published. On
+2026-12-24 the packages were about 0.3 GB and their sources 1.8 GB.
+
+What the sources do not hold: what some recipes have their own tools fetch as
+they build, such as the libraries of programs in Rust and Go (`bat`, `fd`,
+`github-cli`). Whether the licence of one of those libraries asks for it has
+not been looked at (#159, the licences of everything in the image). Fetching
+them took 19 minutes, most of it one file of 0.9 GB, the firmware's.
 
 ## At each release
 

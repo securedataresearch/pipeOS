@@ -1,0 +1,117 @@
+#!/bin/sh
+# Fetch the source of every package in the image, to be published with the
+# release (docs/releases.md, "What is kept for each release"). Whoever hands
+# out a GPL program has to be able to give its source.
+#
+#   scripts/fetch-sources PACKAGES DEST [FILES]
+#
+# PACKAGES is the directory of locked packages (scripts/fetch-packages). Each
+# says inside which Alpine recipe it was built from, and at which commit. For
+# every recipe DEST, which must not be there yet, gets a directory,
+# NAME-VERSION, with the recipe and its patches as they were at that commit,
+# and every source file the recipe gives a checksum for, from Alpine's archive
+# of them. The checksum is compared. If one source is missing or differs the
+# run fails, and there is no release.
+#
+# With FILES, the start of a name such as pipeos-sources-2027.03, all of it is
+# also put into FILES-1.tar, FILES-2.tar and so on, each small enough to be a
+# file of a release at GitHub, which takes 2 GB. (1.8 GB in all today, half of
+# it the source of the firmware packages.)
+#
+# With PIPEOS_SOURCE_CACHE set to a directory, what was fetched is kept there,
+# and compared again when it is used.
+#
+# Two addresses can be given by scripts/check-release: PIPEOS_APORTS (a
+# directory of recipes, COMMIT/REPOSITORY/NAME) and PIPEOS_DISTFILES.
+set -eu
+[ $# -eq 2 ] || [ $# -eq 3 ] || { echo "usage: scripts/fetch-sources PACKAGES DEST [FILES]" >&2; exit 2; }
+packages=$1
+dest=$2
+files=${3:-}
+cache=${PIPEOS_SOURCE_CACHE:-}
+distfiles=${PIPEOS_DISTFILES:-https://distfiles.alpinelinux.org/distfiles/v3.24 https://distfiles.alpinelinux.org/distfiles/edge}
+no() { echo "fetch-sources: refused: $*" >&2; exit 1; }
+get() { curl --fail --silent --show-error --location --retry 5 --retry-delay 5 --max-time 1800 -o "$1" "$2"; }
+[ ! -e "$dest" ] || no "$dest is there already"
+mkdir -p "$dest"
+[ -z "$cache" ] || mkdir -p "$cache"
+t=$(mktemp -d)
+trap 'rm -rf "$t"' EXIT
+
+# what each package says of itself
+for package in "$packages"/*.apk; do
+    [ -f "$package" ] || no "there is no package in $packages"
+    tar -xzOf "$package" .PKGINFO 2>/dev/null | awk -F' = ' -v file="${package##*/}" '
+        $1 == "origin" || $1 == "commit" || $1 == "pkgver" { is[$1] = $2 }
+        END { print is["origin"], is["pkgver"], is["commit"], file }' >> "$t/all"
+done
+grep -Ev '^[a-z0-9][A-Za-z0-9._+-]* [0-9][A-Za-z0-9._]*-r[0-9]+ [0-9a-f]{40} ' "$t/all" > "$t/bad" || true
+[ ! -s "$t/bad" ] || no "$(head -n 1 "$t/bad" | sed 's/.* //') does not say what it was built from"
+cut -d' ' -f1-3 "$t/all" | sort -u > "$t/recipes"
+
+# recipe NAME COMMIT TO: the recipe's directory as it was, into TO
+recipe() {
+    for repository in main community; do
+        if [ -n "${PIPEOS_APORTS:-}" ]; then
+            [ -d "$PIPEOS_APORTS/$2/$repository/$1" ] || continue
+            cp -R "$PIPEOS_APORTS/$2/$repository/$1/." "$3/"
+        else
+            kept=${cache:-$t}/recipe-$2-$repository-$1.tar.gz
+            if [ ! -s "$kept" ]; then
+                get "$kept.part" "https://gitlab.alpinelinux.org/alpine/aports/-/archive/$2/aports-$2.tar.gz?path=$repository/$1" 2>"$t/why" || continue
+                mv "$kept.part" "$kept"
+            fi
+            # an archive of what is not there holds no recipe
+            tar -tzf "$kept" | grep -q "/$repository/$1/APKBUILD\$" || continue
+            tar -xzf "$kept" -C "$3" --strip-components=3
+        fi
+        [ ! -f "$3/APKBUILD" ] || return 0
+    done
+    return 1
+}
+
+while read -r name version commit; do
+    to=$dest/$name-$version
+    # built twice, from two commits: both recipes are kept
+    [ ! -e "$to" ] || to=$to-$commit
+    mkdir "$to"
+    recipe "$name" "$commit" "$to" || { cat "$t/why" 2>/dev/null >&2; no "the recipe of $name at $commit was not found"; }
+    # the recipe is read and never run: its checksums are plain lines
+    awk '/^sha512sums="/ { on = 1; sub(/^sha512sums="/, "") }
+         on { end = sub(/".*/, ""); if (NF == 2) print $1, $2; if (end) on = 0 }' "$to/APKBUILD" > "$t/sums"
+    # one that has sources, and no checksum that could be read, is not whole
+    if [ ! -s "$t/sums" ] && awk '/^source="/ { on = 1; sub(/^source="/, "") }
+         on { end = sub(/".*/, ""); if (NF) some = 1; if (end) on = 0 }
+         END { exit !some }' "$to/APKBUILD"; then
+        no "the recipe of $name gives no checksums"
+    fi
+    while read -r sum file; do
+        case $file in */* | .*) no "the recipe of $name names a file $file" ;; esac
+        if [ ! -f "$to/$file" ] && [ -n "$cache" ] && [ -f "$cache/$sum" ]; then
+            cp "$cache/$sum" "$to/$file"
+        fi
+        if [ ! -f "$to/$file" ]; then
+            for from in $distfiles; do
+                ! get "$to/$file" "$from/$file" 2>"$t/why" || break
+            done
+            [ -f "$to/$file" ] || { cat "$t/why" >&2; no "the source $file of $name is missing"; }
+        fi
+        [ "$(sha512sum "$to/$file" | cut -d' ' -f1)" = "$sum" ] || no "the source $file of $name is not the one its recipe names"
+        if [ -n "$cache" ] && [ ! -f "$cache/$sum" ]; then
+            cp "$to/$file" "$cache/$sum.part" && mv "$cache/$sum.part" "$cache/$sum"
+        fi
+    done < "$t/sums"
+done < "$t/recipes"
+if [ -n "$files" ]; then
+    case $files in /*) ;; *) files=$PWD/$files ;; esac
+    # a recipe's directory is never divided over two files
+    du -sk "$dest"/*/ | awk -v most=1300000 -v out="$t/part" '
+        BEGIN { n = 1 }
+        { size = $1; sub(/^[0-9]*[ \t]*/, ""); sub(/\/$/, ""); sub(/.*\//, "")
+          if (held && held + size > most) { n++; held = 0 }
+          held += size; print > (out "-" n) }'
+    for part in "$t"/part-*; do
+        tar --owner=0 --group=0 -C "$dest" -cf "$files-${part##*-}.tar" -T "$part" || no "$files-${part##*-}.tar was not written"
+    done
+fi
+echo "fetch-sources: $(wc -l < "$t/recipes") recipes and their sources in $dest, for $(wc -l < "$t/all") packages"
