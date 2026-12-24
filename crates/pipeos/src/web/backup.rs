@@ -8,10 +8,13 @@ use door::{Account, BackupRun, BlankStick, Request, Response, Secret, When};
 use super::Web;
 use super::boxes::TRUST_AGAIN;
 use super::help::Warning;
-use super::html::{alone, esc, field, group, icon, page_link, problem, row, warning_row};
+use super::html::{
+    Look, alone, button, choice, esc, field, first_in_form, form, group, hero, hidden, hint_line, icon, page_link,
+    press, problem, restarting, row, small_form, text_link, warning_row,
+};
 use super::http::{Answer, Asked};
 use super::jobs::size;
-use super::pages::{code_field, form, hero, moment, small_form};
+use super::pages::{code_field, moment};
 use crate::asks::NOT_AN_ANSWER;
 use crate::boxes::Shown;
 
@@ -63,7 +66,7 @@ fn time_form(chosen: Option<&When>) -> String {
     if chosen.is_some() {
         form
     } else {
-        form.replacen("<form ", "<form data-zone ", 1)
+        first_in_form(&form, "data-zone")
     }
 }
 
@@ -142,9 +145,11 @@ impl Web {
             let mut rows: String = drives
                 .iter()
                 .map(|drive| {
-                    let press = format!(
-                        r#"<form method="post" action="/backup/now" data-sure="Back up to this drive?" data-lost="Anything on it that is not a backup of this box is erased."><input type="hidden" name="drive" value="{}"><button class="btn main">Back up now</button></form>"#,
-                        esc(&drive.id)
+                    let press = press(
+                        "/backup/now",
+                        r#" data-sure="Back up to this drive?" data-lost="Anything on it that is not a backup of this box is erased.""#,
+                        &hidden("drive", &drive.id),
+                        &button(Look::Main, "Back up now"),
                     );
                     row(&icon("down", ""), &called(drive), "", &press)
                 })
@@ -198,12 +203,12 @@ impl Web {
             .iter()
             .enumerate()
             .map(|(i, drive)| {
-                format!(
-                    r#"<li><label class="row"><input type="radio" name="drive" value="{}" required{}><span class="text"><b>{}</b></span></label></li>"#,
+                let more = format!(
+                    r#"value="{}" required{}"#,
                     esc(&drive.id),
-                    if i == 0 { " checked" } else { "" },
-                    esc(&called(drive))
-                )
+                    if i == 0 { " checked" } else { "" }
+                );
+                choice("radio", "drive", &more, &called(drive), "")
             })
             .collect();
         if rows.is_empty() {
@@ -224,11 +229,11 @@ impl Web {
             "This box becomes the one the backup is of: its name, its people, its jobs and its files."
         };
         let other = if in_one {
-            r#"<p class="hint"><a href="/">Not now</a></p>"#
+            hint_line(&text_link("/", "Not now"))
         } else {
-            r#"<p class="hint"><a href="/setup">Set up a new box instead</a></p>"#
+            hint_line(&text_link("/setup", "Set up a new box instead"))
         };
-        let body = hero(&icon("box", "big"), TITLE, intro) + &form("/setup/back", &inside, "Continue") + other;
+        let body = hero(&icon("box", "big"), TITLE, intro) + &form("/setup/back", &inside, "Continue") + &other;
         Answer::page(200, alone(TITLE, None, &body))
     }
 
@@ -306,7 +311,7 @@ impl Web {
                     )
                 };
                 let body = hero(&icon("box", "big"), &format!("{name} is back"), &esc(&then));
-                Answer::page(200, alone(TITLE, None, &format!("<div data-restarts>{body}</div>")))
+                Answer::page(200, alone(TITLE, None, &restarting(&body)))
             }
             Ok(_) => self.setup_back(NOT_AN_ANSWER),
             Err(why) => self.setup_back(&why),
@@ -384,9 +389,12 @@ impl Web {
         if answers {
             warnings += &group(
                 &format!("{name} still answers"),
-                &format!(
-                    r#"<li><label class="row"><input type="checkbox" name="answers" value="yes" required><span class="text"><b>Take {} out although it is switched on</b></span></label></li>"#,
-                    esc(name)
+                &choice(
+                    "checkbox",
+                    "answers",
+                    r#"value="yes" required"#,
+                    &format!("Take {name} out although it is switched on"),
+                    "",
                 ),
                 "Is this the right drive? A box that works needs no other to take its place.",
             );
@@ -401,18 +409,15 @@ impl Web {
             let row = row(&icon("no", "warn"), &format!("{name} was in a cluster"), &text, "");
             warnings += &group("", &row, "");
         }
-        let hidden = format!(
-            r#"<input type="hidden" name="drive" value="{}"><input type="hidden" name="code" value="{}"><input type="hidden" name="sure" value="yes">"#,
-            esc(asked.typed("drive")),
-            esc(asked.typed("code"))
-        );
+        let sent =
+            hidden("drive", asked.typed("drive")) + &hidden("code", asked.typed("code")) + &hidden("sure", "yes");
         let body = hero(&icon("box", "big"), &format!("Bring back {name}?"), &made)
             + &form(
                 "/setup/back",
-                &(hidden + &group("", &rows, "") + &warnings),
+                &(sent + &group("", &rows, "") + &warnings),
                 "Bring it back",
             )
-            + r#"<p class="hint"><a href="/setup/back">Cancel</a></p>"#;
+            + &hint_line(&text_link("/setup/back", "Cancel"));
         Answer::page(200, alone(TITLE, None, &body))
     }
 }
