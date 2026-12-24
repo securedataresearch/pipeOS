@@ -17,7 +17,7 @@ use door::{HeardJobs, Request, Response, Secret, SharedAuthority};
 use serde::{Deserialize, Serialize};
 
 use crate::certificates;
-use crate::state::{self, CLUSTER, HEARD_JOBS, NAME, SEEN, State};
+use crate::state::{self, CLUSTER, HEARD_JOBS, LEFT, NAME, SEEN, State};
 
 /// The most records a list may have: many times the boxes promised, with
 /// those that were removed.
@@ -92,20 +92,7 @@ pub fn answer(request: &Request, state: State) -> Result<Response, String> {
             state::check_name(name)?;
             cluster.change(|_, members| members.rename(id, name).map_err(|e| e.to_string()))?;
         }
-        Request::RemoveMember { id } => {
-            cluster.change(|me, members| {
-                if me == id {
-                    return Err("remove this box from the page of another one".into());
-                }
-                members.remove(id).map_err(|e| e.to_string())?;
-                let accounts = crate::accounts::Accounts::of(cluster.0.again());
-                keep_given(&cluster, &accounts, id);
-                accounts.forget_from(std::slice::from_ref(id))?;
-                // the box that is gone still has the old one's key. First the
-                // new one: if it fails, the box is still there to be removed
-                certificates::renew(&cluster.0)
-            })?;
-        }
+        Request::RemoveMember { id } => cluster.remove(id)?,
         Request::GiveRole { id, role } => {
             cluster.change(|_, members| members.give_role(id, *role).map_err(|e| e.to_string()))?;
         }
@@ -124,11 +111,27 @@ pub fn answer(request: &Request, state: State) -> Result<Response, String> {
             }
             certificates::take(&cluster.0, authority.clone(), false)?;
         }
-        Request::Join { members, authority } => cluster.join(members, authority)?,
+        Request::Join { members, authority } => {
+            cluster.join(members, authority)?;
+            cluster.say_left(false)?;
+        }
+        Request::LeftSeen {} => cluster.say_left(false)?,
         Request::Cluster {} => {}
         _ => return Err("that is not a request about the cluster".into()),
     }
     cluster.now()
+}
+
+/// What the saved cluster in a backup says of the box that was backed up:
+/// its id, its name, and whether it had others with it.
+pub fn of_backup(part: &[u8]) -> Result<(String, String, bool), String> {
+    let damaged = |_| "the cluster in the backup is damaged".to_string();
+    let part: serde_json::Value = serde_json::from_slice(part).map_err(damaged)?;
+    let saved: Saved = serde_json::from_value(part["content"].clone()).map_err(damaged)?;
+    let id = identity(&saved)?.known_by().id();
+    let name = saved.members.get(&id).map(|member| member.name.clone());
+    let others = saved.members.now().len() > 1;
+    Ok((id, name.unwrap_or_default(), others))
 }
 
 /// Takes in the list that the box `from` sent.
@@ -169,6 +172,7 @@ fn merge(cluster: &Cluster, from: &str, theirs: &Members) -> Result<(), String> 
             certificates::renew(&cluster.0)?;
         }
         if mine.was_removed(me) {
+            cluster.say_left(true)?;
             *mine = Members::default();
             eprintln!("pipeosd: this box was removed from its cluster, and is by itself again");
         }
@@ -305,9 +309,65 @@ impl Cluster {
         Ok(held.clone())
     }
 
+    /// Takes a box out of the cluster.
+    fn remove(&self, id: &str) -> Result<(), String> {
+        self.change(|me, members| {
+            if me == id {
+                return Err("remove this box from the page of another one".into());
+            }
+            members.remove(id).map_err(|e| e.to_string())?;
+            let accounts = crate::accounts::Accounts::of(self.0.again());
+            keep_given(self, &accounts, id);
+            accounts.forget_from(&[id.to_string()])?;
+            // the box that is gone still has the old one's key. First the
+            // new one: if it fails, the box is still there to be removed
+            certificates::renew(&self.0)
+        })?;
+        Ok(())
+    }
+
+    /// For a box that was brought back from the backup of the box `dead`
+    /// (#433): that one is taken out, if it is in the list still, and this
+    /// one gets its name, if no other has it, and its role. This box's keys
+    /// stay its own.
+    pub fn take_place_of(&self, dead: &str, name: &str) -> Result<(), String> {
+        let saved = self.change(|_, _| Ok(()))?;
+        let me = identity(&saved)?.known_by().id();
+        let role = saved.members.get(dead).and_then(|member| member.role);
+        if dead != me && saved.members.get(dead).is_some() {
+            self.remove(dead)?;
+        }
+        self.change(|me, members| {
+            match members.rename(me, name) {
+                Ok(()) | Err(cluster::NotDone::NameTaken) => {}
+                Err(e) => return Err(e.to_string()),
+            }
+            if role.is_some() {
+                members.give_role(me, role).map_err(|e| e.to_string())?;
+            }
+            Ok(())
+        })?;
+        Ok(())
+    }
+
+    /// Whether this box was taken out of a cluster, and nobody has said
+    /// that they know. A part of its own, as [`SEEN`] is.
+    fn say_left(&self, left: bool) -> Result<(), String> {
+        if left || self.was_taken_out() {
+            self.0.write(&LEFT, left.into()).map_err(|e| e.to_string())?;
+        }
+        Ok(())
+    }
+
+    fn was_taken_out(&self) -> bool {
+        let kept = self.0.read(&LEFT).ok().flatten();
+        kept.and_then(|left| left.as_bool()).unwrap_or(false)
+    }
+
     fn now(&self) -> Result<Response, String> {
         let saved = self.change(|_, _| Ok(()))?;
         Ok(Response::Cluster {
+            left: self.was_taken_out(),
             id: identity(&saved)?.known_by().id(),
             authority: which(&certificates::shared(&self.0)?),
             members: saved.members,
@@ -438,7 +498,9 @@ mod tests {
 
     fn ask(state: &State, request: &Request) -> Result<(String, Members, String), String> {
         match answer(request, state.clone())? {
-            Response::Cluster { id, members, authority } => Ok((id, members, authority)),
+            Response::Cluster {
+                id, members, authority, ..
+            } => Ok((id, members, authority)),
             other => panic!("{other:?}"),
         }
     }
@@ -533,6 +595,37 @@ mod tests {
         let (me, left, _) = ask(&two, &Request::MergeMembers { from, members }).unwrap();
         assert_eq!((me, left.now().len()), (id, 1));
         assert_ne!(authority(&two).certificate, authority(&one).certificate);
+    }
+
+    #[test]
+    fn a_box_brought_back_takes_the_dead_ones_name_and_role_and_not_its_keys() {
+        let (one, two, id) = joined("replaced");
+        let role = Request::GiveRole {
+            id: id.clone(),
+            role: Some(cluster::Role::Builder),
+        };
+        ask(&one, &role).unwrap();
+        let (me, ..) = ask(&one, &Request::Cluster {}).unwrap();
+        // what the first box's backup says of it
+        let part = std::fs::read(one.place().join(CLUSTER.name)).unwrap();
+        assert_eq!(of_backup(&part).unwrap(), (me.clone(), "desk".into(), true));
+        let (_, members, _) = ask(&two, &Request::Cluster {}).unwrap();
+        assert!(members.get(&me).is_some());
+        Cluster::of(two.clone()).take_place_of(&me, "desk").unwrap();
+        let (still, members, _) = ask(&two, &Request::Cluster {}).unwrap();
+        assert_eq!(still, id, "its keys are its own");
+        assert!(members.was_removed(&me));
+        assert_eq!(members.get(&id).unwrap().name, "desk");
+        // and the box that was replaced hears of it, and says so
+        let left = |state: &State| match answer(&Request::Cluster {}, state.clone()).unwrap() {
+            Response::Cluster { left, .. } => left,
+            other => panic!("{other:?}"),
+        };
+        assert!(!left(&one));
+        ask(&one, &Request::MergeMembers { from: id, members }).unwrap();
+        assert!(left(&one));
+        ask(&one, &Request::LeftSeen {}).unwrap();
+        assert!(!left(&one));
     }
 
     #[test]

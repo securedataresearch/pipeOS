@@ -828,8 +828,17 @@ pub enum Request {
         /// Which, as [`Request::Backup`] named it.
         drive: String,
     },
+    /// Whose box the newest backup on a drive is of, and when it was made.
+    /// Nothing is changed.
+    LookAtBackup {
+        /// Which, as [`Request::Backup`] named it.
+        drive: String,
+        /// The recovery code of the box the backup is of.
+        code: Secret,
+    },
     /// Bring a box nobody has claimed back from the newest backup on a
-    /// drive. The box restarts when it is done.
+    /// drive. One in a cluster takes the place there of the box the backup
+    /// is of, which is removed. The box restarts when it is done.
     BringBack {
         /// Which, as [`Request::Backup`] named it.
         drive: String,
@@ -863,6 +872,8 @@ pub enum Request {
     Identity {},
     /// The boxes of this box's cluster: itself alone, or with others.
     Cluster {},
+    /// An Owner has read that this box was taken out of its cluster.
+    LeftSeen {},
     /// Add a box that an Owner accepted.
     AddMember {
         /// What it goes by until an Owner gives it another name.
@@ -1227,6 +1238,17 @@ pub enum Response {
     /// The answer to [`Request::OpenVolume`]: it opens here from now on, and
     /// the box restarts.
     VolumeOpened {},
+    /// The answer to [`Request::LookAtBackup`].
+    Backed {
+        /// The name of the box the backup is of.
+        name: String,
+        /// When it was made, in seconds since 1970.
+        at: u64,
+        /// That box's id in a cluster, empty if the backup does not say.
+        id: String,
+        /// Whether other boxes were in its cluster.
+        others: bool,
+    },
     /// The answer to [`Request::BringBack`]: the box is as it was, and
     /// restarts.
     BroughtBack {
@@ -1322,6 +1344,9 @@ pub enum Response {
         members: cluster::Members,
         /// Which authority it has: two boxes that say the same have the same.
         authority: String,
+        /// Whether this box was taken out of a cluster, and no Owner has
+        /// said that they read so.
+        left: bool,
     },
     /// The answer to [`Request::SharedAuthority`].
     SharedAuthority {
@@ -1707,6 +1732,11 @@ mod tests {
             Request::RemoveBuildTools {},
             Request::Backup {},
             Request::BackUp { drive: "sdb-9".into() },
+            Request::LookAtBackup {
+                drive: "sdb-9".into(),
+                code: Secret::new("x".into()),
+            },
+            Request::LeftSeen {},
             Request::BringBack {
                 drive: "sdb-9".into(),
                 code: Secret::new("x".into()),

@@ -6,7 +6,7 @@ use std::time::Duration;
 use door::{Account, HeardJobs};
 
 use super::Web;
-use super::html::{alone, esc, group, icon, is_owner, problem, row};
+use super::html::{alone, esc, group, icon, is_owner, page_link, problem, row};
 use super::http::{Answer, Asked};
 use super::pages::{hero, moment, not_now, small_form, verdict};
 use crate::boxes::{Measured, SHORT, STANDARD, Share, Shown, Theirs};
@@ -27,7 +27,14 @@ impl Web {
         if self.boxes.in_a_cluster() {
             let members = self.boxes.members();
             now += &as_a_whole(&members, self.boxes.has_listened());
-            let rows: String = members.iter().map(member).collect();
+            // one that answers and has nobody on it can have a box restored
+            let empty = |one: &Shown| {
+                let heard = self.boxes.jobs_of(&one.id);
+                is_owner(who)
+                    && !one.is_this
+                    && heard.is_some_and(|heard| heard.owners.is_empty() && heard.jobs.is_empty())
+            };
+            let rows: String = members.iter().map(|one| member(one, empty(one))).collect();
             let hint = if members.iter().all(|one| one.up) {
                 "Each keeps its own people, jobs and files."
             } else {
@@ -322,7 +329,12 @@ impl Web {
             &icon("boxes", "big"),
             &format!("This is {}", self.name_or_default()),
             "It is part of a cluster, and nobody has an account on it. Sign in on the box you were using.",
-        ) + &group("The other boxes", &rows, "");
+        ) + &group("The other boxes", &rows, "")
+            + &group(
+                "If this box replaces one that died",
+                &page_link(&icon("down", ""), "Restore a box onto it", "/setup/back"),
+                "Plug the USB drive with that box’s backups into this one first. Its recovery code is needed.",
+            );
         Answer::page(200, alone("Part of a cluster", None, &body))
     }
 }
@@ -338,7 +350,8 @@ fn key_called(name: &str) -> &str {
 
 /// Removing a box replaces the authority for `pipeos.local`
 /// (`docs/cluster.md` section 8).
-const TRUST_AGAIN: &str = "Every phone and computer that trusted pipeos.local will be asked to trust it again.";
+pub(super) const TRUST_AGAIN: &str =
+    "Every phone and computer that trusted pipeos.local will be asked to trust it again.";
 
 /// The jobs of a box that is down, as it last said them.
 fn not_running(name: &str, heard: Option<&HeardJobs>) -> String {
@@ -451,7 +464,7 @@ fn one_list(work: &[(Shown, Theirs<Work>)]) -> String {
     group("On every box", &rows, &hint)
 }
 
-fn member(one: &Shown) -> String {
+fn member(one: &Shown, empty: bool) -> String {
     let mut second = Vec::new();
     if one.up {
         second.push(match one.well {
@@ -482,6 +495,11 @@ fn member(one: &Shown) -> String {
     };
     let end = if one.is_this {
         r#"<span class="quiet">This box</span>"#.to_string()
+    } else if one.up && empty {
+        format!(
+            r#"<a class="btn" href="https://{}.local/setup/back">Restore a box onto it</a>"#,
+            esc(&one.name)
+        )
     } else if one.up {
         format!(r#"<a class="btn" href="https://{}.local/">Open</a>"#, esc(&one.name))
     } else {

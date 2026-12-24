@@ -108,7 +108,7 @@ c=$(post none /setup/back -d drive=sdc-7 --data-urlencode "code=otter-11 plum-22
 grep -q 'not the recovery code' "$t/page" && [ ! -e "$t/data/files/May hours.csv" ] || c=taken
 # as somebody reads it off paper
 typed=$(echo "$code" | tr 'a-z-' 'A-Z ')
-d=$(post none /setup/back -d drive=sdc-7 --data-urlencode "code=$typed"); grep -q 'desk is back' "$t/page" || d=notback
+d=$(post none /setup/back -d drive=sdc-7 --data-urlencode "code=$typed" -d sure=yes); grep -q 'desk is back' "$t/page" || d=notback
 i=0; until [ -e "$t/restarts" ]; do i=$((i + 1)); [ "$i" -lt 100 ] || break; sleep 0.1; done
 [ -e "$t/restarts" ] || d=awake
 gone
