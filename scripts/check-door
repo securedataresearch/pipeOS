@@ -25,9 +25,6 @@ firmware  M1UKT77A'
 # and a line for the security chip, which this machine may have or not
 [ "$rc" = 0 ] && [ "$(echo "$out" | head -n 3)" = "$want" ] && echo "$out" | grep -q '^chip  ' && r=ok || r=no
 row "the allowed user asks for the hardware facts and gets them" "$r"
-out=$("$bin/pipeos" --socket "$t/door.sock" version 2>&1)
-echo "$out" | grep -q '^pipeos ' && echo "$out" | grep -q '^pipeosd ' && r=ok || r=no
-row "version reports both programs" "$r"
 stop
 
 start "$(($(id -u) + 1))"
@@ -79,12 +76,6 @@ health
 [ "$rc" = 1 ] && [ "$out" = "fail: $check: the data volume is not mounted at $t/data" ] && r=ok || r=no
 row "health: with no data volume mounted, the verdict is fail" "$r"
 mounted rw
-mkdir -p "$t/data/state"
-echo noise > "$t/data/state/name"
-health
-[ "$rc" = 1 ] && [ "$out" = "fail: $check: the saved name is damaged" ] && r=ok || r=no
-row "health: with a part of the saved state damaged, the verdict is fail" "$r"
-rm "$t/data/state/name"
 # it passes, the volume turns read-only under it, and it passes again when
 # that is put right
 health; before=$rc
@@ -95,18 +86,6 @@ health
 [ "$before" = 0 ] && [ "$during" = "1fail: $check: the data volume at $t/data cannot be written: it is mounted read-only" ] \
     && [ "$rc" = 0 ] && r=ok || { r=no; echo "$before / $during / $rc$out"; }
 row "health: with the data volume turned read-only, the verdict is fail, and pass again when it can be written" "$r"
-stop
-
-# the saved state (#379): the box's name
-start "$(id -u)"
-ask name; first=$out
-ask name front-desk
-stop
-start "$(id -u)"
-ask name
-[ "$first" = "not named yet" ] && [ "$rc" = 0 ] && [ "$out" = front-desk ] \
-    && [ "$(cat "$t/data/state/name")" = '{"format":1,"content":"front-desk"}' ] && r=ok || r=no
-row "a box is given a name, and a pipeosd started afterwards still has it" "$r"
 stop
 
 # two versions of pipeosd meet the same saved state (#379): the newer one

@@ -11,6 +11,9 @@ name: ci-next
 # A merge runs the checks whose files are not the ones a run on `next`
 # passed with (scripts/ci.sh --unchecked): what the change reaches, once.
 # That is also what catches two changes that each passed and break together.
+# A merge does not wait for this run to end (scripts/pieces): it is refused
+# only when the last run that ran to its end failed. A release is tagged
+# only on a commit whose own run here passed.
 #
 # Started by hand (Actions, "Run workflow"), every check runs on `next`,
 # whatever passed before. That is what catches a check that was skipped and

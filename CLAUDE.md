@@ -52,8 +52,11 @@ belongs to the whole repository, not to a branch.
 - **Merges go through `scripts/pieces merge NUMBER...`**, and pieces for the
   team of boxes through `scripts/pieces post` (since 2026-12-24). It joins
   the pull requests, runs the checks on the joined files and merges them. It
-  refuses while GitHub's run on `next` goes on or when it failed, and a
-  team's piece that has not passed as it is now.
+  refuses when the last run of GitHub's on `next` that ran to its end
+  failed, and a team's piece that has not passed as it is now. It does not
+  wait for a run that goes on: the joined files passed here, and the merge
+  starts a run that does what the one before had left. A release is tagged
+  only on a commit whose own run at GitHub passed.
 - GitHub runs nothing on a pull request (since 2026-12-21: it was most of
   what the runs cost). The run here before the push is the pull request's
   check, and it is merged on that.
