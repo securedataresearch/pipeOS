@@ -249,6 +249,101 @@ web sam /secrets/forget -d name=GH_TOKEN >/dev/null
 ask remove-job payroll
 row "A job that waits for a secret tells the owner once, not on every run" "$r"
 
+# ---- the same from page and command (#386). Each job is made on one, edited on
+# the other, and run from both
+# printed NAME WORD: its page shows that its last run printed that, and ended
+printed() {
+    i=0
+    until said=$(web sam "/jobs/one?job=$1") && echo "$said" | grep -q "<small>$2</small>" && ! echo "$said" | grep -q 'Running now'; do
+        i=$((i + 1)); [ "$i" -lt 60 ] || return 1; sleep 0.5
+    done
+}
+says() { printf '#!/bin/sh\necho %s\n' "$1"; }
+r=ok
+web sam /jobs/save -d new=yes -d job=from-page --data-urlencode "script=$(says made)" -d time=06:00 -d zone=UTC >/dev/null
+web sam /jobs/run -d job=from-page >/dev/null
+printed from-page made || r=no
+says edited > "$t/edited"
+ask set-job from-page "$t/edited"
+ask run-job from-page; [ "$rc $out" = "0 edited" ] || r=no
+says made > "$t/made"
+ask new-job from-line "$t/made"
+ask run-job from-line; [ "$rc $out" = "0 made" ] || r=no
+web sam /jobs/save -d job=from-line --data-urlencode "script=$(says edited)" -d time=06:00 -d zone=UTC >/dev/null
+web sam /jobs/run -d job=from-line >/dev/null
+printed from-line edited || r=no
+[ "$r" = ok ] || { ask jobs; echo "$out"; tail -5 "$t/run/log" "$t/run/web.log"; }
+row "A script job can be created, edited and run from the dashboard and the command line" "$r"
+
+# the assistant was never turned on here, and no key of Claude's typed in
+ask assistant; a=$out
+web sam /jobs/save -d new=yes -d job=alone --data-urlencode 'script=#!/bin/sh
+echo ran >> ran' -d day0=on -d day1=on -d day2=on -d day3=on -d day4=on -d day5=on -d day6=on \
+    -d time="$(date -u -d '1 hour ago' +%H:%M)" -d zone=UTC >/dev/null
+# as if the box had been off at its time: it is caught up with, by the schedule
+rm -f "$t/data/jobs/alone/last-started"
+sed -i 's/"since":[0-9]*/"since":0/' "$t/data/jobs/alone/plan"
+i=0; until [ -s "$t/data/jobs/alone/files/ran" ]; do i=$((i + 1)); [ "$i" -lt 60 ] || break; sleep 1; done
+[ "$a" = "the assistant is off" ] && [ ! -e "$t/data/vault/key-ANTHROPIC_API_KEY" ] && [ ! -e "$t/data/vault/key-CLAUDE_CODE_OAUTH_TOKEN" ] \
+    && [ "$(cat "$t/data/jobs/alone/files/ran" 2>/dev/null)" = ran ] && r=ok || { r=no; echo "$a"; tail -5 "$t/run/log"; }
+row "It runs when the assistant is not signed in" "$r"
+
+# two equal jobs, each with a file of its own, a site, a published result and
+# one that waits; then one is deleted on the page and one by the command
+# left NAME: all the data folder holds of it, with its name and times taken out
+left() {
+    (cd "$t/data" && {
+        find . -path "*$1*" -printf '%p %y %m\n'
+        find . -path "*$1*" -type f -exec grep -H '' {} +
+        grep -rhw -e "$1" . || true
+    }) | sed "s/$1/JOB/g; s/[0-9]\{10\}/WHEN/g" | LC_ALL=C sort
+}
+for job in gone-page gone-line; do
+    web sam /jobs/save -d new=yes -d job=$job --data-urlencode 'script=#!/bin/sh
+echo mine > kept
+echo 42 > "$RESULTS/week.txt"' -d time=06:00 -d zone=UTC >/dev/null
+    ask allow $job rates.example.org
+    ask run-job $job
+    web Ben /results/approve -d "job=$job&run=$(ls "$t/data/results/held/$job")" >/dev/null
+    sleep 1 # a run is named by the second it started
+    ask run-job $job
+done
+a=$(left gone-page); b=$(left gone-line)
+web sam /jobs/remove -d job=gone-page >/dev/null
+ask remove-job gone-line
+c=$(left gone-page); d=$(left gone-line)
+[ "$a" = "$b" ] && echo "$a" | grep -q 'held/JOB/WHEN/week.txt' && [ "$c" = "$d" ] && [ "$a" != "$c" ] \
+    && echo "$c" | grep -q 'published/JOB/WHEN/week.txt' && ! echo "$c" | grep -q 'jobs/JOB\|held/JOB' \
+    && r=ok || { r=no; printf '%s\n--- on the page\n%s\n--- by the command\n%s\n' "$a" "$c" "$d"; }
+row "Deleting a job from either leaves the same state behind" "$r"
+
+# ---- all that a job keeps has a largest size (#386). 2 GB is not written
+# here: these two jobs are told, in their plan, to keep 5 MB at most. One
+# writes on and on, and one writes too much and is done at once
+web sam /jobs/save -d new=yes -d job=fills --data-urlencode 'script=#!/bin/sh
+echo started
+echo first > first
+i=0
+while [ $i -lt 60 ]; do head -c 1048576 /dev/zero > part$i; i=$((i + 1)); sleep 1; done' -d time=06:00 -d zone=UTC >/dev/null
+web sam /jobs/save -d new=yes -d job=bulk --data-urlencode 'script=#!/bin/sh
+head -c 8388608 /dev/zero > big' -d time=06:00 -d zone=UTC >/dev/null
+for job in fills bulk; do sed -i 's/"room":null/"room":5000000/' "$t/data/jobs/$job/plan"; done
+kept() { (cd "$t/data/jobs/fills" && cksum output files/*); }
+ask run-job fills; a="$rc $out"
+before=$(kept)
+many=$(ls "$t/data/jobs/fills/files" | wc -l)
+# again: it is not started, and nothing of the last run is emptied
+ask run-job fills; b="$rc $out"
+after=$(kept)
+ask run-job bulk; c="$rc $out"
+echo "$a" | grep -q '^1 .*keeps more than 4 MB' && echo "$b" | grep -q '^1 .*keeps more than 4 MB' \
+    && echo "$c" | grep -q '^1 .*keeps more than 4 MB' && [ "$many" -gt 1 ] && [ "$many" -lt 30 ] \
+    && [ "$before" = "$after" ] && [ "$(cat "$t/data/jobs/fills/files/first")" = first ] \
+    && [ "$(stat -c %s "$t/data/jobs/bulk/files/big")" = 8388608 ] \
+    && web sam '/jobs/one?job=fills' | grep -q 'Did not work: it keeps more than 4 MB on the box' \
+    && r=ok || { r=no; echo "$a|$b|$c|$many"; echo "$before"; echo "$after"; tail -5 "$t/run/log"; }
+row "A job has a limit on all that it writes" "$r"
+
 # ---- the assistant's program, fetched when an Owner turns it on (#578)
 # Anthropic's site is a folder served on this machine: the newest version,
 # its list of builds, and the program
