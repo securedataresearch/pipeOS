@@ -26,6 +26,7 @@ use cluster::QUIET;
 use super::sieve::{self, Found, Gap, Piece, Run};
 use super::talk::{Ask, Talk, Told};
 use super::{Boxes, TO_ANSWER, held};
+use crate::measure::{BEGINS, RIGHT};
 
 /// Which work this is. 0: the limit is not settled, and is settled on the
 /// boxes it is for; no two results of version 0 are to be compared.
@@ -155,14 +156,14 @@ impl Measured {
     pub fn line(&self) -> String {
         let power = self.limit.checked_ilog10().unwrap_or(0);
         format!(
-            "pipeOS record gaps, version {VERSION}: below 10^{power}, {} {}, alone {:.1} s, together {:.1} s, {:.2} times faster, joining {:.1} ms, {}{}",
+            "{BEGINS}version {VERSION}: below 10^{power}, {} {}, alone {:.1} s, together {:.1} s, {:.2} times faster, joining {:.1} ms, {}{}",
             self.boxes,
             if self.boxes == 1 { "box" } else { "boxes" },
             self.alone.as_secs_f64(),
             self.together.as_secs_f64(),
             self.faster(),
             self.joining.as_secs_f64() * 1000.0,
-            if self.right { "right" } else { "WRONG" },
+            if self.right { RIGHT } else { "WRONG" },
             if self.busy { ", the box had other work" } else { "" },
         )
     }

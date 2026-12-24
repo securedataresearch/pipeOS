@@ -89,7 +89,7 @@ impl Web {
                 "The record gaps between the primes below {}. Each box takes the next piece when it has finished one.",
                 words(now.limit)
             );
-            return group("Measuring", &rows, &hint);
+            return group(crate::measure::HEADING, &rows, &hint);
         }
         before.first().map_or_else(String::new, measured)
     }
