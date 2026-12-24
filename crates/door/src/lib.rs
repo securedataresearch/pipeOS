@@ -388,6 +388,35 @@ pub struct Notice {
     pub why: Option<String>,
 }
 
+/// What a number of calls of the assistant used.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Used {
+    /// How many calls.
+    pub calls: u64,
+    /// The tokens the assistant read.
+    pub tokens_in: u64,
+    /// The tokens it wrote.
+    pub tokens_out: u64,
+    /// The price the assistant gave, in millionths of a US dollar, of the
+    /// calls it gave one for.
+    pub price: u64,
+    /// The calls it gave no price for, which `price` leaves out.
+    pub without_price: u64,
+}
+
+/// What one job's calls of the assistant used.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct JobUsed {
+    /// The job's name.
+    pub job: String,
+    /// The role it had.
+    pub role: String,
+    /// Its calls of this month.
+    pub month: Used,
+}
+
 /// Something a person asked the team for (#578).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -840,6 +869,8 @@ pub enum Request {
     KeepBuildTools {},
     /// Turn them off: the tools are removed.
     RemoveBuildTools {},
+    /// What the calls of the assistant on this box used and cost.
+    Usage {},
     /// Set the sites a job may reach, and how much it may send and receive in a run.
     SetEgress {
         /// The job.
@@ -1337,6 +1368,19 @@ pub enum Response {
     JobRequests {
         /// Them, the oldest first.
         requests: Vec<JobRequest>,
+    },
+    /// The answer to [`Request::Usage`].
+    Usage {
+        /// Whether the box has the assistant.
+        assistant: bool,
+        /// The time zone days and months are counted in.
+        zone: String,
+        /// The calls of today.
+        today: Used,
+        /// The calls of this month.
+        month: Used,
+        /// The calls of this month by the job that made them.
+        jobs: Vec<JobUsed>,
     },
     /// The answer to [`Request::Fetched`], [`Request::KeepFetched`] and
     /// [`Request::RemoveFetched`].
@@ -1892,6 +1936,7 @@ mod tests {
                 checksum: "00".into(),
             },
             Request::RemoveFetched { program: Program::Pipe },
+            Request::Usage {},
             Request::BuildTools {},
             Request::KeepBuildTools {},
             Request::RemoveBuildTools {},
