@@ -1,5 +1,6 @@
 //! "What leaves this box" (#397): every site this box reaches beyond the
-//! office's network, by itself and for its jobs, on one page.
+//! office's network, by itself and for its jobs, on one page. In a cluster
+//! it also says what the other boxes are shown (#429).
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -44,6 +45,44 @@ fn allowed_by(decisions: &str, job: &str) -> BTreeMap<String, String> {
         }
     }
     by
+}
+
+/// What another box of the cluster may read of this one, and no more
+/// (`docs/cluster.md` sections 5 and 6).
+fn to_other_boxes() -> String {
+    let rows: String = [
+        (
+            "boxes",
+            "This box itself",
+            "Its name and role, its version, whether it is working or updating, and whether it answers to pipeos.local.",
+        ),
+        (
+            "boxes",
+            "The cluster",
+            "Which boxes are in it, and the key they all hold to answer to pipeos.local.",
+        ),
+        (
+            "clock",
+            "Jobs",
+            "The name of each job, when it runs next, and whether it is running. Not what it does or what it wrote.",
+        ),
+        ("file", "Results that wait for approval", "Which job, and when it ran. Not the result."),
+        ("no", "Notices", "A short sentence each, such as that a job did not work. Not why."),
+        ("file", "Files", "The name and size of each file. Never what is in it."),
+        (
+            "boxes",
+            "Help with a measurement",
+            "When the cluster is measured, this box works out part of a sum and says what it found. Nothing of the office’s is in it.",
+        ),
+    ]
+    .into_iter()
+    .map(|(picture, name, what)| row(&icon(picture, ""), name, what, ""))
+    .collect();
+    group(
+        "Shown to the other boxes",
+        &rows,
+        "Only the boxes in this cluster are shown this, on the office’s network. Passwords and the keys on the Secrets page are not part of it: an account or a key goes to another box only when an Owner sends it.",
+    )
 }
 
 impl Web {
@@ -180,7 +219,11 @@ impl Web {
             "This box",
             &own,
             "Nothing else that this box starts sends anything beyond the office's network.",
-        ) + &assistant
+        ) + &if self.boxes.in_a_cluster() {
+            to_other_boxes()
+        } else {
+            String::new()
+        } + &assistant
             + &tools
             + &of_jobs
             + &group(
