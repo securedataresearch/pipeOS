@@ -8,9 +8,9 @@ use std::net::IpAddr;
 use door::{Account, Request, Response, Secret, VolumeState};
 
 use super::help::{self, Warning};
-use super::html::{alone, group, icon, is_owner, problem, row, warning_row};
+use super::html::{Look, alone, form, group, hero, icon, is_owner, link_button, problem, row, steps, warning_row};
 use super::http::{Answer, Asked};
-use super::pages::{code_field, form, hero, sorry};
+use super::pages::{code_field, sorry};
 use super::{Web, held};
 use crate::asks::NOT_AN_ANSWER;
 
@@ -68,7 +68,7 @@ impl Web {
                         &icon("key", ""),
                         "No recovery code opens this box's files",
                         "If this machine breaks, they are lost with it. Make a new code, and keep it on paper",
-                        r#"<a class="btn" href="/users">See users</a>"#,
+                        &link_button(Look::Soft, "/users", "See users"),
                         Warning::NoCodeForFiles,
                     )
                 };
@@ -124,6 +124,11 @@ fn no_chip() -> Answer {
         &icon("key", "big"),
         "Switch on the security chip",
         "This box encrypts its files, and the key is kept by the machine's security chip (TPM 2.0), which is switched off or missing.",
-    ) + r#"<ol class="steps"><li>Plug in a screen and a keyboard, and restart the machine.</li><li>Press F1 as it starts, to open its settings.</li><li>Under Security, find Security Chip or TPM 2.0, and switch it on.</li><li>Save with F10. The box starts, and setup goes on here.</li></ol>"#;
+    ) + &steps(&[
+        "Plug in a screen and a keyboard, and restart the machine.",
+        "Press F1 as it starts, to open its settings.",
+        "Under Security, find Security Chip or TPM 2.0, and switch it on.",
+        "Save with F10. The box starts, and setup goes on here.",
+    ]);
     Answer::page(200, alone("Switch on the security chip", None, &body)).with("Refresh", "30".into())
 }

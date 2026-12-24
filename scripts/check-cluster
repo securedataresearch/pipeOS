@@ -54,7 +54,7 @@ row "on a single box the page does not exist; the ordinary dashboard is shown" "
 # it did not start, and keeps the key
 get 1 /secrets/remote -X POST --data-urlencode 'key=ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIBvV6wZ5dYQ3mX7QkqkqkqkqkqkqkqkqkqkqkqkqkqkQ a' >/dev/null
 r=ok
-for page in / /jobs /requests /results /results/old /files /updates /backup /leaving /secrets /users /trust \
+for page in / /jobs /requests /results /results/old /files /updates /backup /leaving /secrets /usage /users /trust \
         /cluster /cluster/now /cluster/removed; do
     a=$(get 1 "$page")
     case $page in

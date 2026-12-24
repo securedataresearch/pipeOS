@@ -27,7 +27,7 @@ if args == ["cohorts"]:
     print(json.dumps({"cohorts": [{"id": 7, "name": "team", "owner": "sam", "members": 4, "mine": False}]}))
 elif args[:3] == ["cohorts", "board", "7"] and len(args) == 3:
     rows = [dict(load(n)["thread"], reply_count=len(load(n)["replies"])) for n in ids()]
-    print(json.dumps({"threads": [{k: r[k] for k in ("id", "subject", "reply_count", "nick")} for r in rows]}))
+    print(json.dumps({"threads": [{k: r[k] for k in ("id", "subject", "text", "reply_count", "nick")} for r in rows]}))
 elif args[:4] == ["cohorts", "board", "7", "thread"]:
     print(json.dumps(load(int(args[4]))))
 elif args[:4] == ["cohorts", "board", "7", "post"]:
@@ -42,6 +42,18 @@ PIPE
 # with a sentence around the list. What it was asked is kept to look at.
 cat > "$s/claude" <<'CLAUDE'
 #!/bin/sh
+# asked for an answer a program reads, it gives what it would have said as
+# that, with what a call used: 1000 tokens in, 50 out, a quarter of a dollar.
+# Its totals are of the whole conversation, as Claude Code's are, so one that
+# is gone on with says twice that
+case "${PLAIN:-} $* " in " "*" --output-format json "*)
+    words=$(PLAIN=1 "$0" "$@") && ended=0 || ended=$?
+    n=1; case " $* " in *" --resume "*) n=2 ;; esac
+    jq -cn --arg words "$words" --argjson bad "$([ "$ended" = 0 ] && echo false || echo true)" --argjson n "$n" \
+        '{type: "result", subtype: "success", is_error: $bad, result: $words, total_cost_usd: (0.25 * $n),
+          modelUsage: {"claude-stand-in": {inputTokens: (1000 * $n), outputTokens: (50 * $n), cacheReadInputTokens: 0, cacheCreationInputTokens: 0, costUSD: (0.25 * $n)}}}'
+    exit "$ended" ;;
+esac
 # as Claude Code does: with --bare a subscription's token is not read
 case " $* ${ANTHROPIC_API_KEY:-}" in *" --bare "*" ") echo "Not logged in · Please run /login"; exit 1 ;; esac
 # and a key that is paid for by use is taken first

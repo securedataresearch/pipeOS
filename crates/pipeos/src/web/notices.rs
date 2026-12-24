@@ -13,10 +13,10 @@ use door::{Account, Job, Notice, Noticed, Request, Response};
 
 use super::Web;
 use super::help::Warning;
-use super::html::{esc, group, icon, is_owner, page_link, row, warning_row};
+use super::html::{Look, group, hidden, icon, is_owner, link_button, page_link, row, small_form, warning_row};
 use super::http::{Answer, Asked};
 use super::jobs::size;
-use super::pages::{moment, small_form};
+use super::pages::moment;
 use crate::asks::NOT_AN_ANSWER;
 use crate::work::{nearly_full, room};
 
@@ -87,7 +87,7 @@ pub(super) fn failed_jobs(who: &Account, jobs: &[Job]) -> String {
         let last = job.runs.first()?;
         let why = last.problem.as_ref()?;
         let (second, end) = if is_owner(who) {
-            let open = format!(r#"<a class="btn" href="/jobs/one?job={}">Open</a>"#, esc(&job.name));
+            let open = link_button(Look::Soft, &format!("/jobs/one?job={}", job.name), "Open");
             (format!("{}: {why}", last.at), open)
         } else {
             (last.at.clone(), String::new())
@@ -116,7 +116,7 @@ pub(super) fn waiting_jobs(jobs: &[Job]) -> String {
         };
         let name = format!("The job {} waits for a key", job.name);
         let second = format!("It needs {needs}. Type {them} in on the Secrets page.");
-        let end = r#"<a class="btn" href="/secrets">See secrets</a>"#;
+        let end = &link_button(Look::Soft, "/secrets", "See secrets");
         Some(warning_row(&icon("key", ""), &name, &second, end, Warning::KeyMissing))
     });
     rows.collect()
@@ -142,11 +142,11 @@ pub(super) fn full_disk(who: &Account, folder: &Path) -> String {
         size(whole)
     );
     let end = if is_owner(who) {
-        r#"<a class="btn" href="/files">See files</a>"#
+        link_button(Look::Soft, "/files", "See files")
     } else {
-        ""
+        String::new()
     };
-    warning_row(&icon("no", "bad"), name, &second, end, Warning::DiskFull)
+    warning_row(&icon("no", "bad"), name, &second, &end, Warning::DiskFull)
 }
 
 impl Web {
@@ -184,7 +184,7 @@ impl Web {
             more => format!("And {more} more under All notices."),
         };
         let rows: String = new.into_iter().take(ON_HOME).collect();
-        let upto = format!(r#"<input type="hidden" name="upto" value="{upto}">"#);
+        let upto = hidden("upto", &upto.to_string());
         group("Since you last looked", &rows, &hint) + &small_form("/notices/seen", &upto, "Seen")
     }
 
@@ -244,7 +244,7 @@ impl Web {
             second = format!("{why}. {second}");
         }
         let name = format!("Version {} was rejected", last.version);
-        let end = r#"<a class="btn" href="/updates">See updates</a>"#;
+        let end = &link_button(Look::Soft, "/updates", "See updates");
         warning_row(&icon("no", "bad"), &name, &second, end, Warning::VersionRejected)
     }
 }

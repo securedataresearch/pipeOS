@@ -60,6 +60,15 @@ reply() { pipe cohorts board "$board" reply "$1" -F - >/dev/null; }
 pieces() {
     threads | jq -r '[.threads[]? | select(.subject | test("\\[[0-9]+-[0-9]+ [0-9]+/[0-9]+\\]$")) | .id] | sort | .[]'
 }
+# Says so in a thread of the owner's that is written as a piece of work and
+# has no mark, which no role would ever take up: once, as nobody has replied
+# there yet.
+say_what_has_no_mark() {
+    for id in $(threads | jq -r --arg owner "$owner" '.threads[]? | select(.nick == $owner and .reply_count == 0 and ((.text // "") | startswith("repository: ")))
+            | select(.subject | test("\\[[0-9]+-[0-9]+ [0-9]+/[0-9]+\\]$") | not) | .id'); do
+        printf 'could-not: the subject does not end in a mark such as [1-0 1/1], so no box takes this up. Post it again with one.\n' | reply "$id" && say "no mark: thread $id"
+    done
+}
 # state_of THREAD, as `thread` gives it: the first word of the last reply
 # that says what was done with the piece, or new. A person can write such a
 # reply too, and the team goes by it: `dropped` is a person's alone, and
@@ -97,6 +106,10 @@ repository_of() {
 branch_named() {
     printf '%s\n' "$1" | jq -r .thread.text | sed -n '/^$/q;s/^branch: //p' | head -n 1
 }
+# The box a piece is to be tried by, if its thread names one.
+tester_named() {
+    printf '%s\n' "$1" | jq -r .thread.text | sed -n '/^$/q;s/^tester: //p' | head -n 1
+}
 # is_a_branch NAME, in a repository's folder after a fetch: whether GitHub
 # has that branch.
 is_a_branch() {
@@ -119,6 +132,62 @@ needs_the_assistant() {
     # away: Claude Code would take that one first
     if [ -n "${CLAUDE_CODE_OAUTH_TOKEN:-}" ]; then unset ANTHROPIC_API_KEY; fi
     [ -n "${ANTHROPIC_API_KEY:-}${CLAUDE_CODE_OAUTH_TOKEN:-}" ] || waiting "this box has no Claude key. An Owner types it in, on the Secrets page"
+}
+
+# Before a piece is begun, which can take most of an hour: one that is cut
+# off when the run's time is over is lost, and done again from the start.
+# Later than a quarter of an hour into a run it is left to a new one, which
+# the box starts at once.
+time_for_a_piece() {
+    [ "$(($(date +%s) + 2100))" -lt "$ends" ] || exit 0
+}
+
+# ask SPENT ARGS...: `claude -p ARGS...`. It prints what that prints and
+# ends as that ends; asked for its answer in a form a program reads, the
+# assistant also says what the call used, which is left as one line in
+# $HOME/.assistant-usage for the box to read and take away: when, the
+# model, the tokens in and out, and the price in millionths of a dollar, or
+# - for a price it did not give. Never a word of what was asked or answered.
+# A call that was cut off says nothing, and has no line.
+# SPENT is for a conversation that is gone on with, and empty for a call by
+# itself. The assistant's totals are of the whole conversation, so the last
+# ones are kept in that file and taken off.
+ask() {
+    spent=$1
+    shift
+    # what it says beside its answer goes where the answer does, first
+    { answer=$(claude -p "$@" --output-format json 2>&3); ended=$?; } 3>&1
+    if words=$(printf '%s\n' "$answer" | jq -er 'select(type == "object" and .type == "result") | .result // ((.errors // [.subtype]) | join("; "))' 2>/dev/null); then
+        used "$spent" "$answer"
+        printf '%s\n' "$words"
+    elif [ -n "$answer" ]; then
+        printf '%s\n' "$answer"
+    fi
+    return "$ended"
+}
+# used SPENT ANSWER: the line for one call.
+used() {
+    was=
+    # gone on with, and nothing kept of before: what this call cost is not known
+    [ -z "$1" ] || was=$(cat "$1" 2>/dev/null) || was='?'
+    counted=$(printf '%s\n' "$2" | jq -r --arg was "$was" '
+        ([.modelUsage[]? | .inputTokens + .cacheReadInputTokens + .cacheCreationInputTokens] | add // 0) as $in
+        | ([.modelUsage[]?.outputTokens] | add // 0) as $out
+        | (.total_cost_usd | if . == null then null else . * 1000000 | round end) as $cost
+        | ((.modelUsage // {}) | to_entries | max_by(.value.costUSD) | .key // "-") as $model
+        | (if $was == "?" then
+               [(.usage | .input_tokens + .cache_read_input_tokens + .cache_creation_input_tokens), .usage.output_tokens, null]
+           else
+               ($was | split(" ") | map(tonumber)) as $before
+               | if ($before | length) == 3 and $in >= $before[0] and $cost >= $before[2]
+                 then [$in - $before[0], $out - $before[1], $cost - $before[2]]
+                 else [$in, $out, $cost] end
+           end) as [$used_in, $used_out, $price]
+        | select($used_in > 0 or $used_out > 0 or ($price // 0) > 0)
+        | "\(now | floor) \($model) \($used_in) \($used_out) \($price // "-")", "\($in) \($out) \($cost // 0)"
+    ') && [ -n "$counted" ] || return 0
+    printf '%s\n' "$counted" | sed -n 1p >> "$HOME/.assistant-usage"
+    [ -z "$1" ] || printf '%s\n' "$counted" | sed -n 2p > "$1"
 }
 
 # Does the role's work, `pass`, again and again for most of an hour. Then

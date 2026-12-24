@@ -143,6 +143,33 @@ pub fn dashboard(socket: &Path, secure: SocketAddr, plain: SocketAddr) -> Done {
     Ok(ExitCode::SUCCESS)
 }
 
+/// `pipeos usage`: the figures of the Usage page.
+pub fn usage(socket: &Path) -> Done {
+    use crate::usage::{LEFT_OUT, PRICE, amount, cost, role};
+    let answer = ask(socket, &Request::Usage {})?;
+    let Response::Usage {
+        assistant,
+        zone,
+        today,
+        month,
+        jobs,
+    } = answer
+    else {
+        return Err(unexpected(answer));
+    };
+    if !assistant {
+        println!("The assistant is off. An Owner turns it on, on the Secrets page.");
+    }
+    println!("today       {} ({})", cost(&today), amount(&today));
+    println!("this month  {} ({})", cost(&month), amount(&month));
+    for one in jobs {
+        let (job, part) = (one.job, role(&one.role));
+        println!("job {job}, {part}: {} ({})", cost(&one.month), amount(&one.month));
+    }
+    println!("{PRICE} {LEFT_OUT} Days are counted by {zone} time.");
+    Ok(ExitCode::SUCCESS)
+}
+
 pub fn write_out(socket: &Path) -> Done {
     match ask_within(socket, &Request::WriteOut {}, door::HEALTH_LIMIT)? {
         Response::WrittenOut {} => {

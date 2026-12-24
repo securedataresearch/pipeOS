@@ -13,7 +13,7 @@
 use std::collections::BTreeSet;
 use std::fs::{self, DirBuilder, File, OpenOptions};
 use std::io::{self, Write};
-use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
 
@@ -22,6 +22,9 @@ const KINDS: &[&str] = &["history", "logs", "usage"];
 
 /// Is in the memory for as long as it is the memory this start filled.
 const FILLED: &str = ".filled";
+
+/// The one file of what the assistant used.
+const USAGE: &str = "usage/calls";
 
 /// A history longer than this loses its older half.
 const LONGEST: u64 = 256 * 1024;
@@ -183,6 +186,28 @@ impl Working {
         let mut known = self.known.lock().unwrap_or_else(PoisonError::into_inner);
         let _ = self.fill_once(&mut known);
         let _ = fs::remove_file(self.memory.join("history").join(job));
+    }
+
+    /// The lines of what the assistant used (`usage.rs`), the oldest first.
+    pub fn usage(&self) -> String {
+        let mut known = self.known.lock().unwrap_or_else(PoisonError::into_inner);
+        let _ = self.fill_once(&mut known);
+        fs::read_to_string(self.memory.join(USAGE)).unwrap_or_default()
+    }
+
+    /// Makes these all the lines of what the assistant used, in memory.
+    pub fn keep_usage(&self, lines: &str) -> Result<(), String> {
+        let mut known = self.known.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Err(why) = self.fill_once(&mut known) {
+            eprintln!("pipeosd: working set: {why}");
+        }
+        let path = self.memory.join(USAGE);
+        // a name beginning with a dot is not one of the files
+        let beside = path.with_file_name(".writing");
+        fs::write(&beside, lines)
+            .and_then(|()| fs::set_permissions(&beside, fs::Permissions::from_mode(0o600)))
+            .and_then(|()| fs::rename(&beside, &path))
+            .map_err(|e| format!("what the assistant used was not kept: {e}"))
     }
 
     /// Adds a line to a job's history, in memory.

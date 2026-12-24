@@ -20,7 +20,10 @@ use door::{Account, OFFICE_FILES, Role};
 
 use super::Web;
 use super::help::Warning;
-use super::html::{esc, group, icon, page_link, problem, row, warning_row};
+use super::html::{
+    Look, button, empty_input, esc, group, hidden, icon, link_button, page_link, press, problem, row, typed_row,
+    warning_row,
+};
 use super::http::{Answer, Asked};
 use super::jobs::{a_file, encoded, size};
 use super::pages::moment;
@@ -115,24 +118,18 @@ impl Web {
         if who.role != Role::Viewer {
             let (files, bin) = self.places()?;
             empty(&bin, now());
-            let press = |to: &str, field: &str, value: &str, more: &str, button: &str| {
-                format!(
-                    r#"<form method="post" action="{to}"{more}><input type="hidden" name="{field}" value="{}"><button class="btn">{button}</button></form>"#,
-                    esc(value)
-                )
+            let act = |to: &str, field: &str, value: &str, more: &str, words: &str| {
+                press(to, more, &hidden(field, value), &button(Look::Soft, words))
             };
             let mut rows: String = kept(&files, false)
                 .iter()
                 .map(|one| {
-                    let open = format!(
-                        r#"<a class="btn" href="/files/one?name={}">Open</a>"#,
-                        encoded(&one.name)
-                    );
+                    let open = link_button(Look::Soft, &format!("/files/one?name={}", encoded(&one.name)), "Open");
                     let sure = format!(
                         r#" data-sure="Delete {}?" data-lost="It stays in the bin for 30 days.""#,
                         esc(&one.name)
                     );
-                    let end = open + &press("/files/delete", "name", &one.name, &sure, "Delete");
+                    let end = open + &act("/files/delete", "name", &one.name, &sure, "Delete");
                     let second = format!("{}, changed {}", size(one.bytes), moment(one.when));
                     row(&icon("file", ""), &one.name, &second, &end)
                 })
@@ -140,7 +137,13 @@ impl Web {
             if rows.is_empty() {
                 rows = row(&icon("file", ""), "Nothing yet", "", "");
             }
-            rows += r#"<li><form class="row" method="post" action="/files/put" enctype="multipart/form-data"><span class="text"><input type="file" name="file" required aria-label="A file from this device"></span><button class="btn main">Add</button></form></li>"#;
+            rows += &typed_row(
+                "/files/put",
+                r#" enctype="multipart/form-data""#,
+                "",
+                &empty_input("file", "file", r#"required aria-label="A file from this device""#),
+                &button(Look::Main, "Add"),
+            );
             body += &group(
                 "Office files",
                 &rows,
@@ -149,7 +152,7 @@ impl Web {
             let binned: String = kept(&bin, true)
                 .iter()
                 .map(|one| {
-                    let end = press("/files/back", "was", &one.on_disk, "", "Put back");
+                    let end = act("/files/back", "was", &one.on_disk, "", "Put back");
                     let second = format!("{}, deleted {}", size(one.bytes), moment(one.when));
                     row(&icon("file", ""), &one.name, &second, &end)
                 })
@@ -276,11 +279,8 @@ fn elsewhere(one: &Shown, files: Theirs<Vec<Named>>) -> String {
         Theirs::Shown(files) => files
             .iter()
             .map(|file| {
-                let open = format!(
-                    r#"<a class="btn" href="https://{}.local/files/one?name={}">Open</a>"#,
-                    esc(name),
-                    encoded(&file.name)
-                );
+                let to = format!("https://{name}.local/files/one?name={}", encoded(&file.name));
+                let open = link_button(Look::Soft, &to, "Open");
                 row(&icon("file", ""), &file.name, &size(file.bytes), &open)
             })
             .collect(),
