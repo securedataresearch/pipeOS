@@ -1096,7 +1096,10 @@ fn write_http_response(
     extra: &[(&str, &str)],
     body: &[u8],
 ) -> io::Result<()> {
-    let mut head = format!("HTTP/1.1 {status} {reason}\r\nContent-Type: text/plain; charset=utf-8\r\n");
+    let mut head = format!("HTTP/1.1 {status} {reason}\r\n");
+    if !extra.iter().any(|(name, _)| name.eq_ignore_ascii_case("content-type")) {
+        head += "Content-Type: text/plain; charset=utf-8\r\n";
+    }
     for (k, v) in extra {
         head += &format!("{k}: {v}\r\n");
     }
