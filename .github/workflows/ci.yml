@@ -1,6 +1,6 @@
 name: ci-next
 
-# Checks for the next version. Runs on `next` after each merge; the current
+# Checks for the next version. Runs on `next` after a merge; the current
 # version's CI lives on `main` and is not touched by this file.
 #
 # A pull request is not run here. Its checks are run before it is pushed, on
@@ -31,12 +31,14 @@ on:
   workflow_dispatch:
 
 concurrency:
-  # Each merge into `next` has a group to itself, so its run is never
-  # cancelled: with one group for the branch, GitHub dropped a run that was
-  # still waiting when the next merge arrived (#505 and #510, 2026-12-12 and
-  # 13), and CLAUDE.md says every merge gets a run.
-  group: ci-next-${{ github.event_name }}-${{ github.sha }}
-  cancel-in-progress: false
+  # A merge into `next` stops the run of the merge before it (2026-12-24):
+  # runs of half an hour piled up behind merges minutes apart, and told of
+  # faults long since put right. Nothing goes unchecked by it: a run does
+  # every check that has not passed on the files as they are
+  # (scripts/ci.sh --unchecked), so the newest one does what the stopped one
+  # had left. A run started by hand has a group to itself and is not stopped.
+  group: ci-next-${{ github.event_name == 'push' && 'push' || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'push' }}
 
 permissions:
   contents: read

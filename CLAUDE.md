@@ -71,7 +71,9 @@ belongs to the whole repository, not to a branch.
   checks side by side and shows what each said when all are done: every
   check in about 11 minutes here, where one at a time took 25. One at a
   time: `PIPEOS_CI_ONE_AT_A_TIME=1`.
-- A merge into `next` runs the checks the change reaches, once. Every
+- A merge into `next` runs what has not passed yet on the files as they are,
+  and stops the run of the merge before it (since 2026-12-24): only the
+  newest state of `next` is told of, and nothing goes unchecked. Every
   check is run on `next` by hand before a release (`gh workflow run ci-next`,
   or `sh scripts/ci.sh --all` here), not every night. A failed
   run on `next` is put right before anything else is merged.

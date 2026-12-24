@@ -29,7 +29,20 @@ n=0; fail=0
 row() { n=$((n + 1)); if [ "$2" = ok ]; then echo "PASS $n $1"; else echo "FAIL $n $1"; fail=1; fi; }
 as() { user=$1; shift; setpriv --reuid "$user" --regid "$user" --clear-groups "$@"; }
 ask() { out=$(as 800 "$t/pipeos" --socket "$t/run/door.sock" "$@" 2>&1) && rc=0 || rc=$?; }
-within() { last=$(($(date +%s) + $1)); shift; until "$@"; do [ "$(date +%s)" -lt "$last" ] || return 1; sleep 0.3; done; }
+# within SECONDS COMMAND: until it is so. The command is asked again and
+# again, and what is written as "$(...)" in it is worked out once, before the
+# first time: a question that changes is a function. A wait that runs out is
+# told of and fails the check, also where the rows pass: three that could
+# never end well cost four and a half minutes of every run, unseen.
+ran_out=0
+within() {
+    seconds=$1; shift
+    last=$(($(date +%s) + seconds))
+    until "$@"; do
+        [ "$(date +%s)" -lt "$last" ] || { ran_out=$((ran_out + 1)); echo "after row $n a wait ran out its $seconds seconds: $*"; return 1; }
+        sleep 0.3
+    done
+}
 
 mkdir -m 0755 "$t/run"
 mkdir -m 0700 "$t/run/buttons" && chown 800:800 "$t/run/buttons"
@@ -54,6 +67,7 @@ web sam /secrets/keep -d name=GH_TOKEN -d value=gh-key >/dev/null
 s=$t
 . scripts/team-stand-ins
 threads() { ls "$t/board" | grep -c 'json$' || true; }
+threads_are() { [ "$(threads)" = "$1" ]; }
 
 # ---- the coordinator (#578)
 ask role coordinator; a=$out
@@ -74,7 +88,7 @@ ask role coordinator; a=$out
 # the other roles need GitHub too; said here, as that question is tried above
 ask egress team pipe.online,api.anthropic.com,github.com,api.github.com
 b=$(web sam /team/ask -o /dev/null -w '%{http_code}' --data-urlencode 'text=We need a page that lists our opening hours' -d repository=acme/site)
-within 90 test "$(threads)" = 2 || true
+within 90 threads_are 2 || true
 one=$t/board/1.json two=$t/board/2.json
 mark='\[[0-9]*-0 [12]/2\]"'
 [ "$a" = coordinator ] && [ "$b" = 303 ] && [ "$(threads)" = 2 ] \
@@ -100,7 +114,8 @@ row "the builder writes the first piece and offers it as a pull request, and lea
 # then it is merged
 said() { within 90 grep -q "\"text\": \"$1" "$one" || true; }
 ask role tester; said 'sent-back the page has no title'
-ask role builder; said 'offered [^"]*", "nick": "builder", "text": "offered '
+offered_twice() { [ "$(replies 1 | grep -o '"nick": "builder", "text": "offered ' | wc -l)" = 2 ]; }
+ask role builder; within 90 offered_twice || true
 ask role tester; said 'merged https://github.com/acme/site/pull/1\\n\\nI opened the page'
 replies 1 | grep -q '"nick": "tester", "text": "sent-back the page has no title.\\n\\nI opened the page.*"text": "merged https://github.com/acme/site/pull/1' \
     && [ "$($remote show main:hours.html 2>&1 | head -n 1)" = '<title>Hours</title>' ] && [ "$(sed -n 4p "$t/prs/piece-1")" = merged ] && r=ok \
@@ -140,7 +155,7 @@ ask role coordinator
 # (asked once the box's job is the coordinator's, a few seconds on)
 taken() { [ "$(web sam /team/ask -o /dev/null -w '%{http_code}' --data-urlencode 'text=The tools need a page with the hours' -d repository=acme/tools -d branch=next -d person=on)" = 303 ]; }
 within 60 taken || true
-within 90 test "$(threads)" = 4 || true
+within 90 threads_are 4 || true
 three=$t/board/3.json four=$t/board/4.json
 tools="git --git-dir $t/remote/acme/tools.git"
 was=$($tools rev-parse next)
@@ -263,4 +278,5 @@ echo "$a" | tr '\n' ' ' | grep -q '^1 .*Pipe says: invalid or revoked cluster ke
 row "an Owner's cluster key from pipe gives the box a name of its own there: the box keeps the key for that name, and the cluster key nowhere" "$r"
 
 echo "$((n))/$n rows run"
+[ "$ran_out" = 0 ] || { echo "$ran_out waits ran out: see above"; fail=1; }
 exit "$fail"
