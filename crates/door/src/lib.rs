@@ -318,6 +318,64 @@ pub struct Job {
     pub waits: Vec<String>,
 }
 
+/// What a notice is about (#394). Names and nothing else: no key, password
+/// or recovery code, and no words from whatever went wrong.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "kebab-case")]
+pub enum Noticed {
+    /// A job's runs did not work.
+    JobFailed {
+        /// Its name.
+        job: String,
+    },
+    /// A job waits for a key that the box does not hold.
+    KeyWaits {
+        /// Its name.
+        job: String,
+    },
+    /// Less than a twentieth of the disk is left.
+    DiskFull {},
+    /// A version that was tried did not stay.
+    Rejected {
+        /// Which.
+        version: String,
+    },
+    /// The last backup did not work.
+    BackupFailed {},
+    /// The clock cannot be right.
+    ClockWrong {},
+    /// The health check did not pass.
+    Unwell {},
+    /// Another box of the cluster is not answering.
+    Silent {
+        /// What the box goes by.
+        name: String,
+    },
+    /// What still needed attention on a day: the daily summary.
+    Summary {
+        /// What did.
+        items: Vec<Noticed>,
+        /// How many more there were than are listed.
+        more: usize,
+    },
+}
+
+/// One entry of the list the box keeps of what happened.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Notice {
+    /// A higher number was noticed later.
+    pub id: u64,
+    /// When, in seconds since 1970.
+    pub at: u64,
+    /// When it was over, or nothing while it goes on.
+    pub over: Option<u64>,
+    /// What.
+    pub what: Noticed,
+    /// Why a job did not work, from its history, for an Owner.
+    pub why: Option<String>,
+}
+
 /// Something a person asked the team for (#578).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -926,6 +984,24 @@ pub enum Request {
         /// Who asks.
         by: String,
     },
+    /// The list of what happened, and what `person` has seen of it (#394).
+    Notices {
+        /// Who looks.
+        person: String,
+    },
+    /// Somebody pressed "Seen".
+    NoticesSeen {
+        /// Who.
+        person: String,
+        /// The highest number on the page they pressed it on.
+        upto: u64,
+    },
+    /// Which boxes of the cluster are not answering at this moment, as the
+    /// dashboard hears them.
+    SilentBoxes {
+        /// Their names; empty when all answer.
+        names: Vec<String>,
+    },
     /// What people asked for a job to do, and what was answered.
     JobRequests {},
     /// Ask for a job.
@@ -1195,6 +1271,14 @@ pub enum Response {
         role: Option<cluster::Role>,
         /// What the team was asked, the newest first.
         asked: Vec<TeamAsk>,
+    },
+    /// The answer to [`Request::Notices`], [`Request::NoticesSeen`] and
+    /// [`Request::SilentBoxes`].
+    Notices {
+        /// The newest first.
+        notices: Vec<Notice>,
+        /// The highest number the person has seen; 0 if none.
+        seen: u64,
     },
     /// The answer to [`Request::JobRequests`], [`Request::AskForJob`] and
     /// [`Request::AnswerRequest`].

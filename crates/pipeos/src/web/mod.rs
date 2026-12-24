@@ -60,6 +60,9 @@ const AT_ONCE: usize = 4;
 /// What a wrong password costs whoever gave it.
 const WRONG: Duration = Duration::from_secs(1);
 
+/// How often which boxes are silent is written down.
+const NOTE_SILENT: Duration = Duration::from_secs(30);
+
 /// For how long a health verdict is shown again: each is work for the box.
 const HEALTH_HOLDS: Duration = Duration::from_secs(10);
 
@@ -220,9 +223,14 @@ pub fn serve(door: &Path, secure: SocketAddr, plain: SocketAddr) -> io::Result<(
     pressed::serve(web.clone(), door_at);
     let keeps = web;
     let (mut shown, mut at) = (keeps.boxes.names_and_authority(), Instant::now());
+    let mut noted = Instant::now();
     loop {
         thread::sleep(Duration::from_secs(1));
         keeps.update_if_asked();
+        if noted.elapsed() >= NOTE_SILENT {
+            noted = Instant::now();
+            keeps.note_silent_boxes();
+        }
         let now = keeps.boxes.names_and_authority();
         if now == shown && at.elapsed() < CERTIFICATES_AGAIN {
             continue;
