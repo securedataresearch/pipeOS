@@ -134,7 +134,7 @@ echo "changed" >> "$t/distfiles/one-1.0.tar.gz"
 rm "$t/distfiles/one-1.0.tar.gz"
 ! sources lacks && grep -q 'one-1.0.tar.gz of one is missing' "$t/lacks.log" || { r=no; cat "$t/lacks.log"; }
 # and the workflow fetches them before it publishes
-[ "$(grep -n 'scripts/fetch-sources' .github/workflows/release-next.yml | cut -d: -f1)" -lt "$(grep -n 'gh release create' .github/workflows/release-next.yml | cut -d: -f1)" ] || r=no
+[ "$(grep -n 'scripts/fetch-sources' .github/workflows/release-next.yml | cut -d: -f1)" -lt "$(grep -n -e '--verify-tag' .github/workflows/release-next.yml | cut -d: -f1)" ] || r=no
 row "a release that lacks the source of a package in its image is not published" "$r"
 
 # the real lock, as far as it can be judged without the network
