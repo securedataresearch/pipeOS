@@ -9,11 +9,11 @@
 
 use std::collections::BTreeMap;
 use std::io;
-use std::net::{Ipv4Addr, SocketAddr, UdpSocket};
+use std::net::{IpAddr, Ipv4Addr, SocketAddr, UdpSocket};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-use super::{PORT, held};
+use super::{Limit, PORT, held};
 use crate::announce::{self, Address, GROUP};
 
 const WHO: &[u8] = b"pipeos 1 who";
@@ -25,8 +25,13 @@ const HERE: &[u8] = b"pipeos 1 here";
 /// How long an answer is good for: three times it was asked.
 const GOOD_FOR: Duration = Duration::from_secs(10);
 
-/// More boxes than one network has; the rest are not listened to.
+/// More boxes than one network has; the rest are not listened to, but for a
+/// member.
 const MOST: usize = 64;
+
+/// What is listened to from one address in a minute when it is not a
+/// member's. A box says some 40 things in a minute.
+const FROM_A_STRANGER: u32 = 120;
 
 /// What a box says of itself.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -97,9 +102,11 @@ impl Around {
         held(&self.heard).retain(|_, (at, _)| at.elapsed() < GOOD_FOR);
     }
 
-    /// Answers and listens until it is stopped. `word` is what this box says.
-    pub fn listen(&self, word: impl Fn() -> Option<Word>) {
+    /// Answers and listens until it is stopped. `word` is what this box says,
+    /// and `member` whether an address is a member's.
+    pub fn listen(&self, word: impl Fn() -> Option<Word>, member: impl Fn(Ipv4Addr) -> bool) {
         let mut packet = [0; 64];
+        let mut strangers = Limit::new(FROM_A_STRANGER);
         loop {
             let Ok((length, SocketAddr::V4(from))) = self.socket.recv_from(&mut packet) else {
                 std::thread::sleep(Duration::from_millis(100));
@@ -113,6 +120,10 @@ impl Around {
             if !near || from.port() != PORT {
                 continue;
             }
+            let a_member = member(ip);
+            if !a_member && !strangers.allows(IpAddr::V4(ip)) {
+                continue;
+            }
             let packet = &packet[..length];
             if packet == WHO {
                 if let Some(word) = word() {
@@ -120,7 +131,7 @@ impl Around {
                 }
             } else if let Some(word) = Word::heard(packet) {
                 let mut heard = held(&self.heard);
-                if heard.len() < MOST || heard.contains_key(&ip) {
+                if a_member || heard.len() < MOST || heard.contains_key(&ip) {
                     heard.insert(ip, (Instant::now(), word));
                 }
             }

@@ -700,6 +700,7 @@ fn the_offer(settings: &Settings) -> Response {
         incoming: updating::incoming(&settings.data_volume).display().to_string(),
         signed: offer.signed.map(|day| day.to_string()),
         problem: offer.problem,
+        changes: offer.changes,
     }
 }
 

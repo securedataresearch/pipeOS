@@ -15,6 +15,9 @@ use door::{AccountCopy, Person, Secret, SharedAuthority};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
+/// What a box answers to a question it does not know.
+pub const NOT_ON_THE_LIST: &str = "that is not something one box may ask another";
+
 /// The longest line: a full member list is a tenth of it.
 const LONGEST: usize = 256 * 1024;
 
@@ -62,6 +65,13 @@ pub enum Ask {
     /// offered, as your own button does. Asked again, a box that could not
     /// says why. From a member.
     Update {},
+    /// An Owner here goes back on every box: which version would you go back
+    /// to, and what would be lost? From a member.
+    BackPlan {},
+    /// And go back to that one, as your own button does. Refused if it is
+    /// not the one you would go back to; asked again, a box that could not
+    /// says why. From a member.
+    Back { version: String },
     /// Are you updating, and are you healthy, now? A box asks before it
     /// updates itself (#432). From a member.
     Updating {},
@@ -122,6 +132,12 @@ pub enum Told {
     /// Both numbers are known.
     Compared {},
     Joined {},
+    /// The version a box would go back to, and the parts of what it saved
+    /// that would be as they were before the update.
+    BackPlan {
+        version: String,
+        lost: Vec<String>,
+    },
     /// The answer to whether a box is updating, and its last health verdict.
     Updating {
         updating: bool,
@@ -164,6 +180,11 @@ impl Talk {
     /// The next line. One that is not on the list is an error of the kind
     /// `InvalidData`.
     pub fn hear<T: DeserializeOwned>(&mut self) -> io::Result<T> {
+        self.hear_at_most(LONGEST)
+    }
+
+    /// The same, for a line of at most `longest` bytes.
+    pub fn hear_at_most<T: DeserializeOwned>(&mut self, longest: usize) -> io::Result<T> {
         // only what is new is looked through
         let mut looked = 0;
         let end = loop {
@@ -171,7 +192,7 @@ impl Talk {
                 break looked + end;
             }
             looked = self.held.len();
-            if self.held.len() > LONGEST {
+            if self.held.len() > longest {
                 return Err(io::ErrorKind::InvalidData.into());
             }
             let mut piece = [0; 16 * 1024];
@@ -181,6 +202,9 @@ impl Talk {
             }
             self.held.extend(&piece[..length]);
         };
+        if end > longest {
+            return Err(io::ErrorKind::InvalidData.into());
+        }
         let line: Vec<u8> = self.held.drain(..=end).collect();
         serde_json::from_slice(&line).map_err(|_| io::ErrorKind::InvalidData.into())
     }

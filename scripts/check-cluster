@@ -119,6 +119,35 @@ a=$(get 1 /cluster -D "$t/head")
 [ "$a" = 303 ] && grep -qi '^location: /.$' "$t/head" && get 1 / >/dev/null && grep -q '<h1>Home</h1>' "$t/page" \
     && ! grep -q 'href="/cluster"' "$t/page" && r=ok || { r=no; echo "$a"; cat "$t/head"; }
 row "on a single box the page does not exist; the ordinary dashboard is shown" "$r"
+# every page of the box while it is by itself. The other three are looked for
+# and may be accepted: that is meant, and says nothing of a cluster. ssh is on
+# for the question that turning it off asks; with no service here it says that
+# it did not start, and keeps the key
+get 1 /secrets/remote -X POST --data-urlencode 'key=ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIBvV6wZ5dYQ3mX7QkqkqkqkqkqkqkqkqkqkqkqkqkqkQ a' >/dev/null
+r=ok
+for page in / /jobs /requests /results /results/old /files /updates /backup /leaving /secrets /users /trust \
+        /cluster /cluster/now /cluster/removed; do
+    a=$(get 1 "$page")
+    case $page in
+        /cluster | /cluster/removed) [ "$a" = 303 ] || { r=no; echo "$page: $a"; }; continue ;;
+    esac
+    [ "$a" = 200 ] || { r=no; echo "$page: $a"; }
+    [ "$page" != /secrets ] || grep -q 'data-sure="Turn ssh off?"' "$t/page" || { r=no; echo "ssh is not on"; }
+    # the words a person reads, those a button asks first among them. pipe
+    # calls its own key a cluster key, which is no word about these boxes
+    python3 -I - "$t/page" <<'PY' || { r=no; echo "on $page"; }
+import re, sys
+page = open(sys.argv[1]).read()
+asks = re.findall(r'data-(?:sure|lost)="([^"]*)"', page)
+words = " ".join(asks + [re.sub(r"<[^>]*>", " ", page)]).replace("a cluster key", "")
+found = re.findall(r'.{0,60}(?:cluster|every box|other box).{0,60}', words, re.I)
+found += re.findall(r'href="/cluster[^"]*"|name="everywhere"', page)
+print(*found, sep="\n", end="")
+sys.exit(1 if found else 0)
+PY
+done
+get 1 /secrets/remote/off -X POST >/dev/null
+row "a single box runs the same code, shows no cluster pages and asks no cluster questions" "$r"
 get 1 /leaving >/dev/null; cp "$t/page" "$t/leaving-alone"
 get 1 /sign-in -X POST -d 'name=Nobody&password=seven+other+words+here' >/dev/null; cp "$t/page" "$t/refused-alone"
 
@@ -342,6 +371,149 @@ row "one box gives another only names and sizes, never contents: a member asked 
 for one in "$second report" "$second broken" "$third tidy" "1 mine"; do job_on "${one% *}" remove-job "${one#* }" || true; done
 rm "$d/box$second/files/rota.txt"
 
+# who may knock (#359): addresses on the switch that are no box's. Each way in
+# of the first box is knocked on past its limit, and meanwhile a member asks it
+# something. ssh and the runner's port are limited by the firewall, which these
+# boxes do not load
+for last in 61 62 63 64 65 66; do ip addr add "10.9.0.$last/24" dev switch; done
+rm -f "$t/holding" "$t/asked-meanwhile"
+python3 -I - "$t" <<'PY' >"$t/knocks" 2>&1 &
+import os, socket, sys, time
+t, box = sys.argv[1], "10.9.0.11"
+
+def knock(last, port=None, kind=socket.SOCK_STREAM, own=0):
+    s = socket.socket(socket.AF_INET, kind)
+    s.settimeout(5)
+    s.bind(("10.9.0.%d" % last, own))
+    if port:
+        s.connect((box, port))
+    return s
+
+# how many of these the box has not closed
+def held(some):
+    time.sleep(1)
+    open_ = 0
+    for s in some:
+        s.setblocking(False)
+        try:
+            open_ += s.recv(1) != b""
+        except BlockingIOError:
+            open_ += 1
+        except OSError:
+            pass
+        s.settimeout(5)
+    return open_
+
+def shut_within(some, seconds):
+    time.sleep(seconds)
+    return held(some) == 0
+
+def check(what, is_so, saw=""):
+    print("ok" if is_so else "NO", what, saw, flush=True)
+
+# the port of the other boxes: how many at once, and how long
+one = [knock(61, 7473) for _ in range(10)]
+n = held(one)
+check("links at once from one address", n == 6, n)
+more = [knock(last, 7473) for last in (62, 63, 64) for _ in range(6)]
+last = knock(65, 7473)
+n, m = held(one + more), held([last])
+# a member's own link takes a place while it lasts
+check("links at once from all who are no member", 18 <= n + m <= 20, (n, m))
+open(t + "/holding", "w").close()
+while not os.path.exists(t + "/asked-meanwhile"):
+    time.sleep(0.1)
+check("how long a link lasts", shut_within(one + more, 9))
+# and how many a minute: each of these is over before the next
+for _ in range(30):
+    knock(66, 7473).close()
+    time.sleep(0.1)
+n = held([knock(66, 7473)])
+check("links in a minute from one address", n == 0, n)
+
+# the pages: how many at once, how long, how many a minute
+pages = [knock(62, 443) for _ in range(30)]
+n = held(pages)
+check("connections at once to the pages", n == 24, n)
+check("how long one lasts", shut_within(pages, 20))
+for _ in range(1800):
+    knock(63, 443).close()
+n = held([knock(63, 443)])
+check("connections in a minute to the pages", n == 0, n)
+
+# what is asked in one datagram: how many answers one address gets in a minute
+def answers(last, own, to, question, many):
+    s = knock(last, kind=socket.SOCK_DGRAM, own=own)
+    n = 0
+    for _ in range(many):
+        s.sendto(question, (box, to))
+        s.settimeout(0.005)
+        try:
+            while True:
+                s.recv(9000)
+                n += 1
+        except TimeoutError:
+            pass
+    s.settimeout(1)
+    try:
+        while True:
+            s.recv(9000)
+            n += 1
+    except TimeoutError:
+        pass
+    s.close()
+    return n
+
+who = b"pipeos 1 who"
+n, other = answers(64, 7473, 7473, who, 300), answers(65, 7473, 7473, who, 1)
+check("boxes asking who is there", 0 < n <= 120 and other == 1, (n, other))
+name = b"\0\7\0\0\0\1\0\0\0\0\0\0\4desk\5local\0\0\1\0\1"
+n, other = answers(64, 0, 5353, name, 600), answers(65, 0, 5353, name, 1)
+check("questions about the box's name", 0 < n <= 300 and other == 1, (n, other))
+PY
+knocking=$!; programs="$programs $knocking"
+within 30 [ -e "$t/holding" ] || echo "nothing was knocked"
+a=$(asks "$second" 1 '{"owners":{}}') || true
+touch "$t/asked-meanwhile"
+wait "$knocking" && r=ok || r=no
+case $a in 'answered {"owners":'*) ;; *) r=no; echo "a member was not answered while strangers knocked: $a" ;; esac
+[ "$(grep -c '^ok ' "$t/knocks")" = 9 ] && ! grep -qv '^ok ' "$t/knocks" || r=no
+[ "$r" = ok ] || cat "$t/knocks"
+for last in 61 62 63 64 65 66; do ip addr del "10.9.0.$last/24" dev switch; done
+# how much may be sent without signing in: it is refused by what it says it is
+a=$(get 1 /sign-in -X POST -H 'Content-Length: 70000')
+[ "$a" = 413 ] || { r=no; echo "a long form without signing in: $a"; }
+row "what somebody who is not signed in sends on the path a box joins by is limited, by how many at once, how large, how long and how many a minute, and a member is answered meanwhile" "$r"
+
+# only the member list crosses by itself. Each thing is made on the first box,
+# and the others are looked through once they have asked it for its jobs, which
+# they do each minute: that, and who its Owners are, they keep
+mkdir -p "$d/box1/files"
+echo 'stays-in-the-file' > "$d/box1/files/stays-file.txt"
+printf '#!/bin/sh\n# stays-in-the-job\n' > "$t/stays"
+r=ok
+job_on 1 set-job stays-job "$t/stays" && job_on 1 egress stays-job stays-site.example || r=no
+get 1 /users/add -X POST -d 'name=Staysuser&password=seven+other+words+here&role=viewer' >/dev/null
+get 1 /secrets/keep -X POST -d name=GH_TOKEN -d value=stays-secret >/dev/null
+for mark in Staysuser stays-secret stays-site.example stays-in-the-job stays-in-the-file; do
+    grep -rqa "$mark" "$d/box1" || { r=no; echo "the first box has no $mark"; }
+done
+asked_since() { for number in 2 3 4; do grep -qs stays-job "$d/box$number/state/heard-jobs" || return 1; done; }
+within 90 asked_since || { r=no; echo "the others have not asked for the jobs"; }
+same_lists 1 2 3 4 || { r=no; echo "the lists differ"; }
+for number in 2 3 4; do
+    found=$(grep -rlaE 'Staysuser|stays-secret|stays-site|stays-in-the' "$d/box$number" || true)
+    [ -z "$found" ] || { r=no; echo "box $number has: $found"; }
+    # by name: the job is nowhere but in what was heard, and no file came
+    found=$({ grep -rla stays-job "$d/box$number" | grep -v '/state/heard-jobs$' || true; find "$d/box$number" -name 'stays-*'; })
+    [ -z "$found" ] || { r=no; echo "box $number has: $found"; }
+done
+job_on 1 remove-job stays-job || true
+get 1 /users/remove -X POST -d name=Staysuser >/dev/null
+get 1 /secrets/forget -X POST -d name=GH_TOKEN >/dev/null
+rm "$d/box1/files/stays-file.txt"
+row "the member list is the only thing boxes share by themselves: users, jobs, secrets, settings and files stay on the box they were made on unless an Owner copies them" "$r"
+
 # a team (#578): one press gives the first four boxes the four roles, and
 # every box says which box has which. Then the last box is made the tester.
 team() { for number in 1 2 3 4; do page_has "$number" /cluster '<small>\(Coordinator\|Builder\|Tester\|Runs the app\), ' 4 || return 1; done; }
@@ -367,6 +539,62 @@ b=$(get 1 /secrets/forget -X POST -d name=ANTHROPIC_API_KEY)
 [ "$r" = ok ] || { echo "$a $b"; sed -n 's/.*role="alert">\([^<]*\).*/\1/p' "$t/page"; ls "$t"/box?/data/vault/; tail -2 "$t"/box?/daemon.log; }
 row "an Owner types a key in once and every box holds it, unreadable on the way; forgotten on one, it is gone from all" "$r"
 
+# back on every box (#432). The first box and box-2 are given a stick with two
+# slots, the one they did not start from holding the version they ran before,
+# as the stand-in mount says it; the other two have none
+for number in 1 2 3 4; do
+    mkdir -p "$t/sys/devices/sdb/sdb$number" "$t/sys/class/block" "$t/dev"
+    echo "$number" > "$t/sys/devices/sdb/sdb$number/partition"
+    printf 'PARTN=%s\nPARTUUID=2222bbbb-0%s\n' "$number" "$number" > "$t/sys/devices/sdb/sdb$number/uevent"
+    ln -sfn "$t/sys/devices/sdb/sdb$number" "$t/sys/class/block/sdb$number"
+    : > "$t/dev/sdb$number"
+done
+echo "console=ttyS0 pipeos.disk=2222BBBB-01 pipeos.slot=b" > "$t/cmdline-back"
+with_slots() { # with_slots N: box N again, on slot b with 2027.02 in slot a
+    switch_off "$1"
+    mkdir -p "$t/box$1/boot/EFI/pipeos" "$d/box$1/system"
+    cp crates/release/tests/grubenv/good-b-try-cleared "$t/box$1/boot/EFI/pipeos/grubenv"
+    echo '{"format":1,"good":"b","trying":null,"repairs":0,"previous":{"slot":"a","version":"2027.02"}}' > "$d/box$1/system/slots"
+    drive_options="--dev-root $t/dev --command-line $t/cmdline-back --boot-dir $t/box$1/boot"
+    export MOUNT_SAYS=2027.02; switch_on "$1"; unset MOUNT_SAYS
+    drive_options=''
+}
+all_there() {
+    for number in 1 "$second"; do [ "$(get "$number" /sign-in)" = 200 ] || return 1; done
+    sign_in 1; sign_in "$second"
+    page_has 1 / 'is not answering' 0
+}
+with_slots 1; with_slots "$second"
+within 40 all_there && r=ok || r=no
+get 1 /updates/back-everywhere >/dev/null
+[ "$(grep -o 'Goes back to 2027.02' "$t/page" | wc -l)" = 2 ] && [ "$(grep -o 'Stays as it is' "$t/page" | wc -l)" = 2 ] \
+    && grep -q '<h2>box-2</h2>' "$t/page" && grep -q 'this box, last</h2>' "$t/page" && grep -q 'Nothing is lost' "$t/page" || r=no
+cp "$t/page" "$t/asks"
+boxes=$(sed -n 's/.*name="boxes" value="\([^"]*\)".*/\1/p' "$t/page")
+own=$(sed -n 's/.*name="version" value="\([^"]*\)".*/\1/p' "$t/page")
+[ ! -e "$t/restarts" ] || r=no
+a=$(get 1 /updates/back-everywhere -X POST --data-urlencode "boxes=$boxes" -d "version=$own")
+within 60 [ -e "$t/restarts" ] || r=no
+# box-2 goes away, as for its restart, and is back on the version it had
+switch_off "$second"
+within 40 page_has 1 / 'is not answering' 1 || r=no
+sleep 10
+rm -f "$d/box$second/system/slots"
+switch_on "$second"
+stayed() {
+    get 1 /updates >/dev/null
+    grep -q 'role="alert">Box-2: it restarted and is still on [^<]*The boxes after it were left as they are' "$t/page"
+}
+within 60 stayed || r=no
+# one box restarted: the one pressed on did not go back
+[ "$a" = 303 ] && [ "$(wc -l < "$t/restarts")" = 1 ] || r=no
+[ "$r" = ok ] || { echo "$a $boxes $own"; sed 's/<[^>]*>/ /g' "$t/asks" "$t/page" | tr -s ' \n' ' ' | cut -c1-1500; }
+row "\"Go back\" for every box says for each which version it goes back to and what is lost, leaves one that cannot, and stops at the first that does not come back on it, this box last" "$r"
+# as they were, for the rows below
+rm -f "$t/restarts"
+switch_off 1; rm -f "$d/box1/system/slots"; switch_on 1
+within 40 all_there || true
+
 # every box at once (#376): one press on one box has the others install the
 # newest version their lists offer, one after another, and that box last.
 # Here every box is offered a version that is nowhere to fetch, so the first
@@ -375,6 +603,15 @@ row "an Owner types a key in once and every box holds it, unreadable on the way;
 echo "{\"format\":1,\"number\":1,\"signed\":\"$(date -u -d yesterday +%Y-%m-%d)\",\"stale-after\":\"$(date -u -d '+89 days' +%Y-%m-%d)\",\"versions\":[{\"version\":\"2099.01\",\"size\":1,\"sha512\":\"$(printf '%0128d' 0)\"}]}" > "$t/list"
 PIPEOS_RELEASE_KEY_ED25519=$(cat image/trial-keys/ed25519.seed) PIPEOS_RELEASE_KEY_ML_DSA_87=$(cat image/trial-keys/ml-dsa-87.seed) "$bin/pipeos-sign" sign version-list "$t/list"
 for number in 1 2 3 4; do "$bin/pipeos" --socket "$t/box$number/door.sock" updates "$t/list" >"$t/offered" 2>&1 || true; done
+# what is new comes beside the list, signed (#432), and is text
+printf 'The clock is set <b>by itself</b>.\n' > "$t/changes"
+"$bin/pipeos-sign" words 2099.01 "$t/changes" "$t/pipeos-2099.01.words"
+PIPEOS_RELEASE_KEY_ED25519=$(cat image/trial-keys/ed25519.seed) PIPEOS_RELEASE_KEY_ML_DSA_87=$(cat image/trial-keys/ml-dsa-87.seed) "$bin/pipeos-sign" sign release-words "$t/pipeos-2099.01.words"
+"$bin/pipeos" --socket "$t/box1/door.sock" look "file://$t/list" >>"$t/offered" 2>&1 || true
+get 1 /updates >/dev/null
+grep -q '2099.01 is ready' "$t/page" && grep -q '<h2>What is new in 2099.01</h2>.*The clock is set &lt;b&gt;by itself&lt;/b&gt;\.' "$t/page" \
+    && ! grep -q '<b>by itself</b>' "$t/page" && r=ok || r=no
+row "the notice of a newer version names it and lists what changes, as text, in words signed as the release is" "$r"
 get 1 /updates >/dev/null; grep -q 'Update every box to 2099.01' "$t/page" && r=ok || r=no
 a=$(get 1 /updates/everywhere -X POST)
 stopped() { get 1 /updates >/dev/null; grep -q 'role="alert">[^<]*could not be fetched[^<]*The boxes after it were left as they are' "$t/page"; }

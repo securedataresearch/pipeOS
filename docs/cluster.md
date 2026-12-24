@@ -160,6 +160,8 @@ out only that it was. The last three are for a box that waits.
 | `take-key` | a key an Owner typed in for every box, or its being forgotten |
 | `update` | the newest version that box's own list offers, installed there |
 | `updating` | whether it is updating, and its last health verdict, asked before a box updates itself |
+| `back-plan` | the version it would go back to, and which parts of what it saved would be lost |
+| `back` | it goes back to that version, as its own button does; refused if that is not the one |
 | `leaving` | it is told that the asking box is about to restart (section 7) |
 | `compare`, `reveal` | the six digits; only a box that waits answers |
 | `join` | the membership, for a box that waits, from one it worked out digits with |
@@ -167,6 +169,8 @@ out only that it was. The last three are for a box that waits.
 What is read, and only this:
 
 - its health verdict, version and whether an update is under way;
+- the version it would go back to and the names of what would be lost, for
+  the page that asks an Owner whether every box goes back (#432);
 - for the cluster page (#429): its jobs and next runs, what is waiting for
   review, its notices;
 - for the Files page (#429, #220): the names and sizes of its files, never
@@ -232,6 +236,18 @@ box. A box on a version from before this one does not know the question and
 is updated by itself. One that is switched off when its turn comes is left
 out.
 
+**An Owner goes back on every box** (#432) from one box's Updates page. Before
+they confirm, the box asks each other one which version it would go back to and
+what would be lost there (`back-plan`), and the page says it for each. A box
+that cannot go back is named and left as it is, as is one that does not answer
+or runs a version from before these two questions. Then, one box at a time and
+the asking box last, each is told to go back to the version that was read for
+it (`back`), by the same checks as its own button, and it stops at the first
+box that is not back on that version and healthy. One that is switched off when
+its turn comes is left out. Going back loses what was saved in a newer format
+since the update, so a member somebody got hold of could do that to the others:
+only to the version each box itself ran before.
+
 **A box waits for the others before it updates** (#432), when one box is
 updated as when all are. Just before it would fetch, it asks each box that
 answers whether it is updating and whether it is healthy. While one is
@@ -243,6 +259,22 @@ switched off is not waited for. One that said it was restarting for another
 version is, for at most 15 minutes. A box on a version from before this one
 is judged by its last health verdict. `pipeos upgrade`, typed on the box,
 does not wait.
+
+**Who may knock** (#359). What a box that is not a member can reach is
+limited. "Stranger" is here an address no member was last heard from, or on a
+link, keys that are not a member's. A box that has just started knows no
+member's address until it first hears it.
+
+| Way in | At once | Size | How long | A minute from one address |
+|---|---|---|---|---|
+| Boxes, TCP 7473 | 6 from one address, 20 from strangers, 32 in all | 128 KiB a line, 4 questions a link, from a stranger | 8 s | 30 links from a stranger |
+| Boxes, UDP 7473 | one at a time; 64 boxes remembered, and members | 64 bytes | remembered 10 s | 120 from a stranger |
+| Names, UDP 5353 | one at a time | 9000 bytes | nothing is kept | 300 questions about its names |
+| Pages, TCP 80 and 443 | 24 from one address, 128 in all | 16 KiB of headers, 64 KiB of body without signing in | 20 s to ask, 20 s to take the answer | 1800 connections, 600 requests, 10 passwords |
+| ssh, TCP 22, when on | 16 from one address; 4 logging in from one, 60 in all | as sshd has it | 30 s to log in | 120 connections |
+| The runner's app, TCP 8080 | 32 from one address | the app's own | the app's own | 600 connections |
+
+The last two are held by the firewall and `sshd_config`.
 
 ## 7. The name `pipeos.local` (#428)
 

@@ -176,14 +176,21 @@ impl Web {
                     the recovery code or the box's own keys. It is not the administrator of the system underneath.";
         let rows = match key {
             Some(key) => {
-                let off = r#"<form method="post" action="/secrets/remote/off" data-sure="Turn ssh off?" data-lost="Nobody can manage this box from another computer until it is on again. It is turned off on every box of the cluster."><button class="btn">Turn off</button></form>"#;
+                let off = format!(
+                    r#"<form method="post" action="/secrets/remote/off" data-sure="Turn ssh off?" data-lost="Nobody can manage this box from another computer until it is on again.{}"><button class="btn">Turn off</button></form>"#,
+                    if self.boxes.in_a_cluster() {
+                        " It is turned off on every box of the cluster."
+                    } else {
+                        ""
+                    }
+                );
                 row(
                     &icon("yes", "ok"),
                     "It is on, for one key",
                     &format!("ssh manage@{name}.local"),
                     "",
                 ) + &format!(r#"<li><p class="quiet code">{}</p></li>"#, esc(&key))
-                    + &row(&icon("no", ""), "Turn it off", "", off)
+                    + &row(&icon("no", ""), "Turn it off", "", &off)
             }
             None => {
                 row(&icon("no", ""), "It is off", "", "")

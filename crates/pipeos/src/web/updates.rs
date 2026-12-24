@@ -15,7 +15,7 @@ use super::http::Answer;
 use super::pages::{hero, moment, verdict};
 use super::{Web, held};
 use crate::asks::{Asks, NOT_AN_ANSWER};
-use crate::boxes::Boxes;
+use crate::boxes::{BackPlan, Boxes};
 use crate::update::Offered;
 
 /// How far the fetching and writing of a newer version is.
@@ -47,6 +47,9 @@ pub(super) enum Everywhere {
     Not,
     /// The box that is updating now, by name, and the version.
     Now(String, String),
+    /// The box that is going back now, by name (none for this one), and the
+    /// version.
+    Back(String, String),
     /// Where it stopped and why, until the page has said so.
     Failed(String),
 }
@@ -58,9 +61,18 @@ const LOOKED_AT_EVERY: Duration = Duration::from_secs(5);
 
 const EVERY_BOX: &str = "One box at a time, and this one last. The next is begun only when the one before is back on the new version and healthy, so a version that is not good stops at one box.";
 
-/// Has one other box update, and waits until it is back on `version` and
-/// healthy. An error is why it is not.
-fn bring(boxes: &Boxes, id: &str, version: &str) -> Result<(), String> {
+const EVERY_BOX_BACK: &str = "One box at a time, and this one last. The next is begun only when the one before is back on its earlier version and healthy.";
+
+/// Has one other box update or go back, as `ask` asks it to, and waits until
+/// it is on `version` and healthy. An error is why it is not; `not_on` says
+/// what it did when it restarted and is on another.
+fn bring(
+    boxes: &Boxes,
+    id: &str,
+    version: &str,
+    ask: impl Fn() -> Result<bool, String>,
+    not_on: impl Fn(&str) -> String,
+) -> Result<(), String> {
     let began = Instant::now();
     // asked: it took the question. gone: it stopped answering after, which
     // is its restart, and from then on it is only watched
@@ -81,14 +93,14 @@ fn bring(boxes: &Boxes, id: &str, version: &str) -> Result<(), String> {
                 None => {}
             }
         } else if now.up && gone {
-            return Err(format!("it tried {version} and is back on {}", now.version));
+            return Err(not_on(&now.version));
         } else if !now.up {
             if !asked {
                 return Err("it does not answer".into());
             }
             gone = true;
         } else {
-            match boxes.ask_to_update(id) {
+            match ask() {
                 Ok(true) => asked = true,
                 Ok(false) if asked => {}
                 Ok(false) => return Err("it does not answer".into()),
@@ -237,7 +249,7 @@ impl Web {
         };
         {
             let mut now = held(&self.everywhere);
-            if matches!(*now, Everywhere::Now(..)) {
+            if matches!(*now, Everywhere::Now(..) | Everywhere::Back(..)) {
                 return Ok(Answer::go_to("/updates"));
             }
             *now = Everywhere::Now(String::new(), version.clone());
@@ -258,7 +270,9 @@ impl Web {
                     continue;
                 }
                 *held(&state) = Everywhere::Now(one.name.clone(), version.clone());
-                if let Err(why) = bring(&boxes, &one.id, &version) {
+                let ask = || boxes.ask_to_update(&one.id);
+                let not_on = |on: &str| format!("it tried {version} and is back on {on}");
+                if let Err(why) = bring(&boxes, &one.id, &version, ask, not_on) {
                     let why = format!("{}: {why}. The boxes after it were left as they are", one.name);
                     *held(&state) = Everywhere::Failed(why);
                     return;
@@ -315,6 +329,14 @@ impl Web {
                     (format!("Updating every box to {version}"), EVERY_BOX.to_string())
                 }
                 Everywhere::Now(name, version) => (format!("Updating {name} to {version}"), EVERY_BOX.to_string()),
+                Everywhere::Back(name, version) if name.is_empty() => (
+                    format!("Going back to {version}"),
+                    "The box restarts now. This page goes on by itself when the box is back, and you sign in again."
+                        .to_string(),
+                ),
+                Everywhere::Back(name, version) => {
+                    (format!("Taking {name} back to {version}"), EVERY_BOX_BACK.to_string())
+                }
                 _ => return None,
             },
             Installing::Begun => ("Getting ready".to_string(), INSTALLS.to_string()),
@@ -382,6 +404,7 @@ impl Web {
             newer,
             signed,
             problem: unknown,
+            changes,
             ..
         } = self.ask(&Request::Offer {})?
         else {
@@ -466,6 +489,15 @@ impl Web {
             (None, None, None, Some(_)) => body += &help::line(Warning::VersionUnknown),
             _ => {}
         }
+        if let (None, None, Some(newer)) = (&waiting, rejected, &newer)
+            && !changes.is_empty()
+        {
+            let lines: String = changes
+                .iter()
+                .map(|line| row(&icon("yes", "ok"), line, "", ""))
+                .collect();
+            body += &group(&format!("What is new in {newer}"), &lines, "");
+        }
         if let (None, None, Some(newer), true) = (&waiting, rejected, &newer, is_owner(who)) {
             body += &format!(
                 r#"<form method="post" action="/updates/install" class="form"><div class="go"><button class="btn main pill">Install {}</button></div></form>"#,
@@ -506,6 +538,11 @@ impl Web {
             .map(not_kept)
             .collect::<String>();
         body += &group("Versions on this box", &versions, "");
+        // another box may have a version to go back to when this one has none
+        if self.boxes.in_a_cluster() && waiting.is_none() && is_owner(who) {
+            body +=
+                r#"<div class="go"><a class="btn pill" href="/updates/back-everywhere">Go back on every box</a></div>"#;
+        }
 
         // with a list that is out of date the clock may be what is wrong
         let (second, odd) = match &wrong {
@@ -554,17 +591,7 @@ impl Web {
             Ok(_) => return Err(NOT_AN_ANSWER.into()),
             Err(why) => return self.updates(who, &why),
         };
-        let lost: String = lost
-            .iter()
-            .map(|part| {
-                row(
-                    &icon("no", "bad"),
-                    &format!("Changes to the {part} since the update"),
-                    "",
-                    "",
-                )
-            })
-            .collect();
+        let lost = lost_rows(&lost);
         let lost = if lost.is_empty() {
             group("Lost", &row(&icon("yes", "ok"), "Nothing", "", ""), "")
         } else {
@@ -606,6 +633,120 @@ impl Web {
         }
     }
 
+    /// For each box, what going back would do there, for the Owner to read
+    /// before saying yes to all of it.
+    pub(super) fn before_going_back_everywhere(&self, who: &Account) -> Result<Answer, String> {
+        if !self.boxes.in_a_cluster() {
+            return Ok(Answer::go_to("/updates/back"));
+        }
+        let own = match self.ask(&Request::GoBackPlan {}) {
+            Ok(Response::GoBackPlan { version, lost, .. }) => Ok((version, lost)),
+            Ok(_) => return Err(NOT_AN_ANSWER.into()),
+            Err(why) => Err(why),
+        };
+        let mine = self.boxes.members().into_iter().find(|one| one.is_this);
+        let mine = mine.map_or_else(|| "This box".into(), |one| format!("{}, this box, last", one.name));
+        let mut parts = String::new();
+        let mut agreed = Vec::new();
+        for (one, plan) in self.boxes.back_plans() {
+            if let Ok((version, _)) = &plan {
+                agreed.push(format!("{}:{version}", one.id));
+            }
+            parts += &what_going_back_does(&one.name, &plan);
+        }
+        parts += &what_going_back_does(&mine, &own);
+        let can = !agreed.is_empty() || own.is_ok();
+        let form = if can {
+            format!(
+                r#"<form method="post" action="/updates/back-everywhere" class="form"><input type="hidden" name="boxes" value="{}"><input type="hidden" name="version" value="{}"><div class="go"><a class="btn" href="/updates">Stay</a> <button class="btn main">Go back</button></div></form>"#,
+                esc(&agreed.join(" ")),
+                esc(own.as_ref().map_or("", |(version, _)| version)),
+            )
+        } else {
+            r#"<div class="go"><a class="btn" href="/updates">Back to Updates</a></div>"#.into()
+        };
+        let (title, text) = if can {
+            (
+                "Go back on every box?",
+                "One box at a time, and this one last. Each restarts once and is away for a few minutes. People, jobs and files stay. It stops at the first box that is not back and healthy.",
+            )
+        } else {
+            ("No box can go back", "Each stays as it is, for the reason said below.")
+        };
+        let body = verdict("", title, text) + &parts + &form;
+        Ok(Answer::page(200, self.page(who, "/updates", "Updates", &body)))
+    }
+
+    /// Every box of `agreed` ("id:version" each) goes back to the version
+    /// that was read for it, one after another, and then this box to `own`,
+    /// if it has one. It goes on when the page is closed.
+    pub(super) fn go_back_everywhere(&self, who: &Account, agreed: &str, own: &str) -> Result<Answer, String> {
+        if !own.is_empty() {
+            match self.ask(&Request::GoBackPlan {}) {
+                Ok(Response::GoBackPlan { version, .. }) if version == own => {}
+                Ok(_) => return self.updates(who, "the version to go back to is another one now; read it again"),
+                Err(why) => return self.updates(who, &why),
+            }
+        }
+        let agreed: Vec<(String, String)> = agreed
+            .split_whitespace()
+            .filter_map(|one| one.split_once(':'))
+            .map(|(id, version)| (id.into(), version.into()))
+            .collect();
+        let own = own.to_string();
+        {
+            let installing = held(&self.installing);
+            let mut now = held(&self.everywhere);
+            if matches!(*now, Everywhere::Now(..) | Everywhere::Back(..))
+                || !matches!(*installing, Installing::Not | Installing::Failed(_))
+            {
+                return Ok(Answer::go_to("/updates"));
+            }
+            *now = Everywhere::Back(String::new(), own.clone());
+        }
+        let (boxes, door) = (self.boxes.clone(), self.door.clone());
+        let (state, failed) = (self.everywhere.clone(), self.everywhere.clone());
+        let began = thread::Builder::new().spawn(move || {
+            for one in boxes.members().into_iter().filter(|one| !one.is_this) {
+                let Some((_, version)) = agreed.iter().find(|(id, _)| *id == one.id) else {
+                    continue;
+                };
+                // one that is switched off when its turn comes is left out
+                let off = boxes.members().iter().any(|now| now.id == one.id && !now.up);
+                if off && boxes.has_listened() {
+                    continue;
+                }
+                *held(&state) = Everywhere::Back(one.name.clone(), version.clone());
+                let ask = || boxes.ask_to_go_back(&one.id, version);
+                let not_on = |on: &str| format!("it restarted and is still on {on}");
+                if let Err(why) = bring(&boxes, &one.id, version, ask, not_on) {
+                    let why = format!("{}: {why}. The boxes after it were left as they are", one.name);
+                    *held(&state) = Everywhere::Failed(why);
+                    return;
+                }
+                eprintln!("pipeos: {} is back on {version}, asked from here", one.name);
+            }
+            if own.is_empty() {
+                *held(&state) = Everywhere::Not;
+                return;
+            }
+            *held(&state) = Everywhere::Back(String::new(), own);
+            // the others wait for it, as for an update
+            boxes.set_updating(true);
+            let why = match door.ask_within(&Request::GoBack {}, door::UPDATE_LIMIT) {
+                Ok(Response::GoingBack { .. }) => return,
+                Ok(_) => NOT_AN_ANSWER.into(),
+                Err(why) => why,
+            };
+            boxes.set_updating(false);
+            *held(&state) = Everywhere::Failed(why);
+        });
+        if began.is_err() {
+            *held(&failed) = Everywhere::Failed("the box is busy, try again in a moment".into());
+        }
+        Ok(Answer::go_to("/updates"))
+    }
+
     pub(super) fn set_clock(&self, who: &Account, seconds: &str) -> Result<Answer, String> {
         let Ok(seconds) = seconds.parse() else {
             return self.updates(who, "this device did not say what time it is");
@@ -615,6 +756,37 @@ impl Web {
             Err(why) => self.updates(who, &why),
         }
     }
+}
+
+/// A row for each part of what was saved that going back would lose.
+fn lost_rows(lost: &[String]) -> String {
+    lost.iter()
+        .map(|part| {
+            row(
+                &icon("no", "bad"),
+                &format!("Changes to the {part} since the update"),
+                "",
+                "",
+            )
+        })
+        .collect()
+}
+
+/// One box on the page that asks whether every box goes back.
+fn what_going_back_does(name: &str, plan: &BackPlan) -> String {
+    let rows = match plan {
+        Ok((version, lost)) => {
+            let goes = row(&icon("down", ""), &format!("Goes back to {version}"), "", "");
+            let lost = if lost.is_empty() {
+                row(&icon("yes", "ok"), "Nothing is lost", "", "")
+            } else {
+                lost_rows(lost)
+            };
+            goes + &lost
+        }
+        Err(why) => row(&icon("no", ""), "Stays as it is", why, ""),
+    };
+    group(name, &rows, "")
 }
 
 fn not_kept(one: &Tried) -> String {

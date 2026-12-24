@@ -29,9 +29,12 @@
 # It is compiled by the compiler image/tools.lock names, set out by
 # scripts/c-compiler, so the programs do not depend on this machine's.
 #
+# The tagged commit says what is new, in changes/<version> (changes/README.md).
+# It becomes pipeos-<version>.words, and a release without it is not built.
+#
 # Leaves in OUT: source/ (the export), packages/ and tool-packages/ (the
 # locked packages), c-compiler/, pipeos, pipeosd, pipeos-cpio and pipeos-sign, VERSION,
-# and the image.
+# the words and the image.
 #
 # Two options exist for scripts/check-release, which tries this on a scratch
 # repository. A release is made with neither.
@@ -80,6 +83,9 @@ mkdir -p "$out/source"
 out=$(cd "$out" && pwd)
 git -C "$repo" archive --format=tar "$commit" | tar -x -f - -C "$out/source"
 
+[ -s "$out/source/changes/$version" ] \
+    || no "nothing says what is new: the tagged commit has no changes/$version (changes/README.md)"
+
 # the locked packages, and where this tag's own were kept if Alpine has
 # removed one since, before anything is built: a release with a package
 # that is not the reviewed one is not a release
@@ -120,6 +126,8 @@ said=$("$out/pipeosd" --version)
 said=$("$out/pipeos" --socket "$out/no-such-socket" version | head -1)
 [ "$said" = "pipeos $version" ] || no "pipeos says '$said', not 'pipeos $version'"
 echo "$version" > "$out/VERSION"
+"$out/pipeos-sign" words "$version" "$out/source/changes/$version" "$out/pipeos-$version.words" \
+    || no "changes/$version is not 1 to 5 short lines (changes/README.md)"
 
 if [ "$image" = yes ]; then
     epoch=$(git -C "$repo" log -1 --format=%ct "$commit")

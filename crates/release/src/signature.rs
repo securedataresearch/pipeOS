@@ -45,6 +45,8 @@ pub enum Purpose {
     /// The version list of the lab's boxes, which also names releases that
     /// are still being tried.
     LabVersionList,
+    /// What is new in a release ([`crate::words`]).
+    Words,
     /// An add-on bundle.
     AddOn,
     /// The bootable installer. No box takes one: the signature is for people.
@@ -59,6 +61,7 @@ impl Purpose {
             Self::Image => "image",
             Self::VersionList => "version-list",
             Self::LabVersionList => "lab-version-list",
+            Self::Words => "release-words",
             Self::AddOn => "add-on",
             Self::Installer => "installer",
         }

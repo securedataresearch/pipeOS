@@ -244,6 +244,14 @@ fn carried_out(request: &Request, settings: &Settings) -> Result<Response, Strin
             offers::accept(&settings.state_dir, &keys, list, signature)?;
             the_offer(settings)
         }
+        Request::AcceptWords { words, signature } => {
+            let keys = release::signature::Keys::read(&settings.release_keys)
+                .map_err(|e| format!("this version's release keys cannot be read: {e}"))?;
+            mounted()?;
+            let running = release::Version::built_as();
+            offers::accept_words(&settings.state_dir, &keys, running, words, signature)?;
+            the_offer(settings)
+        }
         Request::Clock {} => the_clock(settings),
         Request::SetClock { seconds } => {
             clock::set(&settings.state_dir, *seconds)?;
@@ -356,7 +364,7 @@ fn carried_out(request: &Request, settings: &Settings) -> Result<Response, Strin
         | Request::DropAccount { .. } => about_accounts(request, settings)?,
         Request::Health {} => {
             let verdict = health::verdict(health::checks(&places(settings)), settings.health_limit);
-            notices::verdict(settings, &verdict);
+            notices::heard(settings, &verdict);
             Response::Health { verdict }
         }
         Request::Notices { person } => the_notices(settings, person, None)?,
