@@ -52,6 +52,8 @@ PIPEOS_PACKAGE_CACHE=${PIPEOS_PACKAGE_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/pip
     scripts/fetch-packages image/tools.lock "$t/tools" >/dev/null
 unset PIPEOS_PACKAGE_CACHE
 grep -v '^#' image/tools.lock | while read -r sum url; do echo "$sum  file://$t/tools/${url##*/}"; done > "$t/repo/image/tools.lock"
+echo "the package tool" > "$t/tools/apk-tools-static-1.0-r0.apk"
+echo "$(sha256sum "$t/tools/apk-tools-static-1.0-r0.apk" | cut -d' ' -f1)  file://$t/tools/apk-tools-static-1.0-r0.apk" > "$t/repo/image/apk-tools"
 g() { git -C "$t/repo" -c user.name=check -c user.email=check@invalid -c init.defaultBranch=next "$@"; }
 g init -q
 g checkout -q -b next 2>/dev/null || true
@@ -97,6 +99,16 @@ row "the packages it holds are the ones the tagged commit's lock names" "$r"
 echo "changed after it was locked" >> "$t/mirror/two-2.0-r0.apk"
 refused changed v2027.03 "two-2.0-r0.apk has checksum" && [ ! -e "$t/changed/packages/two-2.0-r0.apk" ] && r=ok || r=no
 row "a package that changed after it was locked is refused" "$r"
+
+# Alpine removes a version when it publishes a newer one: the build then
+# takes what was kept with the release (#381). What follows the packages is
+# the same build as above
+scripts/keep-packages "$t/out" >"$t/keep.log" 2>&1 && [ "$(tar -tf "$t/out/pipeos-packages-2027.03.tar" | grep -c '^\(one\|two\)-')" = 2 ] && r=ok || { r=no; cat "$t/keep.log"; }
+rm "$t"/mirror/*.apk
+PIPEOS_KEPT_PACKAGES="file://$t/no-such.tar file://$t/out/pipeos-packages-2027.03.tar" \
+    scripts/fetch-packages "$t/out/source/image/packages.lock" "$t/again" >"$t/again.log" 2>&1 \
+    && diff -r "$t/out/packages" "$t/again" >/dev/null && [ ! -e "$t/again.kept" ] || { r=no; cat "$t/again.log"; }
+row "a tag whose packages are gone from Alpine's mirrors still builds: they are taken from what was kept with the release, and checked the same" "$r"
 
 # the real lock, as far as it can be judged without the network
 lines=$(grep -v '^#' image/packages.lock)

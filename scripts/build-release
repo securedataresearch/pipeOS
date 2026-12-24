@@ -80,8 +80,11 @@ mkdir -p "$out/source"
 out=$(cd "$out" && pwd)
 git -C "$repo" archive --format=tar "$commit" | tar -x -f - -C "$out/source"
 
-# the locked packages, before anything is built: a release with a package
+# the locked packages, and where this tag's own were kept if Alpine has
+# removed one since, before anything is built: a release with a package
 # that is not the reviewed one is not a release
+PIPEOS_KEPT_PACKAGES="${PIPEOS_KEPT_PACKAGES:-} https://github.com/securedataresearch/pipeOS/releases/download/$tag/pipeos-packages-$version.tar"
+export PIPEOS_KEPT_PACKAGES
 "$out/source/scripts/fetch-packages" "$out/source/image/packages.lock" "$out/packages"
 "$out/source/scripts/fetch-packages" "$out/source/image/tools.lock" "$out/tool-packages"
 if [ "$image" = yes ]; then
