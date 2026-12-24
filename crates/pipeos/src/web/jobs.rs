@@ -74,8 +74,9 @@ pub(super) struct JobDraft<'a> {
 
 /// What an Owner reads before handing a job a key (#521).
 const USING_A_KEY: &str = "A job never sees a key you hand it, but can use it while it runs. \
-    With a Claude key it can use up your Claude allowance. With the GitHub key it can read and change \
-    every repository that key reaches, including merging and starting whatever runs on a change. With \
+    With a Claude key it can use up your Claude allowance. With the GitHub key it can read and push to \
+    every repository that key reaches, and open and merge pull requests, which starts whatever runs on a \
+    change. With \
     the pipe key it can read and post as you on every board that key reaches.";
 
 impl Web {

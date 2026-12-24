@@ -119,6 +119,15 @@ is_a_branch() {
 person_merges() {
     printf '%s\n' "$1" | jq -r .thread.text | sed '/^$/q' | grep -qx 'merges: a person'
 }
+# The box passes on to GitHub's API only these: list a branch's pull requests,
+# open one, read one and merge one (#521). So GitHub is asked plainly, with
+# `gh api`: `gh pr` asks other things, and is refused.
+# pull_of REPOSITORY BRANCH: the pull request of that branch as GitHub gives
+# it, the open one or else the newest; nothing if there is none.
+pull_of() {
+    gh api -X GET "repos/$1/pulls" -f "head=${1%%/*}:$2" -f state=all \
+        --jq '(map(select(.state == "open"))[0] // .[0]) // empty'
+}
 needs_github() {
     [ -n "${GH_TOKEN:-}" ] || waiting "this box has no GitHub key. An Owner types it in, on the Secrets page"
     git config --global user.name "pipeOS $ROLE"

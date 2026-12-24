@@ -6,6 +6,18 @@
 needs_the_assistant
 needs_github
 
+# merge_branch REPOSITORY BRANCH: merges the pull request of that branch, as
+# one commit; one that is merged already is done. What stands against it goes
+# where errors go.
+merge_branch() {
+    pull=$(pull_of "$1" "$2") || return
+    case "$(printf '%s\n' "$pull" | jq -r 'if .merged_at then "merged" else .number end')" in
+    merged) ;;
+    '') echo "GitHub has no pull request for $2" >&2 && return 1 ;;
+    *) gh api -X PUT "repos/$1/pulls/$(printf '%s\n' "$pull" | jq .number)/merge" -f merge_method=squash >/dev/null ;;
+    esac
+}
+
 # try_it THREAD DETAIL
 try_it() {
     id=$1 detail=$2
@@ -82,7 +94,7 @@ Say in a few plain sentences what you tried and what you found. Then end with on
             printf 'passed %s\n\n%s\n' "$url" "$said" | reply "$id" && say "passed, and a person merges it: $title"
             return
         fi
-        refused=$(gh pr merge "$branch" --repo "$repository" --squash 2>&1) || {
+        refused=$(merge_branch "$repository" "$branch" 2>&1) || {
             printf 'could-not: it works, and GitHub did not merge it: %s\n' "$(printf '%s\n' "$refused" | tail -n 1)" | reply "$id"
             return
         }
@@ -103,9 +115,11 @@ Say in a few plain sentences what you tried and what you found. Then end with on
 # GitHub says of its pull request is said on the board.
 is_it_in() {
     url=$(printf '%s\n' "$2" | jq -r '[.replies[].text | select(startswith("passed "))] | last | split("\n")[0] | ltrimstr("passed ")')
-    case "$(gh pr view "$url" --json state -q .state 2>/dev/null)" in
-    MERGED) printf 'merged %s\n\nA person merged it.\n' "$url" | reply "$1" && say "a person merged: $url" ;;
-    CLOSED) printf 'could-not: the pull request was closed and not merged: %s\n' "$url" | reply "$1" ;;
+    # https://github.com/OWNER/REPOSITORY/pull/N
+    at=${url#https://github.com/}
+    case "$(gh api "repos/${at%/pull/*}/pulls/${at##*/}" --jq 'if .merged then "merged" else .state end' 2>/dev/null)" in
+    merged) printf 'merged %s\n\nA person merged it.\n' "$url" | reply "$1" && say "a person merged: $url" ;;
+    closed) printf 'could-not: the pull request was closed and not merged: %s\n' "$url" | reply "$1" ;;
     esac
 }
 

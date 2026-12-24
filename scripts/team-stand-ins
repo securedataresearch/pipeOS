@@ -121,29 +121,57 @@ in_repository tools add CLAUDE.md hours.html && in_repository tools commit -q -m
 in_repository tools symbolic-ref HEAD refs/heads/main
 chmod -R a+rwX "$s/remote"
 cat > "$s/gh" <<GH
-#!/bin/sh
-printf %s "\$GH_TOKEN" | grep -qxE '[0-9a-f]{64}' || { echo "gh: bad credentials" >&2; exit 1; }
-value() { want=\$1; shift; while [ \$# -gt 1 ]; do [ "\$1" = "\$want" ] && { echo "\$2"; return; }; shift; done; }
-case "\$1 \$2" in
-"auth setup-git") ;;
-"pr view")
-    # by its branch, or by its address
-    file=$s/prs/\$3
-    [ -e "\$file" ] || file=\$(grep -lx "\$3" "$s"/prs/* 2>/dev/null | head -n 1)
-    [ -n "\$file" ] || exit 1
-    case "\$*" in
-    *"--json state"*) case "\$(sed -n 4p "\$file")" in merged) echo MERGED ;; closed) echo CLOSED ;; *) echo OPEN ;; esac ;;
-    *) sed -n 1p "\$file" ;;
-    esac ;;
-"pr merge")
-    git --git-dir "$s/remote/\$(value --repo "\$@").git" update-ref "refs/heads/\$(sed -n 3p "$s/prs/\$3")" "refs/heads/\$3" && echo merged >> "$s/prs/\$3" ;;
-"pr create")
-    head=\$(value --head "\$@")
-    url=https://github.com/\$(value --repo "\$@")/pull/\$((\$(ls "$s/prs" | wc -l) + 1))
-    printf '%s\n%s\n%s\n' "\$url" "\$(value --title "\$@")" "\$(value --base "\$@")" > "$s/prs/\$head"
-    echo "\$url" ;;
-*) exit 2 ;;
-esac
+#!/usr/bin/python3 -I
+import json, os, re, subprocess, sys
+prs, remote, args = "$s/prs", "$s/remote", sys.argv[1:]
+token = os.environ.get("GH_TOKEN", "")
+if len(token) != 64 or set(token) - set("0123456789abcdef"):
+    sys.exit("gh: bad credentials")
+if args == ["auth", "setup-git"]:
+    sys.exit(0)
+if args[:1] != ["api"]:
+    sys.exit("gh: the box does not pass this request on (HTTP 403)")
+method, path, fields, wanted = None, "", {}, "."
+rest = iter(args[1:])
+for arg in rest:
+    if arg == "-X": method = next(rest)
+    elif arg == "-f": name, _, value = next(rest).partition("="); fields[name] = value
+    elif arg == "--jq": wanted = next(rest)
+    else: path = arg
+method = method or ("POST" if fields else "GET")
+at = re.fullmatch(r"repos/([^/]+/([^/]+))/pulls(/[0-9]+)?(/merge)?", path)
+if not at:
+    sys.exit("gh: the box does not pass this request on (HTTP 403)")
+repository, name, number, merging = at.groups()
+def lines(branch): return open(f"{prs}/{branch}").read().splitlines()
+def one(branch):
+    url, title, base, *end = lines(branch)
+    merged = "merged" in end
+    return {"html_url": url, "number": int(url.rsplit("/", 1)[1]), "state": "closed" if end else "open",
+            "merged": merged, "merged_at": "now" if merged else None}
+def numbered():
+    url = f"https://github.com/{repository}/pull{number}"
+    return next((b for b in os.listdir(prs) if lines(b)[0] == url), None) or sys.exit("gh: Not Found (HTTP 404)")
+if not number and method == "GET":
+    branch = fields["head"].split(":", 1)[1]
+    there = os.path.exists(f"{prs}/{branch}") and lines(branch)[0].startswith(f"https://github.com/{repository}/")
+    said = [one(branch)] if there else []
+elif not number and method == "POST":
+    url = f"https://github.com/{repository}/pull/{len(os.listdir(prs)) + 1}"
+    with open(f"{prs}/{fields['head']}", "w") as f:
+        f.write(f"{url}\\n{fields['title']}\\n{fields['base']}\\n")
+    said = one(fields["head"])
+elif not merging and method == "GET":
+    said = one(numbered())
+elif merging and method == "PUT":
+    branch = numbered()
+    subprocess.run(["git", "--git-dir", f"{remote}/{repository}.git", "update-ref", f"refs/heads/{lines(branch)[2]}",
+                    f"refs/heads/{branch}"], check=True)
+    with open(f"{prs}/{branch}", "a") as f: f.write("merged\\n")
+    said = {"merged": True}
+else:
+    sys.exit("gh: the box does not pass this request on (HTTP 403)")
+sys.exit(subprocess.run(["jq", "-r", wanted], input=json.dumps(said), text=True).returncode)
 GH
 # and a role waits a twentieth as long between its rounds as it does on a
 # box, so that a check is not mostly waiting

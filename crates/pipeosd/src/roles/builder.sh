@@ -21,9 +21,9 @@ offer() {
         say "the branch $branch could not be sent to $repository: $refused"
         return
     }
-    url=$(gh pr view "$branch" --repo "$repository" --json url -q .url 2>/dev/null) || url=
+    url=$(pull_of "$repository" "$branch" 2>/dev/null | jq -r .html_url) || url=
     if [ -z "$url" ]; then
-        url=$(gh pr create --repo "$repository" --head "$branch" --base "$base" --title "$title" --body "$piece" | tail -n 1) || url=
+        url=$(gh api "repos/$repository/pulls" -f "title=$title" -f "head=$branch" -f "base=$base" -f "body=$piece" --jq .html_url) || url=
     fi
     [ -n "$url" ] || {
         say "the pull request for $title could not be opened"

@@ -112,7 +112,7 @@ fn a_run_uses_a_key_it_never_holds_until_the_key_is_forgotten() {
         back
     };
 
-    let back = ask("/graphql", &word);
+    let back = ask("/repos/o/r/pulls", &word);
     assert!(back.starts_with("HTTP/1.1 200"), "{back}");
     // in whatever parts it comes to the job, it is all of it
     let mut got = Vec::new();
@@ -129,7 +129,9 @@ fn a_run_uses_a_key_it_never_holds_until_the_key_is_forgotten() {
     );
     let got = hears.recv().unwrap();
     assert!(
-        got.starts_with("POST /graphql HTTP/1.1\r\nHost: api.github.com\r\nAuthorization: token stand-in-key\r\n"),
+        got.starts_with(
+            "POST /repos/o/r/pulls HTTP/1.1\r\nHost: api.github.com\r\nAuthorization: token stand-in-key\r\n"
+        ),
         "{got}"
     );
     assert!(
@@ -137,27 +139,36 @@ fn a_run_uses_a_key_it_never_holds_until_the_key_is_forgotten() {
         "{got}"
     );
 
-    assert!(ask("/graphql", &"0".repeat(64)).starts_with("HTTP/1.1 401"));
-    assert!(ask("/user/keys", &word).starts_with("HTTP/1.1 403"));
-    let moved = ask("/redirect", &word);
+    assert!(ask("/repos/o/r/pulls", &"0".repeat(64)).starts_with("HTTP/1.1 401"));
+    // refused in words that say which it was
+    let refused = ask("/graphql", &word);
+    assert!(
+        refused.starts_with("HTTP/1.1 403") && refused.contains("POST /graphql\"}"),
+        "{refused}"
+    );
+    let moved = ask("/repos/o/redirect/pulls", &word);
     assert!(
         moved.starts_with("HTTP/1.1 403") && moved.contains("redirect") && !moved.contains("elsewhere"),
         "{moved}"
     );
-    let echoed = ask("/echo", &word);
+    let echoed = ask("/repos/o/echo/pulls", &word);
     assert!(!echoed.contains("stand-in-key"), "{echoed}");
 
     fs::write(dir.join("key-GH_TOKEN"), "the-next-key").unwrap();
     let _ = hears.try_iter().count();
-    assert!(ask("/graphql", &word).starts_with("HTTP/1.1 200"));
+    assert!(ask("/repos/o/r/pulls", &word).starts_with("HTTP/1.1 200"));
     assert!(hears.recv().unwrap().contains("Authorization: token the-next-key"));
     fs::remove_file(dir.join("key-GH_TOKEN")).unwrap();
-    assert!(ask("/graphql", &word).starts_with("HTTP/1.1 401"));
+    assert!(ask("/repos/o/r/pulls", &word).starts_with("HTTP/1.1 401"));
     assert!(hears.try_recv().is_err());
 
     let summary = proxy.finish();
     let written = format!("{summary:?}");
     assert!(!written.contains(&word) && !written.contains("-key"), "{written}");
     assert!(written.contains("with the key in it"), "{written}");
+    assert!(
+        written.contains("api.github.com (not passed on: POST /graphql)"),
+        "{written}"
+    );
     fs::remove_dir_all(&dir).unwrap();
 }
