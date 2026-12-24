@@ -28,7 +28,7 @@ ip link set lo up
 secure=127.0.0.1:18443 plain=127.0.0.1:18080
 site=https://pipeos.local:18443
 web='' web_path=''
-trap 'for p in $pid $other $web; do kill -KILL "$p" 2>/dev/null; done; umount -l "$t/data" 2>/dev/null; rm -rf "$t"' EXIT
+before_end() { kill -KILL $web 2>/dev/null; umount -l "$t/data" 2>/dev/null; }
 # the data volume is a small file system of its own, so that it can be filled
 mount -t tmpfs -o size=64m,mode=0755 data "$t/data"
 open_web() {

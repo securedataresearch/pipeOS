@@ -27,7 +27,7 @@ ip link set lo up
 secure=127.0.0.1:18443 plain=127.0.0.1:18080
 site=https://pipeos.local:18443
 web=''
-trap 'for p in $pid $other $web; do kill -KILL "$p" 2>/dev/null; done; rm -rf "$t"' EXIT
+before_end() { kill -KILL $web 2>/dev/null; }
 get() {
     jar=$t/$1 path=$2; shift 2
     curl -sk --resolve "pipeos.local:18443:127.0.0.1" -b "$jar" -c "$jar" -D "$t/head" -o "$t/page" -w '%{http_code}' "$@" "$site$path"

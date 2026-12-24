@@ -44,8 +44,10 @@ all_there() {
     page_has 1 / 'is not answering' 0
 }
 with_slots 1; with_slots "$second"
-within 40 all_there && r=ok || r=no
-get 1 /updates/back-everywhere >/dev/null
+# until the page has an answer from both: a box that is slow to say what it
+# can go back to is shown as one that does not answer
+both_answer() { get 1 /updates/back-everywhere >/dev/null; [ "$(grep -o 'Goes back to 2027.02' "$t/page" | wc -l)" = 2 ]; }
+within 40 all_there && within 40 both_answer && r=ok || r=no
 [ "$(grep -o 'Goes back to 2027.02' "$t/page" | wc -l)" = 2 ] && [ "$(grep -o 'Stays as it is' "$t/page" | wc -l)" = 2 ] \
     && grep -q '<h2>box-2</h2>' "$t/page" && grep -q 'this box, last</h2>' "$t/page" && grep -q 'Nothing is lost' "$t/page" || r=no
 cp "$t/page" "$t/asks"
@@ -201,7 +203,8 @@ for number in 1 2 3 4; do
 done
 before=$(date +%s)
 a=$(get 1 /team/ask -X POST --data-urlencode 'text=We need a page that lists our opening hours' -d repository=acme/site)
-within 300 grep -q '"text": "running ' "$s/board/1.json" || r=no
+served() { grep -q '"text": "running ' "$s/board/1.json" 2>/dev/null; }
+within 300 served || r=no
 took=$(($(date +%s) - before))
 page=$(curl -s --max-time 5 "http://10.9.0.1$third:8080/hours.html") || true
 [ "$a" = 303 ] && [ "$(echo "$page" | head -n 1)" = '<title>Hours</title>' ] \

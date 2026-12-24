@@ -6,25 +6,32 @@
 # the boxes' data, where the user of a job can reach it whatever TMPDIR says
 d=$(mktemp -d /tmp/check-cluster.XXXXXX)
 chmod 0755 "$d"
-
+# for the checks: d n fail second third fourth
+# and for box N: holderN, daemonN and webN, the processes of its network, its
+# pipeosd and its pages; folderN, set with `runs`. A check sets drive_options.
+# Every other name set here begins with _ and is this file's alone
+# (scripts/check-ci compares).
 n=0; fail=0
 row() { n=$((n + 1)); if [ "$2" = ok ]; then echo "PASS $n $1"; else echo "FAIL $n $1"; fail=1; fi; }
-programs=''
+_programs=''
 # shellcheck disable=SC2329  # run by the trap
 finish() {
-    for p in $programs; do kill -KILL "$p" 2>/dev/null || true; done
+    for _p in $_programs; do kill -KILL "$_p" 2>/dev/null; done
     rm -rf "$d"
     [ "$fail" = 0 ] || tail -n 12 "$t"/box?/daemon.log "$t"/box?/web.log
 }
-trap finish EXIT
+# the check ends as it chose to, whatever the tidying meets
+trap '_ended=$?; set +e; finish; exit "$_ended"' EXIT
+# ends_too PID: a process a check started itself is ended with the boxes
+ends_too() { _programs="$_programs $1"; }
 ip link add switch type bridge; ip link set switch up; ip addr add 10.9.0.1/24 dev switch
 
 # box N: its own network, 10.9.0.1N, and its own data
-in_box() { number=$1; shift; eval "holder=\$holder$number"; nsenter -t "$holder" -n "$@"; }
+in_box() { _number=$1; shift; eval "_holder=\$holder$_number"; nsenter -t "$_holder" -n "$@"; }
 plug() { ip link set "cable$1" up; }
 unplug() { ip link set "cable$1" down; }
 make_box() {
-    unshare -n sleep 3600 & eval "holder$1=$!"; programs="$programs $!"
+    unshare -n sleep 3600 & eval "holder$1=$!"; _programs="$_programs $!"
     until [ "$(readlink "/proc/$!/ns/net")" != "$(readlink /proc/$$/ns/net)" ]; do sleep 0.05; done
     ip link add "cable$1" type veth peer name port netns "$!"
     ip link set "cable$1" master switch
@@ -38,18 +45,18 @@ make_box() {
 # without that it has the ones built here
 runs() { eval "folder$1=$2"; }
 switch_on() {
-    b=$t/box$1
-    eval "with=\${folder$1:-}"
-    rm -f "$b/door.sock"
-    eval "holder=\$holder$1"
+    _b=$t/box$1
+    eval "_with=\${folder$1:-}"
+    rm -f "$_b/door.sock"
+    eval "_holder=\$holder$1"
     # in the box's own network, as its jobs then are: each has its own ports
     # shellcheck disable=SC2086  # nothing, or two options and their values
-    PATH="$t/bin:$PATH" nsenter -t "$holder" -n "${with:-$t}/pipeosd-2027.03" --allow-uid "$(id -u)" --manage-uid 802 --socket "$b/door.sock" --sys-root "$t/sys" \
-        --data-volume "$d/box$1" --mounts "$b/mounts" --release-keys "$PWD/image/trial-keys" ${drive_options:-} 2>>"$b/daemon.log" &
-    eval "daemon$1=$!"; programs="$programs $!"
-    until [ -S "$b/door.sock" ]; do sleep 0.05; done
-    nsenter -t "$holder" -n "${with:-$bin}/pipeos" --socket "$b/door.sock" dashboard 2>>"$b/web.log" &
-    eval "web$1=$!"; programs="$programs $!"
+    PATH="$t/bin:$PATH" nsenter -t "$_holder" -n "${_with:-$t}/pipeosd-2027.03" --allow-uid "$(id -u)" --manage-uid 802 --socket "$_b/door.sock" --sys-root "$t/sys" \
+        --data-volume "$d/box$1" --mounts "$_b/mounts" --release-keys "$PWD/image/trial-keys" ${drive_options:-} 2>>"$_b/daemon.log" &
+    eval "daemon$1=$!"; _programs="$_programs $!"
+    until [ -S "$_b/door.sock" ]; do sleep 0.05; done
+    nsenter -t "$_holder" -n "${_with:-$bin}/pipeos" --socket "$_b/door.sock" dashboard 2>>"$_b/web.log" &
+    eval "web$1=$!"; _programs="$_programs $!"
     plug "$1"
 }
 # as when the power goes: the cable is dead first, so nobody is told
@@ -57,13 +64,13 @@ switch_off() { unplug "$1"; eval "kill -KILL \$web$1 \$daemon$1"; eval "wait \$w
 
 # get N PATH [options]: the page from box N, as the person whose cookies are in $t/jar
 get() {
-    number=$1 path=$2; shift 2
-    curl -sk --max-time 10 -b "$t/jar$number" -c "$t/jar$number" -o "$t/page" -w '%{http_code}' -H "Origin: https://10.9.0.1$number" "$@" "https://10.9.0.1$number$path" || true
+    _number=$1 _path=$2; shift 2
+    curl -sk --max-time 10 -b "$t/jar$_number" -c "$t/jar$_number" -o "$t/page" -w '%{http_code}' -H "Origin: https://10.9.0.1$_number" "$@" "https://10.9.0.1$_number$_path" || true
 }
 # within SECONDS COMMAND: until it is so
 within() {
-    last=$(($(date +%s) + $1)); shift
-    until "$@"; do [ "$(date +%s)" -lt "$last" ] || return 1; sleep 0.3; done
+    _last=$(($(date +%s) + $1)); shift
+    until "$@"; do [ "$(date +%s)" -lt "$_last" ] || return 1; sleep 0.3; done
 }
 # who answers for pipeos.local, as somebody on the switch hears it
 holders() {
@@ -81,33 +88,33 @@ print(*sorted(found))
 PY
 }
 held_by() { [ "$(holders)" = "$1" ]; }
-page_has() { number=$1 path=$2 what=$3 many=$4; get "$number" "$path" >/dev/null; [ "$(grep -o "$what" "$t/page" | wc -l)" = "$many" ]; }
+page_has() { _number=$1 _path=$2 _what=$3 _many=$4; get "$_number" "$_path" >/dev/null; [ "$(grep -o "$_what" "$t/page" | wc -l)" = "$_many" ]; }
 list() { python3 -I -c 'import json,sys; print(json.dumps(json.load(open(sys.argv[1]))["content"]["members"], sort_keys=True))' "$t/box$1/data/state/cluster" 2>/dev/null; }
-same_lists() { for number in "$@"; do [ "$(list "$number")" = "$(list "$1")" ] || return 1; done; }
+same_lists() { for _number in "$@"; do [ "$(list "$_number")" = "$(list "$1")" ] || return 1; done; }
 
 # they joined in the order of their ids, which differs each time
-joined_as() { for number in 2 3 4; do if grep -q "\"box-$1\"" "$t/box$number/data/state/name"; then echo "$number"; fi; done; }
+joined_as() { for _number in 2 3 4; do if grep -q "\"box-$1\"" "$t/box$_number/data/state/name"; then echo "$_number"; fi; done; }
 # the person every box is told of below
 sign_in() { get "$1" /sign-in -X POST -d 'name=Sam&password=four+ordinary+words' >/dev/null; }
-job_on() { number=$1; shift; "$bin/pipeos" --socket "$t/box$number/door.sock" "$@" >>"$t/jobs-made" 2>&1; }
+job_on() { _number=$1; shift; "$bin/pipeos" --socket "$t/box$_number/door.sock" "$@" >>"$t/jobs-made" 2>&1; }
 id_of() { python3 -I -c 'import json,sys; m=json.load(open(sys.argv[1]))["content"]["members"]; print(next(i for i in m if m[i]["name"]==sys.argv[2]))' "$t/box1/data/state/cluster" "$1"; }
 
 # a_cluster N: the boxes 1 to N, switched on and accepted by the first, with
 # Sam an Owner on every one and signed in there. How that goes is what
 # scripts/check-cluster is about; here it is the beginning.
 a_cluster() {
-    boxes=$(seq 1 "$1")
-    for number in $boxes; do make_box "$number"; switch_on "$number"; done
+    _boxes=$(seq 1 "$1")
+    for _number in $_boxes; do make_box "$_number"; switch_on "$_number"; done
     within 30 held_by 10.9.0.11 || echo "no box answers to the name"
     get 1 /setup/name -X POST -d name=desk >/dev/null
     get 1 /setup/you -X POST -d 'name=Sam&password=four+ordinary+words' >/dev/null
     within 40 page_has 1 / 'type="checkbox"' $(($1 - 1)) || echo "the first box does not see the others"
-    ids=$(grep -o 'name="[0-9a-f]\{32\}"' "$t/page" | sed 's/name="\(.*\)"/\1=on/' | tr '\n' '&')
-    get 1 /cluster/accept -X POST -d "${ids%&}" >/dev/null
+    _ids=$(grep -o 'name="[0-9a-f]\{32\}"' "$t/page" | sed 's/name="\(.*\)"/\1=on/' | tr '\n' '&')
+    get 1 /cluster/accept -X POST -d "${_ids%&}" >/dev/null
     # shellcheck disable=SC2086  # one word for each box
-    within 30 same_lists $boxes && within 30 page_has 1 /cluster 'Working\|Here' "$1" || echo "the boxes are not one cluster"
+    within 30 same_lists $_boxes && within 30 page_has 1 /cluster 'Working\|Here' "$1" || echo "the boxes are not one cluster"
     second=$(joined_as 2) third=$(joined_as 3) fourth=$(joined_as 4)
     get 1 /users/copy -X POST -d 'name=Sam&every=on' >/dev/null
-    for number in $boxes; do sign_in "$number"; done
+    for _number in $_boxes; do sign_in "$_number"; done
     printf '#!/bin/sh\n' > "$t/tidy"
 }

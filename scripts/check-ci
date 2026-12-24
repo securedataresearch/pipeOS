@@ -22,7 +22,7 @@ check() { # check NAME [INPUTS]: a stand-in that passes, unless a file FAIL-NAME
     {
         echo '#!/bin/sh'
         [ -z "${2:-}" ] || echo "# inputs: $2"
-        echo "[ ! -e \"\$(dirname \"\$0\")/../FAIL-$1\" ]"
+        echo "[ ! -e \"\$(dirname \"\$0\")/../FAIL-$1\" ] || { echo 'FAIL 1 a row of $1'; exit 1; }"
     } > "$t/repo/scripts/check-$1"
     chmod 0755 "$t/repo/scripts/check-$1"
 }
@@ -85,8 +85,9 @@ run
 [ "$rc" = 0 ] && skipped code && last "1 checks run, 0 failed, 2 skipped" && r=ok || r=no
 row "a skipped check is counted as skipped, not as run" "$r"
 run --all
-[ "$rc" = 1 ] && ran code && ran docs && ran always && last "3 checks run, 1 failed, 0 skipped" && r=ok || r=no
-row "--all runs every check, and the one that fails fails the run" "$r"
+[ "$rc" = 1 ] && ran code && ran docs && ran always && last "3 checks run, 1 failed, 0 skipped" \
+    && [ "$(echo "$out" | tail -n 3 | head -n 2 | tr '\n' '|')" = 'failed: scripts/check-code|  FAIL 1 a row of code|' ] && r=ok || r=no
+row "--all runs every check, and the one that fails fails the run and has its failed rows said again in the last lines" "$r"
 
 fresh
 echo "# more" >> "$t/repo/scripts/check-docs"; g commit -q -a -m "a check"
@@ -172,6 +173,57 @@ for c in scripts/check-*; do
     done
 done
 row "every check here names inputs that exist and every script it calls, or says why it always runs" "$r"
+
+# the files the checks read with `.` (scripts/door-stand-ins and the like)
+# run inside the check, so a name set in one is the check's too. Each keeps
+# its own names apart by a _ at their beginning, and says in one line which
+# others it shares
+python3 -I - > "$t/names" <<'PY' && r=ok || r=no
+import glob, re, sys
+word = r"""(?:'[^']*'|"(?:[^"\\]|\\.)*"|\$\((?:[^()]|\([^()]*\))*\)|[^\s;'"()])*"""
+chain = re.compile(r'(?:^|;|&&|\|\||\bthen\b|\bdo\b|\belse\b|\{|\beval ")\s*((?:[a-z_][a-z0-9_]*=' + word + r'[ \t]+)*[a-z_][a-z0-9_]*=)')
+def names(path):
+    """Every name the file sets: NAME=, for NAME, read NAME."""
+    found, until = set(), None
+    for line in open(path):
+        if until:
+            until = None if line.strip() == until else until
+            continue
+        if line.lstrip().startswith("#"):
+            continue
+        here = re.search(r"<<-?\s*['\"]?([A-Z]+)", line)
+        until = here and here.group(1)
+        # what is between single quotes is another program's, but for a trap
+        if not re.match(r"\s*trap '", line):
+            line = re.sub(r"'[^']*'", "''", line)
+        for several in chain.findall(line):
+            found |= set(re.findall(r"(?:^|\s)([a-z_][a-z0-9_]*)=", several))
+        found |= set(re.findall(r"\bfor ([a-z_][a-z0-9_]*)\b", line))
+        for read in re.findall(r"\bread (?:-r )?([a-z_][a-z0-9_ ]*)", line):
+            found |= set(read.split())
+    return found
+checks = sorted(glob.glob("scripts/check-*"))
+read = set()
+for path in checks + ["scripts/one-box"]:
+    read |= set(re.findall(r"^\s*\. (scripts/[a-z-]+)$", open(path).read(), re.M))
+bad = False
+for helper in sorted(read):
+    shared = set(" ".join(re.findall(r"^# for the checks: (.*)$", open(helper).read(), re.M)).split())
+    plain = sorted(n for n in names(helper) if not n.startswith("_") and n not in shared)
+    if plain:
+        bad = True
+        print(f"  {helper} sets {' '.join(plain)}: its own begin with _, or are in its line '# for the checks:'")
+for check in checks:
+    own = sorted(n for n in names(check) if re.match(r"_[a-z]", n))
+    if own:
+        bad = True
+        print(f"  {check} sets {' '.join(own)}: a name that begins with _ belongs to a file it reads")
+print(len(read))
+sys.exit(bad)
+PY
+[ "$(tail -n 1 "$t/names")" -ge 4 ] || r=no
+sed '$d' "$t/names"
+row "a file the checks read keeps its own names apart from theirs: they begin with _, which no check sets, and it says which others it shares" "$r"
 
 echo "$((n))/$n rows run"
 exit "$fail"
