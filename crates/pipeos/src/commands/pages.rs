@@ -87,7 +87,7 @@ pub fn measure(door: &Path, limit: u64) -> Done {
             }
             (None, Some(line)) => {
                 println!("{line}");
-                return Ok(if line.ends_with(", right") {
+                return Ok(if is_right(line) {
                     ExitCode::SUCCESS
                 } else {
                     ExitCode::FAILURE
@@ -114,6 +114,12 @@ fn measuring(page: &str) -> (Option<String>, Option<&str>) {
         .and_then(|_| Some(format!("{}: {}", lines.next()?, lines.next()?)));
     let result = page.lines().find(|line| line.starts_with("pipeOS record gaps, "));
     (running, result)
+}
+
+/// Whether a result's line says the answer was the published one. It is not
+/// always the line's last word: a box that had other work says so after it.
+fn is_right(line: &str) -> bool {
+    line.split(", ").any(|part| part == "right")
 }
 
 /// The form as a browser sends it. A value of `-` is what was piped in.
@@ -232,13 +238,19 @@ fn words(page: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::measuring;
+    use super::{is_right, measuring};
 
     #[test]
     fn a_measurement_that_runs_is_told_from_the_result_of_the_one_before() {
         let before = "Right: it is what is published\npipeOS record gaps, version 0: below 10^10, 4 boxes, right\n";
         assert_eq!(measuring(before).0, None);
-        assert!(measuring(before).1.is_some_and(|line| line.ends_with(", right")));
+        assert!(measuring(before).1.is_some_and(is_right));
+        assert!(is_right(
+            "pipeOS record gaps: joining 0.3 ms, right, the box had other work"
+        ));
+        assert!(!is_right(
+            "pipeOS record gaps: joining 0.3 ms, WRONG, the box had other work"
+        ));
         let now = format!("Measuring\nEvery box together\n40 percent, 3 seconds\n{before}");
         assert_eq!(
             measuring(&now).0.as_deref(),

@@ -271,5 +271,23 @@ echo "$a" | grep -q '^1 .*musl-dev-.* is not the file this version of pipeOS nam
     && r=ok || { r=no; echo "$a|$b|$c|$d"; tail -3 "$t/run/log"; }
 row "an Owner turns the build tools on: the box takes the files its list names and no other file, and a job then compiles a program and runs it" "$r"
 
+# ---- a key that changes (#389): a job that is kept running took its keys
+# when it started, and may run for an hour. The box ends it, and starts it
+# again with the new key as it starts any kept job that ended
+script='#!/bin/sh
+echo "has:$GH_TOKEN" >> seen
+sleep 300'
+web sam /secrets/keep -d name=GH_TOKEN -d value=first >/dev/null
+web sam /jobs/save -d new=yes -d job=stays --data-urlencode "script=$script" -d time=06:00 -d zone=UTC >/dev/null
+web sam /jobs/kept -d job=stays -d kept=on -d GH_TOKEN=on >/dev/null
+seen=$t/data/jobs/stays/files/seen
+soon 'has:first' && a=ok || a=no
+before=$(date +%s)
+web sam /secrets/keep -d name=GH_TOKEN -d value=second >/dev/null
+soon 'has:second' || a=no
+took=$(($(date +%s) - before))
+[ "$a" = ok ] && [ "$took" -lt 60 ] && r=ok || { r=no; cat "$seen"; tail -5 "$t/run/log"; }
+row "a key that is typed in again reaches a job that is kept running and has it, within a minute ($took seconds)" "$r"
+
 echo "$((n))/$n rows run"
 exit "$fail"

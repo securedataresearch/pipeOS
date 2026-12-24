@@ -62,10 +62,27 @@ pieces() {
 }
 # state_of THREAD, as `thread` gives it: the first word of the last reply
 # that says what was done with the piece, or new. A person can write such a
-# reply too, and the team goes by it.
+# reply too, and the team goes by it: `dropped` is a person's alone, and
+# ends a piece for every role, as merged does, with nothing put out.
 state_of() {
     printf '%s\n' "$1" | jq -r '[.replies[]?.text | split("\n")[0] | split(" ")[0] | rtrimstr(":")
-        | select(. == "offered" or . == "passed" or . == "merged" or . == "sent-back" or . == "running" or . == "could-not")] | last // "new"'
+        | select(. == "offered" or . == "passed" or . == "merged" or . == "sent-back" or . == "running" or . == "could-not" or . == "dropped")] | last // "new"'
+}
+# The pieces a role may take up, the oldest first, each as `ID STATE`: of
+# every request the first piece that is not finished. The pieces of one
+# request are done in order, since the next may need the one before; a
+# request waits for no other.
+open_pieces() {
+    held=' '
+    for id in $(pieces); do
+        detail=$(thread "$id") || return 1
+        state=$(state_of "$detail")
+        case "$state" in merged | running | dropped) continue ;; esac
+        request=$(printf '%s\n' "$detail" | jq -r .thread.subject | sed -n 's/.*\[\([0-9]*-[0-9]*\) [0-9]*\/[0-9]*\]$/\1/p')
+        case "$held" in *" $request "*) continue ;; esac
+        held="$held$request "
+        echo "$id $state"
+    done
 }
 # The repository a piece is for, as its first line says; nothing if that is
 # not an owner and a name.

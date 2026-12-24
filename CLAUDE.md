@@ -92,6 +92,12 @@ belongs to the whole repository, not to a branch.
   (`scripts/check-libraries`).
 - The toolchain is the one in `rust-toolchain.toml`; changing it is its own
   pull request.
+- Inside a job on a box (a team's builder or tester), the unit tests are
+  run in a network of their own: `unshare -r --net cargo test --locked`.
+  A job may not connect to itself, so without that the tests that open a
+  port fail, and take minutes to. `cargo fmt --check` and `cargo clippy`
+  are there too. The `scripts/check-*` cannot run in a job: they are run
+  here, before the merge.
 
 ## The frozen version
 

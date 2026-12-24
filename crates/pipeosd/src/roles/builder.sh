@@ -1,7 +1,8 @@
-# ---- The builder: writes the oldest piece of work that is not in yet, and
-# offers it as a pull request. One piece at a time, in order: the next may
-# need the one before. A piece the tester sent back is written again, with
-# the tester's reason. A piece whose thread names a branch starts from that
+# ---- The builder: writes a piece of work that is not in yet, and offers it
+# as a pull request. Within one request in order, each piece once the one
+# before is in: the next may need it. While that one is tested, read and
+# merged, the builder writes the next request's. A piece the tester sent
+# back is written again before anything new, with the tester's reason. A piece whose thread names a branch starts from that
 # branch and is offered against it.
 needs_the_assistant
 needs_github
@@ -133,17 +134,14 @@ Write the code and tests for it, and run them. Do not push, and do not open a pu
 }
 
 pass() {
-    for id in $(pieces); do
-        detail=$(thread "$id") || return 0
-        state=$(state_of "$detail")
-        case "$state" in
-        merged | running) continue ;;
-        new | sent-back) build "$id" "$detail" "$state" ;;
-        esac
-        # offered, passed and waiting for a person to merge it, or one
-        # that could not be done: the next waits for it
-        cd "$HOME" || exit 1
-        return 0
-    done
+    open=$(open_pieces) || return 0
+    # one that is offered, passed and waiting for a person to merge it, or
+    # that could not be done, holds the rest of its own request and no other
+    next=$(printf '%s\n' "$open" | sed -n 's/ sent-back$//p' | head -n 1)
+    [ -n "$next" ] || next=$(printf '%s\n' "$open" | sed -n 's/ new$//p' | head -n 1)
+    [ -n "$next" ] || return 0
+    detail=$(thread "$next") || return 0
+    build "$next" "$detail" "$(state_of "$detail")"
+    cd "$HOME" || exit 1
 }
 work

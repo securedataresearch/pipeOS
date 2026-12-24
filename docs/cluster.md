@@ -399,15 +399,19 @@ runs it (runner). What a role does is still to come; this is who has which.
   assistant split it into at most five pieces, each a pull request, and
   posts them. An answer of the assistant's that cannot be read as pieces
   makes one piece of the whole.
-- **Building.** The builder takes the oldest piece that is not in yet, and
-  no other until that one is: the next may need it. It fetches the
+- **Building.** The pieces of one request are written in order, each once
+  the one before is in: the next may need it. A request waits for no
+  other: while a piece is tested, read or merged, the builder writes the
+  first open piece of the next request. A piece that was sent back comes
+  before a new one. It fetches the
   repository, has the assistant write the piece on a branch `piece-N`,
   commits and sends it, opens a pull request, and replies `offered` with
   its address. Where the request named a branch, the piece starts from
   that branch and is offered against it; a branch GitHub does not have is
   `could-not`, with that reason. Where the repository has a `CLAUDE.md`,
   the assistant is told to read it and keep to it, and is not told how an
-  office's small program is run. The assistant runs there with no questions asked of anyone
+  office's small program is run; the tester's assistant is pointed to it
+  the same way, for how the tests are run. The assistant runs there with no questions asked of anyone
   (`bypassPermissions`): what holds it is that it is a job, with its own
   user and the sites an Owner allowed. It has the keys the job was handed,
   as "What leaves this box" says.
@@ -419,10 +423,21 @@ runs it (runner). What a role does is still to come; this is who has which.
   GitHub will not merge, the reply is `could-not`, and the piece waits for
   a person. A person who replies `sent-back` and a reason sets it going
   again: the team goes by the first word of the last such reply, whoever
-  wrote it.
+  wrote it. A person who replies `dropped` ends a piece for every role, as
+  `merged` does, and the runner puts nothing out for it. The tester looks
+  at every request's first open piece on each round, so one that waits for
+  a person holds up no other request.
+- **A key that changes.** A role's job takes its keys when it starts, and
+  runs for most of an hour. When a key is typed in again, or forgotten,
+  the box ends every kept job that is handed that key, and starts it again
+  as it does any kept job that ended, so the new key is in use within a
+  minute (`jobs::stop_kept_handed`; `scripts/check-jobs`, "a key that is
+  typed in again reaches a job that is kept running and has it, within a
+  minute"). What a builder was writing at that moment is written again.
 - **A person merges.** Where the request said so, the tester merges
   nothing: what passes is `passed`, with the pull request's address. The
-  builder waits on that as it waits on `offered`. On each round the tester
+  builder waits on that as it waits on `offered`, with the pieces of that
+  request alone. On each round the tester
   asks GitHub how the pull request is: once somebody merged it the reply
   is `merged` and the team goes on, and one closed without a merge is
   `could-not`. A person who finds it wanting replies `sent-back` and the
@@ -455,8 +470,9 @@ offered: it sends it back with the reason, and merges what the builder then
 offers" and "what was merged is running on the runner's box within a minute,
 where the office can open it" and "a request that names a branch and says
 a person merges: the builder offers against that branch, the tester passes
-it and merges nothing, and the team goes on once a person merged; what is
-no website the runner leaves alone", against stand-ins for pipe, Claude
+it and merges nothing, and the team goes on once a person merged; while it
+waits the builder writes another request's piece, and none that a person
+dropped; what is no website the runner leaves alone", against stand-ins for pipe, Claude
 Code and GitHub; and in
 `scripts/check-cluster`, "one press makes the four boxes a team,
 an Owner gives a box another role, and every box's page says which box has
