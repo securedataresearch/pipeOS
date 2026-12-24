@@ -271,13 +271,14 @@ c=$(get 1 /users/uncopy -X POST -d name=Ada); after=$(has_ada)
 get 1 /users/remove -X POST -d name=Ada >/dev/null
 row "an Owner copies an account to the boxes they choose and no other, and takes it off all of them with one press" "$r"
 
-# the Files page of the box that has the name
+# the Files page of the box that has the name, which is the first one since
+# the second handed it on
 mkdir -p "$d/box$third/files"
 echo 'bring the blue folder' > "$d/box$third/files/monday.txt"
-within 20 held_by "10.9.0.1$second" && r=ok || r=no
-get "$second" /files >/dev/null
+within 20 held_by 10.9.0.11 && r=ok || r=no
+get 1 /files >/dev/null
 grep -q '<h2>Files on box-3</h2><ul class="list"><li><div class="row">.*<b>monday.txt</b><small>22 bytes</small></span><a class="btn" href="https://box-3.local/files/one?name=monday.txt">' "$t/page" \
-    && grep -q '<h2>Files on desk</h2>' "$t/page" && ! grep -q 'blue folder' "$t/page" || { r=no; sed 's/<[^>]*>/ /g' "$t/page" | tr -s ' \n' ' ' | cut -c1-1500; }
+    && grep -q '<h2>Files on box-2</h2>' "$t/page" && ! grep -q 'blue folder' "$t/page" || { r=no; sed 's/<[^>]*>/ /g' "$t/page" | tr -s ' \n' ' ' | cut -c1-1500; }
 row "the Files page on the box that holds the name lists each member's files, by box" "$r"
 rm "$d/box$third/files/monday.txt"
 
