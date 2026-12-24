@@ -43,8 +43,7 @@ mkdir "$t/data"
 mounted() { echo "/dev/sda4 $t/data ext4 $1,nosuid,nodev,noatime 0 0" > "$t/mounts"; }
 mounted rw
 
-n=0; fail=0
-row() { n=$((n + 1)); if [ "$2" = ok ]; then echo "PASS $n $1"; else echo "FAIL $n $1"; fail=1; fi; }
+. scripts/rows
 start() { # start UID [more options]: $pipeosd, if set, is the pipeosd to start
     _uid=$1; shift
     PATH="$t/bin:$PATH" "${pipeosd:-$bin/pipeosd}" --allow-uid "$_uid" --socket "$t/door.sock" --sys-root "$t/sys" \

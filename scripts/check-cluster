@@ -1,5 +1,5 @@
 #!/bin/sh
-# inputs: @programs scripts/door-stand-ins scripts/as-root scripts/cluster-boxes image/trial-keys/ docs/cluster.md
+# inputs: @programs scripts/door-stand-ins scripts/as-root scripts/cluster-boxes image/trial-keys/ docs/cluster.md scripts/rows
 #
 # Four boxes on one network (#359, #400, #428): the two programs as built for
 # a box, four times, each in a network of its own with a cable to one switch.

@@ -1,5 +1,5 @@
 #!/bin/sh
-# inputs: @programs scripts/one-box scripts/door-stand-ins scripts/as-root scripts/team-stand-ins
+# inputs: @programs scripts/one-box scripts/door-stand-ins scripts/as-root scripts/team-stand-ins scripts/rows
 #
 # A team of boxes that works on a branch, where a person merges (#389): the
 # rest of scripts/check-team, on a box of its own so that both run at once.

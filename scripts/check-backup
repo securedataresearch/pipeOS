@@ -1,5 +1,5 @@
 #!/bin/sh
-# inputs: @programs scripts/door-stand-ins
+# inputs: @programs scripts/door-stand-ins scripts/rows
 #
 # A backup to a USB drive, and a new box brought back from it (#243), on a
 # stand-in box and through the pages, as a browser asks. The drive is a

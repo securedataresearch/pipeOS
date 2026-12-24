@@ -1,0 +1,9 @@
+# shellcheck shell=sh disable=SC2034  # n and fail are read by the checks
+# The rows of a check: `row WORDS ok` says PASS, with anything else FAIL, and
+# the check then ends badly (`exit "$fail"`). Read with `.` by every check
+# that has rows, or by the file it reads its stand-ins from; it is not a
+# check and does nothing by itself.
+#
+# for the checks: n fail
+n=0; fail=0
+row() { n=$((n + 1)); if [ "$2" = ok ]; then echo "PASS $n $1"; else echo "FAIL $n $1"; fail=1; fi; }

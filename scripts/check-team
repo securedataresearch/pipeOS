@@ -1,5 +1,5 @@
 #!/bin/sh
-# inputs: @programs scripts/one-box scripts/door-stand-ins scripts/as-root scripts/team-stand-ins
+# inputs: @programs scripts/one-box scripts/door-stand-ins scripts/as-root scripts/team-stand-ins scripts/rows
 #
 # A team of boxes (#578): a box's role is a job that pipeOS writes and the
 # box keeps running, tried with the real programs and a real job. What is
