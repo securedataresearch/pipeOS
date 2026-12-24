@@ -133,6 +133,9 @@ row "the third box of a team of three tests what was offered, merges it and runs
 
 # ---- a branch, and a person who merges (#389): the request names both. The
 # repository is not a website, and says in CLAUDE.md how it is worked in
+# From here on the box holds the token of a Claude subscription too, beside
+# the key that is paid for by use, and every role's assistant uses it
+web sam /secrets/keep -d name=CLAUDE_CODE_OAUTH_TOKEN -d value=subscription >/dev/null
 ask role coordinator
 # (asked once the box's job is the coordinator's, a few seconds on)
 taken() { [ "$(web sam /team/ask -o /dev/null -w '%{http_code}' --data-urlencode 'text=The tools need a page with the hours' -d repository=acme/tools -d branch=next -d person=on)" = 303 ]; }
@@ -168,9 +171,6 @@ row "a request that names a branch and says a person merges: the builder offers 
 for program in assistant/claude board/pipe; do
     mkdir -p "$t/data/${program%/*}" && echo 1.0 > "$t/data/${program%/*}/current" && : > "$t/data/$program-1.0"
 done
-# the box holds the token of a Claude subscription too, beside the key that
-# is paid for by use
-web sam /secrets/keep -d name=CLAUDE_CODE_OAUTH_TOKEN -d value=subscription >/dev/null
 stand_in "$t/data/jobs/resident" || echo "the resident's job was not made"
 ask egress resident pipe.online,api.anthropic.com,github.com,api.github.com
 board() { PIPE_RELAY_TOKEN=board-key ROLE=sam "$t/pipe" cohorts board 7 "$@"; }
