@@ -1,0 +1,143 @@
+#!/usr/bin/env python3
+"""Pieces of work for the team of boxes, handed out and merged from here.
+
+    scripts/pieces post SUBJECT < WORDS
+        puts a piece on the team's board, with the mark at the end of its
+        subject without which no box takes it up
+    scripts/pieces merge [--repair] NUMBER...
+        merges pull requests into next: joins them in a worktree, runs
+        scripts/ci.sh there, merges them, and tells the board
+
+A merge is refused while GitHub's run on next goes on or when it failed
+(--repair: these pull requests put that right), when a team's piece has no
+verdict on what is in it now, and when next or a pull request changed while
+the checks ran. For this workstation: it uses gh and pipe as they are
+signed in here. No part of a box.
+"""
+
+import json
+import re
+import subprocess
+import sys
+import time
+from datetime import datetime
+from pathlib import Path
+
+REPOSITORY = "securedataresearch/pipeOS"
+BOARD = "3"
+STATES = ("offered", "passed", "sent-back", "could-not", "merged", "running", "dropped")
+
+
+def no(why):
+    sys.exit(f"pieces: {why}")
+
+
+def said(*command, given=None, where=None):
+    done = subprocess.run(command, input=given, cwd=where, capture_output=True, text=True)
+    if done.returncode:
+        no(f"{' '.join(command[:4])}: {(done.stderr or done.stdout).strip()}")
+    return done.stdout.strip()
+
+
+def board(*words):
+    return json.loads(said("pipe", "-o", "json", "cohorts", "board", BOARD, *words))
+
+
+def post(subject):
+    words = sys.stdin.read()
+    first = words.split("\n\n")[0].splitlines()
+    if f"repository: {REPOSITORY}" not in first or "branch: next" not in first or "merges: a person" not in first:
+        no(f"the first lines are to be: repository: {REPOSITORY}, branch: next, merges: a person")
+    today = time.strftime("%Y%m%d", time.gmtime())
+    used = [int(n) for t in board()["threads"] for n in re.findall(rf"\[{today}-(\d+) \d+/\d+\]$", t["subject"])]
+    subject = f"{subject} [{today}-{max(used, default=0) + 1} 1/1]"
+    print(said("pipe", "cohorts", "board", BOARD, "post", "-s", subject, "-F", "-", given=words))
+
+
+def next_is_sound(repair):
+    run = json.loads(said("gh", "run", "list", "-R", REPOSITORY, "--workflow", "ci-next", "--branch", "next",
+                          "--limit", "1", "--json", "status,conclusion,url"))[0]
+    if run["status"] != "completed":
+        no(f"GitHub's run on next has not ended, and a merge would stop it: {run['url']}")
+    if run["conclusion"] != "success" and not repair:
+        no(f"GitHub's run on next ended as {run['conclusion']}. That is put right first (--repair): {run['url']}")
+
+
+def pull(number):
+    return json.loads(said("gh", "pr", "view", number, "-R", REPOSITORY, "--json",
+                           "state,baseRefName,headRefName,headRefOid,url,title,commits"))
+
+
+def verdict(one):
+    """The board's thread of a team's piece, once it passed as it is now."""
+    piece = re.fullmatch(r"piece-(\d+)", one["headRefName"])
+    if not piece:
+        return None
+    states = [r for r in board("thread", piece[1])["replies"] if re.split(r"[ :\n]", r["text"])[0] in STATES]
+    last = states[-1] if states else None
+    if not last or not last["text"].startswith("passed "):
+        no(f"{one['url']} has no verdict: the last word in thread {piece[1]} is "
+           f"{last['text'].splitlines()[0][:80] if last else 'nobody’s'}")
+    written = max(datetime.fromisoformat(c["committedDate"].replace("Z", "+00:00")).timestamp() for c in one["commits"])
+    if last["ts"] < written:
+        no(f"{one['url']} was changed after it passed")
+    return piece[1]
+
+
+def merge(numbers, repair):
+    next_is_sound(repair)
+    pulls = {n: pull(n) for n in numbers}
+    for one in pulls.values():
+        if one["state"] != "OPEN" or one["baseRefName"] != "next":
+            no(f"{one['url']} is {one['state'].lower()}, into {one['baseRefName']}")
+    threads = {n: verdict(one) for n, one in pulls.items()}
+
+    here = Path(said("git", "rev-parse", "--path-format=absolute", "--git-common-dir")).parent
+    joined = here / "target/wt/joined"
+    said("git", "fetch", "-q", "origin", "next", *(f"refs/pull/{n}/head" for n in numbers))
+    was = said("git", "rev-parse", "origin/next")
+    if joined.exists():
+        if said("git", "status", "--porcelain", where=joined):
+            no(f"{joined} has changes of somebody's in it")
+        said("git", "checkout", "-q", "--detach", was, where=joined)
+    else:
+        said("git", "worktree", "add", "-q", "--detach", str(joined), was)
+    for n, one in pulls.items():
+        said("git", "merge", "-q", "--no-ff", "-m", f"#{n}", one["headRefOid"], where=joined)
+    tree = said("git", "rev-parse", "HEAD^{tree}", where=joined)
+    print(f"joined in {joined}: the checks run", flush=True)
+    (joined / "target/tmp").mkdir(parents=True, exist_ok=True)
+    if subprocess.run(["env", f"TMPDIR={joined}/target/tmp", "sh", "scripts/ci.sh"], cwd=joined).returncode:
+        no("the checks failed on the joined files: nothing is merged")
+
+    # what was checked is what goes in
+    said("git", "fetch", "-q", "origin", "next")
+    if said("git", "rev-parse", "origin/next") != was:
+        no("next changed while the checks ran: nothing is merged")
+    next_is_sound(repair)
+    for n, one in pulls.items():
+        if pull(n)["headRefOid"] != one["headRefOid"]:
+            no(f"{one['url']} changed while the checks ran: nothing is merged")
+        verdict(one)
+    for n, one in pulls.items():
+        said("gh", "pr", "merge", n, "-R", REPOSITORY, "--merge", "--match-head-commit", one["headRefOid"])
+        print(f"merged {one['url']}  {one['title']}", flush=True)
+    said("git", "fetch", "-q", "origin", "next")
+    if said("git", "rev-parse", "origin/next^{tree}") != tree:
+        print("pieces: next is not the files that were checked: look at it now", file=sys.stderr)
+    for n, thread in threads.items():
+        if thread:
+            said("pipe", "cohorts", "board", BOARD, "reply", thread, "-F", "-", given=f"merged {pulls[n]['url']}\n")
+            # the board takes only so many in a minute
+            time.sleep(15)
+
+
+match sys.argv[1:]:
+    case ["post", subject]:
+        post(subject)
+    case ["merge", "--repair", *numbers] if numbers:
+        merge(numbers, True)
+    case ["merge", *numbers] if numbers and all(n.isdigit() for n in numbers):
+        merge(numbers, False)
+    case _:
+        sys.exit(__doc__)
