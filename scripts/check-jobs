@@ -344,5 +344,73 @@ took=$(($(date +%s) - before))
 [ "$a" = ok ] && [ "$took" -lt 60 ] && r=ok || { r=no; cat "$seen"; tail -5 "$t/run/log"; }
 row "a key that is typed in again reaches a job that is kept running and has it, within a minute ($took seconds)" "$r"
 
+# ---- the same jobs, good and bad, to the page and to the command (#386): each
+# is refused by both or by neither, and each as it should be. A job on the
+# command line is `new-job` or `set-job`, and then `schedule`
+printf '#!/bin/sh\ntrue\n' > "$t/good"
+: > "$t/empty"
+echo true > "$t/no-first-line"
+# of exactly the longest length, nearly all line ends, which a browser writes
+# longer; one byte more; and far more than fits in a request
+{ echo '#!/bin/sh'; head -c 32758 /dev/zero | tr '\0' '\n'; } > "$t/longest"
+{ cat "$t/longest"; echo; } > "$t/too-long"
+{ echo '#!/bin/sh'; head -c 300000 /dev/zero | tr '\0' '#'; } > "$t/far-too-long"
+taken() { ask remove-job "$1"; ask set-job taken "$t/good"; }
+# same WANT new|change NAME SCRIPT DAYS TIME ZONE, where DAYS is mon,fri or never
+same() {
+    plain=$(echo "$3" | tr '[:upper:]' '[:lower:]' | tr -d ' ')
+    command=set-job fresh=''
+    [ "$2" = change ] || command=new-job fresh=yes
+    sed 's/$/\r/' "$t/$4" > "$t/sent"  # as a browser sends it
+    ticked=''
+    case $5 in *mon*) ticked="$ticked -d day0=on" ;; esac
+    case $5 in *fri*) ticked="$ticked -d day4=on" ;; esac
+    taken "$plain"
+    # shellcheck disable=SC2086  # options, or nothing
+    code=$(web sam /jobs/save -o "$t/answer" -w '%{http_code}' --data-urlencode "new=$fresh" --data-urlencode "job=$3" \
+        --data-urlencode "script@$t/sent" $ticked --data-urlencode "time=$6" --data-urlencode "zone=$7") || true
+    case $code in 303) page=yes ;; 200) page=no ;; *) page=$code ;; esac
+    taken "$plain"
+    ask "$command" "$3" "$t/$4"
+    if [ "$rc" = 0 ]; then
+        if [ "$5" = never ]; then ask schedule "$3" never; else ask schedule "$3" "$5" "$6" "$7"; fi
+    fi
+    [ "$rc" = 0 ] && line=yes || line=no
+    ask remove-job "$plain"
+    compared=$((compared + 1))
+    [ "$page/$line" = "$1/$1" ] || {
+        r=no; echo "$2 '$3' $4 $5 '$6' '$(echo "$7" | head -c 80)': wanted $1, the page said $page, the command $line"
+    }
+}
+r=ok compared=0
+long=$(head -c 63 /dev/zero | tr '\0' a)
+#    want new?   name        script         days    time     zone
+same yes new    payday        good          mon,fri 16:00    Europe/London
+same yes new    '  PayDay  '  good          mon     ' 9:05 ' ' Europe/London '
+same yes new    payday        good          never   ''       ''
+same no  new    ''            good          never   ''       ''
+same no  new    'pay day'     good          never   ''       ''
+same no  new    -payday       good          never   ''       ''
+same yes new    "$long"       good          never   ''       ''
+same no  new    "${long}a"    good          never   ''       ''
+same no  new    taken         good          never   ''       ''
+same no  new    ' Taken '     good          never   ''       ''
+same yes change taken         good          never   ''       ''
+same no  new    payday        empty         never   ''       ''
+same no  new    payday        no-first-line never   ''       ''
+same yes new    payday        longest       never   ''       ''
+same no  new    payday        too-long      never   ''       ''
+same no  new    payday        far-too-long  never   ''       ''
+same no  new    payday        good          mon     ''       UTC
+same no  new    payday        good          mon     9:5      UTC
+same no  new    payday        good          mon     16:00pm  UTC
+same no  new    payday        good          mon     24:00    UTC
+same no  new    payday        good          mon     16:00    ''
+same no  new    payday        good          mon     16:00    Europe/Nowhere
+same no  new    payday        good          mon     16:00    "$(head -c 5000 /dev/zero | tr '\0' a)"
+ask remove-job taken
+[ "$compared" = 23 ] || r=no
+row "The dashboard and the command line accept and refuse exactly the same jobs." "$r"
+
 echo "$((n))/$n rows run"
 exit "$fail"

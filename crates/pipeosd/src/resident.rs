@@ -118,7 +118,7 @@ pub fn settle(data: &Path, box_name: Option<&str>, working: &Working) -> Result<
             if same && jobs::script(data, JOB).is_ok_and(|kept| kept == script) {
                 return Ok(());
             }
-            jobs::set(data, JOB, &script)?;
+            jobs::set(data, JOB, &script, false)?;
             jobs::set_role(data, JOB, Some(JOB), box_name, true, &KEYS.map(String::from))?;
             eprintln!("pipeosd: this box has its resident assistant");
             // what ran until now was an older script, or knew another name

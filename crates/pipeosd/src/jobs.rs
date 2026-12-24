@@ -59,9 +59,6 @@ const LARGEST_BUILT_FILE: u64 = 1024 * 1024 * 1024;
 /// How many processes a job has at once.
 const MOST_PROCESSES: u32 = 512;
 
-/// The longest script: as JSON it must fit in a request.
-const LONGEST_SCRIPT: usize = 32 * 1024;
-
 /// The most sites one job may be allowed, and how long their names may be
 /// together: every job's are in the answer that lists the jobs.
 const MOST_HOSTS: usize = 20;
@@ -174,14 +171,10 @@ pub fn directory(dir: &Path, owner: u32, group: u32, mode: u32) -> io::Result<()
     Ok(())
 }
 
-/// Gives a job what it runs. A new job gets its folder and its user.
-pub fn set(data: &Path, name: &str, script: &str) -> Result<(), String> {
-    if script.len() > LONGEST_SCRIPT {
-        return Err(format!("a script is at most {} KB", LONGEST_SCRIPT / 1024));
-    }
-    if !script.starts_with("#!") {
-        return Err("a script's first line says what runs it, such as #!/bin/sh".into());
-    }
+/// Gives a job what it runs. A new job gets its folder and its user. One
+/// that is meant as new does not take the place of one that is there.
+pub fn set(data: &Path, name: &str, script: &str, new: bool) -> Result<(), String> {
+    door::check_script(script)?;
     // what a browser sends has other line ends, and the first line would
     // name a program that is not there
     let script = &script.replace("\r\n", "\n");
@@ -190,6 +183,9 @@ pub fn set(data: &Path, name: &str, script: &str) -> Result<(), String> {
     let folder = jobs.join(name);
     let failed = |e: io::Error| format!("the job {name} was not saved: {e}");
     if folder.exists() {
+        if new {
+            return Err(format!("there is a job {name} already"));
+        }
         let user = user_of(&folder)?;
         return write_script(&folder, user, script).map_err(failed);
     }

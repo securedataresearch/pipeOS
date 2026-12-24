@@ -40,7 +40,10 @@ const USAGE: &str = "usage: pipeos [--socket PATH] COMMAND
   name        this box's name
   name NEW    give this box a name
   set-job NAME FILE
-              give the job NAME the script in FILE
+              give the job NAME the script in FILE; a job that is there
+              gets it in place of the one it had
+  new-job NAME FILE
+              the same for a new job: refused if there is a job NAME
   jobs        every job, when it runs next, and how it last went
   schedule NAME DAYS TIME ZONE
               have the job NAME run by itself, such as: schedule report

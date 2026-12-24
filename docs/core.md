@@ -406,6 +406,17 @@ Sam, by answering questions.
      in UTC, marked so, for a job with no schedule. Why a run did not work is
      said in plain words; the number the script ended with and what the system
      said stay in the history (`scripts/check-jobs`).
+   - The dashboard and the command line accept and refuse the same jobs
+     (#386). Both read what was typed the same way (`crates/door`): a name
+     with capitals or spaces around it is the name in small letters without
+     them, a time is `16:00` or `9:05`, spaces around a time or a time zone
+     do not count, and a script's 32 KB are counted as it is kept, whatever
+     line ends a browser sent. `pipeosd` judges the rest. "New job" on the
+     page and `new-job` on the command line are refused if there is a job of
+     that name; a job's own page and `set-job` change it (`set-job` also
+     makes one that is not there). The script and its times are saved one
+     after the other on both: with times that are refused, the script stays
+     (`scripts/check-jobs`).
    - The uncommitted script-jobs work for the frozen version is the worked
      example the Rust job rules are written from (#386).
 8. **The toolbox** (section 6). The package rule proposed on 2026-12-10 is
