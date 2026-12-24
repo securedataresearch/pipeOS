@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 
 /// How long the health verdict may take. A check that has not finished by
 /// then has failed. Whoever asks for the verdict waits this long and
-/// [`TIMEOUT`] more.
+/// [`crate::TIMEOUT`] more.
 pub const HEALTH_LIMIT: Duration = Duration::from_secs(30);
 
 /// How long writing an image to a slot and reading it back may take. A slow

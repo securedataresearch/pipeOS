@@ -9,7 +9,7 @@ use crate::Secret;
 pub const DEFAULT_EGRESS_MAX_BYTES: u64 = 50 * 1024 * 1024;
 
 /// The same for a job that is kept running, whose run lasts for up to
-/// [`KEPT_LIMIT`]. A box's assistant used up 50 MB by fetching a repository,
+/// [`crate::KEPT_LIMIT`]. A box's assistant used up 50 MB by fetching a repository,
 /// and could then reach nothing until its run ended (2026-12-24).
 pub const KEPT_EGRESS_MAX_BYTES: u64 = 500 * 1024 * 1024;
 
