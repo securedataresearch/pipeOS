@@ -7,7 +7,8 @@
 //! TLS checked against the site, and with the key. Nothing of the job's is
 //! decrypted, no certificate is made, and the job does not choose the site.
 //!
-//! Only the requests listed here are passed on ([`route`]). The key is read
+//! Only the requests named here are passed on ([`route`]); all else is
+//! refused, in words that say which request it was. The key is read
 //! from the vault for each request: a new one is used at once, and one that
 //! was forgotten is used no more. An answer is passed on with few of its
 //! headers, uncompressed, never a redirect, and is cut off if the key is in
@@ -27,7 +28,7 @@ use std::time::Duration;
 
 use super::{
     FromJob, LONGEST_HEAD, MOST_TUNNELS, Open, ParsedHead, Place, Shared, USED_UP, base64_encode, header_value,
-    host_is_allowlisted, resolve_checked, write_http_error,
+    host_is_allowlisted, resolve_checked, write_http_error, write_http_response,
 };
 
 const ANTHROPIC: &str = "api.anthropic.com";
@@ -154,6 +155,15 @@ impl Keys {
             .insert(folder.into(), words);
     }
 
+    /// `text` without the words of this run.
+    fn without_words(&self, mut text: String) -> String {
+        for key in &self.keys {
+            text = text.replace(&as_git_sends(&key.word), "[a word]");
+            text = text.replace(&key.word, "[a word]");
+        }
+        text
+    }
+
     /// What the job is started with: its words where its tools look for the
     /// keys, and where those tools are to ask. `address` is the run's port.
     #[must_use]
@@ -243,53 +253,11 @@ fn name_at_github(part: &str) -> bool {
     !matches!(part, "" | "." | "..") && part.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b))
 }
 
-/// The parts of a path of GitHub's API, decoded once, in small letters; none
-/// for a path that could be read as another one further on.
-fn api_parts(path: &str) -> Option<Vec<String>> {
-    let lower = path.to_ascii_lowercase();
-    if lower.contains("%2f") || lower.contains("%2e") || lower.contains("%5c") || path.contains('\\') {
-        return None;
-    }
-    let mut bytes = path.strip_prefix('/')?.bytes();
-    let mut decoded = Vec::new();
-    while let Some(byte) = bytes.next() {
-        if byte == b'%' {
-            let digit = |b: Option<u8>| char::from(b?).to_digit(16);
-            let value = digit(bytes.next())? * 16 + digit(bytes.next())?;
-            let value = u8::try_from(value).ok().filter(|v| *v >= 0x20 && *v != 0x7f)?;
-            decoded.push(value);
-        } else {
-            decoded.push(byte);
-        }
-    }
-    let decoded = String::from_utf8(decoded).ok()?.to_ascii_lowercase();
-    let parts: Vec<String> = decoded.split('/').map(Into::into).collect();
-    if parts.iter().any(|part| matches!(part.as_str(), "" | "." | "..")) {
-        return None;
-    }
-    Some(parts)
-}
-
-/// Whether a path of GitHub's API is of what gives lasting ways in, or keeps
-/// secrets, or sends what happens elsewhere.
-fn never_at_github(parts: &[String]) -> bool {
-    let parts: Vec<&str> = parts.iter().map(String::as_str).collect();
-    // what is under a repository, by either of its addresses, or a group
-    let under = match parts.as_slice() {
-        ["repos", _, _, under @ ..] | ["repositories" | "orgs" | "organizations", _, under @ ..] => under,
-        _ => &[],
-    };
-    matches!(
-        parts.as_slice(),
-        ["applications" | "authorizations", ..]
-            | ["user", "keys" | "gpg_keys" | "ssh_signing_keys", ..]
-            | ["app", "hook", ..]
-    ) || matches!(
-        under,
-        ["keys" | "hooks", ..]
-            | ["actions" | "codespaces" | "dependabot", "secrets", ..]
-            | ["environments", _, "secrets", ..]
-    )
+/// What a list of pull requests may be asked by: the branch and the state.
+fn picks_pulls(query: &str) -> bool {
+    query
+        .split('&')
+        .all(|one| one.starts_with("head=") || one.starts_with("state="))
 }
 
 /// The one list of what is passed on. `path` begins with a slash and `query`
@@ -325,14 +293,21 @@ fn route(name: &str, via: Via, github: bool, method: &str, path: &str, query: Op
             }
             _ => None,
         },
+        // of GitHub's API, what a team's roles do with a pull request: list a
+        // branch's, open one, read one, merge one. Nothing of GraphQL
         (GH_TOKEN, Via::Socket, false) => {
-            let allowed = matches!(method, "GET" | "POST" | "PUT" | "PATCH");
-            let parts = api_parts(path)?;
-            if allowed && !never_at_github(&parts) {
-                to(GITHUB_API)
-            } else {
-                None
-            }
+            let ["repos", owner, repo, "pulls", under @ ..] = parts.as_slice() else {
+                return None;
+            };
+            let named = name_at_github(owner)
+                && name_at_github(repo)
+                && match (method, under) {
+                    ("GET", []) => query.is_none_or(picks_pulls),
+                    ("POST", []) => query.is_none(),
+                    ("GET", [pull]) | ("PUT", [pull, "merge"]) => number(pull) && query.is_none(),
+                    _ => false,
+                };
+            if named { to(GITHUB_API) } else { None }
         }
         _ => None,
     }
@@ -541,6 +516,30 @@ fn refuse(job: &mut impl Write, status: u16, reason: &str, why: &str) {
     let _ = write_http_error(job, status, reason, why);
 }
 
+/// Refuses a request that is not named, in words that say which it was: to
+/// the job, and in the run's record, where an Owner sees what to ask for.
+fn not_named(job: &mut impl Write, via: Via, site: &str, head: &ParsedHead, keys: &Keys, shared: &Shared) {
+    // without what follows a `?`, which may be long
+    let asked = format!("{} {}", head.method, head.target.split('?').next().unwrap_or(""));
+    // a job has a say in these words, and could put its own word there
+    let asked: String = keys
+        .without_words(asked)
+        .chars()
+        .filter(|c| c.is_ascii_graphic() || *c == ' ')
+        .take(70)
+        .collect();
+    shared.record_blocked(format!("{site} (not passed on: {asked})"));
+    let why = format!("pipeOS does not pass this request on with a key: {asked}");
+    if via == Via::Socket {
+        // as GitHub says no, so that gh shows the words
+        let body = serde_json::json!({ "message": why }).to_string();
+        let kind = [("Content-Type", "application/json")];
+        let _ = write_http_response(job, 403, "Forbidden", &kind, body.as_bytes());
+    } else {
+        refuse(job, 403, "Forbidden", &why);
+    }
+}
+
 /// Answers one request that asks for a key to be used.
 pub(super) fn answer<S: FromJob>(
     job: &mut S,
@@ -570,14 +569,8 @@ pub(super) fn answer<S: FromJob>(
     let length = length_of(&head.headers);
     let upgrade = header_value(&head.headers, "upgrade").is_some();
     let (Some(route), Some(length), false) = (route, length, upgrade) else {
-        // never the path: a job has a say in it, and could put its word there
-        shared.record_blocked(format!("{site} (a request that is not passed on)"));
-        return refuse(
-            job,
-            403,
-            "Forbidden",
-            "the box does not pass this request on with a key",
-        );
+        let site = if via == Via::Socket { GITHUB_API } else { site };
+        return not_named(job, via, site, &head, keys, shared);
     };
     if !host_is_allowlisted(route.site, &shared.policy) {
         shared.record_blocked(route.site);
@@ -722,7 +715,8 @@ fn pass_answer(
                 break;
             }
             let (name, value) = line.split_once(':').ok_or_else(|| broken("not a header"))?;
-            if line.bytes().any(|b| (b < 0x20 && b != b'\t') || b == 0x7f) {
+            // a space in a name would have it pass for another header
+            if name.contains([' ', '\t']) || line.bytes().any(|b| (b < 0x20 && b != b'\t') || b == 0x7f) {
                 return Err(broken("control characters in the answer"));
             }
             headers.push((name.to_ascii_lowercase(), value.trim().to_string()));
@@ -731,7 +725,11 @@ fn pass_answer(
             break (status, headers);
         }
     };
-    let encoded = header_value(&headers, "content-encoding").is_some_and(|how| !how.eq_ignore_ascii_case("identity"));
+    // said twice, or anything but identity, the last word could be another
+    let encodings = headers.iter().filter(|(name, _)| name == "content-encoding");
+    let encoded = encodings
+        .enumerate()
+        .any(|(n, (_, how))| n > 0 || !how.eq_ignore_ascii_case("identity"));
     let why = if (300..400).contains(&status) {
         Some("the site answered with a redirect, which the box does not pass on: ask for the new address itself")
     } else if status == 206 || encoded {

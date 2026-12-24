@@ -42,46 +42,59 @@ fn only_the_listed_requests_are_passed_on_with_a_key() {
 }
 
 #[test]
-fn github_is_refused_what_gives_a_lasting_way_in_or_keeps_secrets() {
+fn of_githubs_api_only_the_four_things_with_a_pull_request_are_passed_on() {
     let gh = |method, target| goes(GH_TOKEN, Via::Socket, false, method, target);
-    for target in [
-        "/graphql",
-        "/user",
-        "/repos/a/b/pulls?state=open&head=a%3Ab",
-        "/repos/a/hooks/pulls",
-        "/repos/a/b/contents/keys",
-        "/repos/a/b/git/refs/heads/x%20y",
+    assert!(gh("GET", "/repos/a/b/pulls?head=a%3Apiece-1&state=all"));
+    assert!(gh("POST", "/repos/a/b/pulls"));
+    assert!(gh("GET", "/repos/a/b/pulls/12"));
+    assert!(gh("PUT", "/repos/a/b/pulls/12/merge"));
+    for (method, target) in [
+        // what a list of refusals let through
+        ("PUT", "/user/codespaces/secrets/X"),
+        ("POST", "/user/emails"),
+        ("POST", "/repos/a/b/actions/runners/registration-token"),
+        ("PUT", "/repos/a/b/collaborators/x"),
+        ("POST", "/repos/a/b/transfer"),
+        ("POST", "/orgs/a/private-registries"),
+        ("POST", "/graphql"),
+        // and what is beside the four
+        ("GET", "/user"),
+        ("GET", "/repos/a/b"),
+        ("PATCH", "/repos/a/b/pulls/12"),
+        ("POST", "/repos/a/b/pulls/12"),
+        ("PUT", "/repos/a/b/pulls"),
+        ("DELETE", "/repos/a/b/pulls/12/merge"),
+        ("GET", "/repos/a/b/pulls?per_page=1"),
+        ("POST", "/repos/a/b/pulls?head=x"),
+        ("GET", "/repos/a/b/pulls/x"),
+        ("GET", "/repos/a/b/pulls/12/files"),
+        ("GET", "/repos/a/b/pulls/"),
+        ("GET", "/repos/../b/pulls"),
+        ("GET", "/repos/a%2Fx/b/pulls"),
+        ("GET", "/repos/a/b/pulls/../keys"),
     ] {
-        assert!(gh("GET", target), "{target}");
+        assert!(!gh(method, target), "{method} {target}");
     }
-    assert!(!gh("DELETE", "/repos/a/b"));
-    for target in [
-        "/user/keys",
-        "/User/Keys",
-        "/user/%6beys",
-        "/user/gpg_keys",
-        "/user/ssh_signing_keys",
-        "/applications/x/token",
-        "/authorizations",
-        "/repos/a/b/keys",
-        "/repos/a/b/hooks/1",
-        "/repos/a/b/actions/secrets/X",
-        "/repos/a/b/dependabot/secrets",
-        "/repos/a/b/environments/e/secrets",
-        "/repositories/5/keys",
-        "/orgs/a/hooks",
-        "/orgs/a/actions/secrets",
-        "/repos//b/keys",
-        "/repos/a/b/keys/",
-        "/repos/a/b/x/../keys",
-        "/repos/a/b%2Fkeys",
-        "/repos/a/b/%2e%2e/keys",
-        "/repos/a/b\\keys",
-        "/repos/a/b%5Ckeys",
-        "/repos/a/b%00",
-        "/repos/a/b%zz",
+}
+
+#[test]
+fn an_answer_that_is_compressed_however_it_says_so_is_not_passed_on() {
+    let given = |encodings: &str| {
+        let answer = format!("HTTP/1.1 200 OK\r\n{encodings}Content-Length: 2\r\n\r\nhi");
+        let mut job = Vec::new();
+        let _ = pass_answer(&mut answer.as_bytes(), &mut job, "stand-in-key", |_| true);
+        String::from_utf8(job).unwrap()
+    };
+    assert!(given("").ends_with("hi"));
+    assert!(given("Content-Encoding: identity\r\n").ends_with("hi"));
+    for bad in [
+        "Content-Encoding: gzip\r\n",
+        "Content-Encoding: identity\r\nContent-Encoding: gzip\r\n",
+        "Content-Encoding: identity\r\nContent-Encoding: identity\r\n",
+        "Content-Encoding: identity, gzip\r\n",
+        "Content-Encoding : gzip\r\n",
     ] {
-        assert!(!gh("POST", target), "{target}");
+        assert!(!given(bad).ends_with("hi"), "{bad:?}");
     }
 }
 
