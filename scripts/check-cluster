@@ -269,6 +269,10 @@ refused_as() {
     get "$second" /sign-in -X POST -d "name=$1&password=seven+other+words+here" >/dev/null
     sed "s/value=\"$1\"/value=\"\"/" "$t/page" > "$t/refused-$1"
 }
+# box-2 was started again a few rows up, and on a slow machine it may not have
+# heard every other box yet
+sign_in "$second"
+within 40 page_has "$second" /cluster 'Working\|Here' 4 || echo "box-2 does not hear every box"
 refused_as Ben; refused_as Nobody
 r=ok
 cmp -s "$t/refused-Ben" "$t/refused-Nobody" \
@@ -630,6 +634,9 @@ row "an Owner can still update a box that waits, by itself, with \"Update this b
 switch_on "$second"
 within 20 second_serves || true
 sign_in "$second"
+# until the others hear it again: what an Owner shares below goes only to a
+# box that answers
+within 40 page_has 1 / 'is not answering' 0 || echo "the first box does not hear box-2"
 
 # a job on the box that is switched off further down (#433): the first box is
 # to have heard of it by then, with nobody opening a page for that
@@ -648,7 +655,8 @@ s=$d/team
 runner=$(get 1 /cluster >/dev/null; sed -n 's/.*<option value="\([0-9a-f]*\)">box-3<.*/\1/p' "$t/page" | head -1)
 get 1 /cluster/role -X POST -d "id=$runner" -d role=runner >/dev/null
 for key in PIPE_RELAY_TOKEN=board-key ANTHROPIC_API_KEY=claude-key GH_TOKEN=gh-key; do
-    get 1 /secrets/keep -X POST -d "name=${key%=*}" -d "value=${key#*=}" -d everywhere=on >/dev/null
+    [ "$(get 1 /secrets/keep -X POST -d "name=${key%=*}" -d "value=${key#*=}" -d everywhere=on)" = 303 ] \
+        || { echo "$key is not on every box"; sed -n 's/.*role="alert">\([^<]*\).*/\1/p' "$t/page"; }
 done
 r=ok
 for number in 1 2 3 4; do
