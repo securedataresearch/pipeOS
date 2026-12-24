@@ -219,8 +219,12 @@ pub struct Job {
     pub trusted: bool,
     /// Whether it runs at this moment.
     pub running: bool,
-    /// Its last runs, the latest first.
+    /// Its last runs that ended, the latest first.
     pub runs: Vec<JobRun>,
+    /// The run going on now: when it started, and how long it has taken so
+    /// far.
+    #[serde(default)]
+    pub current: Option<JobRun>,
     /// Where this job may reach on the network, if anywhere.
     #[serde(default)]
     pub egress: EgressPolicy,

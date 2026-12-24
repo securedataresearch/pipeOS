@@ -394,6 +394,13 @@ Sam, by answering questions.
      system's own zone files (`crates/pipeosd/src/when.rs`, #386). A run
      that was missed because the box was off is made up once, when it is on
      again. Nothing runs by a clock that cannot be right.
+   - A job's page shows its last five runs, each with when it started, how
+     long it took and how it went, and above them the one going on. They are
+     the job's history (section 7, point 3), so a power cut may lose up to an
+     hour of them. A start is said in the time zone of the job's schedule, and
+     in UTC, marked so, for a job with no schedule. Why a run did not work is
+     said in plain words; the number the script ended with and what the system
+     said stay in the history (`scripts/check-jobs`).
    - The uncommitted script-jobs work for the frozen version is the worked
      example the Rust job rules are written from (#386).
 8. **The toolbox** (section 6). The package rule proposed on 2026-12-10 is

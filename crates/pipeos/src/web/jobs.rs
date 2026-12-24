@@ -510,6 +510,21 @@ fn how(job: &Job) -> String {
     format!("{next}; {last}")
 }
 
+/// How long a run took, as people say it.
+fn lasted(seconds: u64) -> String {
+    let count = |number: u64, what: &str| format!("{number} {what}{}", if number == 1 { "" } else { "s" });
+    let both = |first: String, rest: u64, what: &str| match rest {
+        0 => first,
+        _ => format!("{first} {}", count(rest, what)),
+    };
+    match seconds {
+        0 => "less than a second".into(),
+        1..60 => count(seconds, "second"),
+        60..3600 => both(count(seconds / 60, "minute"), seconds % 60, "second"),
+        _ => both(count(seconds / 3600, "hour"), seconds / 60 % 60, "minute"),
+    }
+}
+
 /// Under the form: how it went, and what else there is to do with it.
 fn about(job: &Job) -> String {
     let name = esc(&job.name);
@@ -532,9 +547,14 @@ fn about(job: &Job) -> String {
             } else {
                 format!(". {network}")
             };
-            row(&mark, &run.at, &format!("{how}. {} seconds{network}", run.seconds), "")
+            let second = format!("{how}. Took {}{network}", lasted(run.seconds));
+            row(&mark, &format!("Started {}", run.at), &second, "")
         })
         .collect();
+    if let Some(run) = &job.current {
+        let second = format!("Still running, {} so far", lasted(run.seconds));
+        runs = row(&icon("clock", ""), &format!("Started {}", run.at), &second, "") + &runs;
+    }
     if runs.is_empty() {
         runs = row(&icon("clock", ""), "It has not run yet", "", "");
     }
@@ -747,4 +767,24 @@ pub(super) fn encoded(text: &str) -> String {
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn how_long_a_run_took_is_said_in_words() {
+        let said = [0, 1, 59, 60, 125, 3600, 3725].map(lasted);
+        let right = [
+            "less than a second",
+            "1 second",
+            "59 seconds",
+            "1 minute",
+            "2 minutes 5 seconds",
+            "1 hour",
+            "1 hour 2 minutes",
+        ];
+        assert_eq!(said, right);
+    }
 }

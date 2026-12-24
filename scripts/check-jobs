@@ -194,6 +194,29 @@ web sam /jobs/kept -d job=helper >/dev/null
     && r=ok || { r=no; cat "$seen"; ls -l "$t/data/vault"; cat "$t/run/log"; }
 row "a key an Owner typed in once reaches the job it is handed to, unchanged, and no other; typed in again it is replaced, and forgotten it is gone; a job that is kept running is started again when it ends" "$r"
 
+# ---- what a job's page says of its runs (#386): one that never ran, one that
+# worked, one that failed and one that is still going
+save() { web sam /jobs/save $2 -d job=recent --data-urlencode "script=#!/bin/sh
+$1" -d time=06:00 -d zone=UTC >/dev/null; }
+page() { web sam '/jobs/one?job=recent'; }
+started='<b>Started [0-9-]* [0-9][0-9]:[0-9][0-9] UTC</b><small>'
+save 'sleep 2' '-d new=yes'
+a=$(page)
+ask run-job recent
+b=$(page)
+save 'exit 3'
+ask run-job recent
+c=$(page)
+save 'sleep 5'
+web sam /jobs/run -d job=recent >/dev/null
+d=$(page)
+i=0; while page | grep -q 'Still running'; do i=$((i + 1)); [ "$i" -lt 60 ] || break; sleep 1; done
+echo "$a" | grep -q 'It has not run yet' && echo "$b" | grep -q "${started}Worked\. Took [0-9]* seconds<" \
+    && echo "$c" | grep -q "${started}Did not work: the script reported that it failed\. Took " \
+    && echo "$d" | grep -q "${started}Still running, .* so far<" \
+    && r=ok || { r=no; for said in "$a" "$b" "$c" "$d"; do echo "$said" | grep -o '<b>Started[^/]*</b><small>[^<]*' || true; done; }
+row "Each job shows its recent runs with start, duration and result" "$r"
+
 # ---- the assistant's program, fetched when an Owner turns it on (#578)
 # Anthropic's site is a folder served on this machine: the newest version,
 # its list of builds, and the program
