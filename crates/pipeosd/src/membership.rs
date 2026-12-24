@@ -5,9 +5,11 @@
 //! its two keys, so a record that names somebody else's keys is not one.
 
 use std::collections::BTreeMap;
+use std::path::PathBuf;
 use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::time::{SystemTime, UNIX_EPOCH};
 
-use cluster::{Authority, HIGHEST, Members};
+use cluster::{Authority, HIGHEST, Members, QUIET};
 use crypto::password::{hex, unhex};
 use crypto::tls::{Identity, KnownBy};
 use crypto::{SEED_LEN, SigningKey};
@@ -20,6 +22,14 @@ use crate::state::{self, CLUSTER, NAME, SEEN, State};
 /// The most records a list may have: many times the boxes promised, with
 /// those that were removed.
 const MOST: usize = 64;
+
+/// How often, at the most, the time a box that answers was heard is written:
+/// the stick is not written for each.
+const SEEN_EVERY: u64 = 60 * 60;
+
+/// When the others were last heard, as told since `pipeosd` started, for each
+/// place state is kept: newer than what is written, while they answer.
+static HEARD: Mutex<BTreeMap<PathBuf, BTreeMap<String, u64>>> = Mutex::new(BTreeMap::new());
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -192,29 +202,38 @@ impl Cluster {
     }
 
     /// Keeps the later time for each other member, and forgets those of
-    /// boxes that are none. It writes only when something is different. What
-    /// is kept is for show: a damaged one is begun again.
+    /// boxes that are none. All of them are held in memory, so that pages that
+    /// are started again hear them as they were. They are written when a box
+    /// is new or has gone quiet, and else once in [`SEEN_EVERY`]. What is
+    /// kept is for show: a damaged one is begun again.
     fn seen(&self, told: &BTreeMap<String, u64>) -> Result<BTreeMap<String, u64>, String> {
         let saved = self.change(|_, _| Ok(()))?;
         let me = identity(&saved)?.known_by().id();
-        let before: BTreeMap<String, u64> = match self.0.read(&SEEN) {
+        let written: BTreeMap<String, u64> = match self.0.read(&SEEN) {
             Ok(content) => content
                 .and_then(|content| serde_json::from_value(content).ok())
                 .unwrap_or_default(),
             Err(state::StateError::Damaged(_)) => BTreeMap::new(),
             Err(e) => return Err(e.to_string()),
         };
-        let mut seen = before.clone();
-        for (id, at) in told {
-            let kept = seen.entry(id.clone()).or_insert(*at);
-            *kept = (*kept).max(*at);
+        let mut all = HEARD.lock().unwrap_or_else(PoisonError::into_inner);
+        let seen = all.entry(self.0.place().into()).or_default();
+        for (id, at) in written.iter().chain(told) {
+            let held = seen.entry(id.clone()).or_insert(*at);
+            *held = (*held).max(*at);
         }
         seen.retain(|id, _| *id != me && saved.members.get(id).is_some());
-        if seen != before {
-            let content = serde_json::to_value(&seen).map_err(|e| e.to_string())?;
+        let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
+        let due = |(id, at): (&String, &u64)| {
+            let quiet = now.saturating_sub(*at) >= QUIET.as_secs();
+            let later = if quiet { QUIET.as_secs() } else { SEEN_EVERY };
+            written.get(id).is_none_or(|written| *at > written + later)
+        };
+        if seen.iter().any(due) || written.keys().any(|id| !seen.contains_key(id)) {
+            let content = serde_json::to_value(&*seen).map_err(|e| e.to_string())?;
             self.0.write(&SEEN, content).map_err(|e| e.to_string())?;
         }
-        Ok(seen)
+        Ok(seen.clone())
     }
 
     fn now(&self) -> Result<Response, String> {
@@ -377,6 +396,23 @@ mod tests {
         ask(&two, &join).unwrap();
         assert!(ask(&two, &join).is_err(), "once");
         (one, two, id)
+    }
+
+    #[test]
+    fn a_time_heard_is_held_at_once_and_written_now_and_then() {
+        let (one, _, two) = joined("heard");
+        let tell = |at: u64| {
+            let seen = BTreeMap::from([(two.clone(), at)]);
+            match answer(&Request::Seen { seen }, one.clone()).unwrap() {
+                Response::Seen { seen } => seen[&two],
+                other => panic!("{other:?}"),
+            }
+        };
+        let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs();
+        assert_eq!(tell(now), now);
+        assert_eq!(tell(now + 3), now + 3);
+        let written = one.read(&SEEN).unwrap().unwrap();
+        assert_eq!(written[&two], now, "the stick is not written for each");
     }
 
     #[test]

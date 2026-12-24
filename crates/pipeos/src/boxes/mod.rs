@@ -68,10 +68,6 @@ const MOST_ASKERS: usize = 8;
 /// How long a box that waits listens before it answers for `pipeos.local`.
 const LISTEN_FIRST: Duration = Duration::from_secs(5);
 
-/// How often, at the most, the time a box that answers was heard is kept: the
-/// stick is not written for each.
-const SEEN_EVERY: u64 = 60 * 60;
-
 /// How often the box looks at its own health for the others to see.
 const HEALTH_EVERY: Duration = Duration::from_secs(60);
 
@@ -689,19 +685,13 @@ impl Boxes {
         Ok(())
     }
 
-    /// Has `pipeosd` keep when the others were last heard: as soon as one is
-    /// quiet, and else once in [`SEEN_EVERY`].
+    /// Tells `pipeosd` when the others were last heard, each time: it holds
+    /// that while these pages are started again, and says when it is written.
     fn keep_seen(&self) -> Result<(), String> {
         let (seen, read) = {
             let state = held(&self.state);
-            let due = |(id, peer): (&String, &Peer)| {
-                let ago = peer.heard.elapsed();
-                let at = now().saturating_sub(ago.as_secs());
-                let later = if ago < QUIET { SEEN_EVERY } else { QUIET.as_secs() };
-                let kept = state.seen.get(id);
-                kept.is_none_or(|kept| at > kept + later).then(|| (id.clone(), at))
-            };
-            let seen: BTreeMap<String, u64> = state.peers.iter().filter_map(due).collect();
+            let at = |(id, peer): (&String, &Peer)| (id.clone(), now().saturating_sub(peer.heard.elapsed().as_secs()));
+            let seen: BTreeMap<String, u64> = state.peers.iter().map(at).collect();
             (seen, state.seen_read)
         };
         if read && seen.is_empty() {
