@@ -301,6 +301,9 @@ fn serve(settings: Settings) -> io::Result<()> {
         let data = settings.data_volume.clone();
         thread::spawn(move || chip::look(&chip, &data));
     }
+    if let Some(state) = volume::state(run_dir(&settings)).filter(|state| state.is_shut()) {
+        thread::spawn(move || screen::keep_saying_shut(state));
+    }
     if let Some(watchdog) = &settings.watchdog {
         watchdog::hold_off(watchdog.clone(), settings.socket.clone());
     }

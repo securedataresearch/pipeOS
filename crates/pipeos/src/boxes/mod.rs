@@ -117,6 +117,8 @@ struct State {
     /// Nothing is said or answered before `pipeosd` was asked once.
     known: bool,
     claimed: bool,
+    /// Whether it is without its data volume (#439).
+    shut: bool,
     box_name: Option<String>,
     members: Members,
     authority: String,
@@ -215,6 +217,7 @@ impl Boxes {
             state: Mutex::new(State {
                 known: false,
                 claimed: false,
+                shut: false,
                 box_name: None,
                 members: Members::default(),
                 authority: String::new(),
@@ -677,9 +680,13 @@ impl Boxes {
         let Response::Name { name } = self.door.ask(&Request::Name {})? else {
             return Err(NOT_AN_ANSWER.into());
         };
+        let Response::Volume { state: volume, .. } = self.door.ask(&Request::Volume {})? else {
+            return Err(NOT_AN_ANSWER.into());
+        };
         self.change(&Request::Cluster {})?;
         let mut state = held(&self.state);
         state.claimed = !accounts.is_empty();
+        state.shut = volume.is_some_and(door::VolumeState::is_shut);
         state.box_name = name;
         state.known = true;
         Ok(())
@@ -750,6 +757,8 @@ impl Boxes {
         state.known.then(|| {
             if state.claimed || state.members.now().len() > 1 {
                 Word::Here
+            } else if state.shut {
+                Word::Shut
             } else {
                 Word::Waits {
                     has_name: state.has_name,

@@ -673,6 +673,7 @@ ask /volume/open --data-urlencode "code='"$(said "$t/e-there.log" code)"'" | gre
     && grep -aq '^data  *locked' "$t/e-moved.log" && grep -aq '^fail: the encrypted data volume opens' "$t/e-moved.log" \
     && grep -aq '^That is not the recovery code' "$t/e-moved.log" && grep -aq '^This box is locked' "$t/e-moved.log" \
     && grep -aq '^The box is open' "$t/e-moved.log" \
+    && grep -aq 'pipeos: this box is locked, and opens with its recovery code' "$t/e-moved.log" \
     && grep -aq '^data  *encrypted' "$t/e-there.log" && grep -aq '^pass' "$t/e-there.log" && grep -aq '^desk' "$t/e-there.log" \
     && grep -aq '^wages for May' "$t/e-there.log"; then r=ok; else r=no; show "$t/e-moved.log" "$t/e-there.log" "$t/e-back.log"; fi
 row "started in another machine the box says it is locked, opens with the recovery code and no other, and from then on by itself" "$r"

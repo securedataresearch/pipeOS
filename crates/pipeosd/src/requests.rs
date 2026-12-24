@@ -262,7 +262,10 @@ fn carried_out(request: &Request, settings: &Settings) -> Result<Response, Strin
         Request::RemoveJob { job } => saved(job, settings, |data| jobs::remove(data, job, &settings.working))?,
         Request::Certificates {} => {
             let made = mounted().and_then(|()| certificates::all(&state::State::at(&settings.state_dir)));
-            screen::say(made.as_ref().err().map(String::as_str));
+            // a box without its volume says something else there
+            if !volume::state(run_dir(settings)).is_some_and(door::VolumeState::is_shut) {
+                screen::say(made.as_ref().err().map(String::as_str));
+            }
             Response::Certificates { certificates: made? }
         }
         Request::Identity {}
@@ -279,6 +282,11 @@ fn carried_out(request: &Request, settings: &Settings) -> Result<Response, Strin
         | Request::Join { .. } => {
             // the dashboard asks for its keys first, and waits here too
             mounted().inspect_err(|why| screen::say(Some(why)))?;
+            if matches!(request, Request::Join { .. })
+                && volume::state(run_dir(settings)).is_some_and(door::VolumeState::is_shut)
+            {
+                return Err("that box is locked, or its security chip is off, and it would keep nothing".into());
+            }
             membership::answer(request, state::State::at(&settings.state_dir))?
         }
         Request::ShowDigits { digits } => {

@@ -77,6 +77,15 @@ pub enum VolumeState {
     NoChip,
 }
 
+impl VolumeState {
+    /// Whether the box is without its data volume, so that nothing it is
+    /// given would be kept: it waits for a person, and for nothing else.
+    #[must_use]
+    pub fn is_shut(self) -> bool {
+        matches!(self, Self::Locked | Self::NoChip)
+    }
+}
+
 /// A password or a recovery code on its way through the door. It is not shown
 /// where a request or an answer is printed for a log.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]

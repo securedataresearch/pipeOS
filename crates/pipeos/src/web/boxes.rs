@@ -28,7 +28,13 @@ impl Web {
             let members = self.boxes.members();
             now += &as_a_whole(&members, self.boxes.has_listened());
             let rows: String = members.iter().map(member).collect();
-            now += &group("Boxes", &rows, "Each keeps its own people, jobs and files.");
+            let hint = if members.iter().all(|one| one.up) {
+                "Each keeps its own people, jobs and files."
+            } else {
+                "If a box that does not answer has its stick in another machine now, that machine is locked until it is \
+                 given the box’s recovery code. Plug a screen into it: it says where to type the code."
+            };
+            now += &group("Boxes", &rows, hint);
             now += &self.count();
             if is_owner(who) {
                 now += &self.count_form();
