@@ -2,7 +2,9 @@ name: version-list
 
 # Signs the next version list and puts it on the branch `version-list`,
 # where boxes fetch it (docs/releases.md, #456). Run on the 1st of each
-# month, or by hand to put a release on the list or take one off.
+# month, for both lists, or by hand to put a release on one list or take one
+# off it: the ordinary list, or the lab's, which only the lab's boxes read
+# (#381).
 #
 # GitHub starts scheduled and by-hand workflows only from the default
 # branch, which is `next`: were that to change, this would stop.
@@ -11,6 +13,11 @@ on:
     - cron: "17 6 1 * *"
   workflow_dispatch:
     inputs:
+      list:
+        description: Which list
+        type: choice
+        options: [ordinary, lab]
+        default: ordinary
       add:
         description: A version to put on the list, such as 2027.03
         type: string
@@ -31,6 +38,7 @@ jobs:
   sign:
     runs-on: ubuntu-latest
     env:
+      LIST: ${{ inputs.list || 'both' }}
       ADD: ${{ inputs.add }}
       WITHDRAW: ${{ inputs.withdraw }}
     steps:
@@ -39,12 +47,13 @@ jobs:
           ref: next
           fetch-depth: 0
       - run: cargo build --locked --release -p release --bin pipeos-sign
-      - name: The list in use
+      - name: The lists in use
         run: |
           mkdir "$RUNNER_TEMP/list"
           if git rev-parse -q --verify origin/version-list; then
-            git show origin/version-list:version-list > "$RUNNER_TEMP/list/version-list"
-            git show origin/version-list:version-list.sig > "$RUNNER_TEMP/list/version-list.sig"
+            for file in $(git ls-tree --name-only origin/version-list); do
+              git show "origin/version-list:$file" > "$RUNNER_TEMP/list/$file"
+            done
           fi
       - name: The release to add
         if: inputs.add != ''
@@ -57,19 +66,22 @@ jobs:
           if [ -n "$ADD" ]; then set -- add "$ADD" "$RUNNER_TEMP/image/pipeos-$ADD.squashfs"
           elif [ -n "$WITHDRAW" ]; then set -- withdraw "$WITHDRAW"
           else set --; fi
-          scripts/next-version-list target/release/pipeos-sign "$RUNNER_TEMP/list" "$@"
+          next() { scripts/next-version-list target/release/pipeos-sign "$RUNNER_TEMP/list" "$@"; }
+          [ "$LIST" = lab ] || next "$@"
+          # each month the lab's too, once there is one
+          if [ "$LIST" = lab ] || { [ "$LIST" = both ] && [ -e "$RUNNER_TEMP/list/lab-version-list" ]; }; then LAB=yes next "$@"; fi
         env:
           PIPEOS_RELEASE_KEY_ED25519: ${{ secrets.PIPEOS_RELEASE_KEY_ED25519 }}
           PIPEOS_RELEASE_KEY_ML_DSA_87: ${{ secrets.PIPEOS_RELEASE_KEY_ML_DSA_87 }}
-      # the branch holds these two files and nothing else, and each list is a
-      # commit, so every list there has been can be seen
+      # the branch holds the lists with their signature files and nothing
+      # else, and each list is a commit, so every one there has been can be seen
       - name: Put it where boxes fetch it
         run: |
           git config user.name "pipeOS release"
           git config user.email "release@invalid"
           if git rev-parse -q --verify origin/version-list; then git checkout -q -B version-list origin/version-list
           else git checkout -q --orphan version-list; git rm -rfq .; fi
-          cp "$RUNNER_TEMP/list/version-list" "$RUNNER_TEMP/list/version-list.sig" .
-          git add version-list version-list.sig
+          cp "$RUNNER_TEMP"/list/* .
+          git add -A .
           git commit -q -m "version list signed $(date -u +%Y-%m-%d)"
           git push -q origin version-list

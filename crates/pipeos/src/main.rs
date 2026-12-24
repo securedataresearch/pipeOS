@@ -117,6 +117,9 @@ const USAGE: &str = "usage: pipeos [--socket PATH] COMMAND
   updates LIST
               take the version list in the file LIST, which must have its
               signature file, LIST.sig, beside it
+  lab-box on|off
+              read the lab's version list, with versions on it that are
+              still being tried, or the ordinary one again
   look [LIST] fetch the version list, or the one at the address LIST, and
               say whether there is a newer version
   look --daily

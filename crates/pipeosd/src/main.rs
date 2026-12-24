@@ -635,6 +635,7 @@ fn the_offer(settings: &Settings) -> Response {
     // not mounted is the health check's to say
     let _ = close_directories(settings);
     Response::Offer {
+        lab: offers::is_lab(&settings.state_dir),
         running: release::Version::built_as_text(),
         newer: offer.newer.map(|version| version.to_string()),
         size: offer.image.map(|(size, _)| size),

@@ -326,19 +326,29 @@ saved state and not in it (`crates/pipeosd/src/offers.rs`): going back to an
 earlier version does not take it back. `pipeos updates LIST` gives the box a
 list, and `pipeos updates` says whether there is a newer version.
 
+**Two lists** (#381; Sam, 2026-12-24). The ordinary one names the versions
+that passed the release test. The lab's also names those that are still being
+tried. A box reads the ordinary one unless somebody made it one of the lab's,
+with `pipeos lab-box on`; `off` makes it an ordinary one again. The lab's list
+is signed as what it is (`lab-version-list`), so an ordinary box refuses it
+even if it is put in the place of the other. Each list has a number of its
+own. That a box is the lab's is no part of a backup.
+
 **Where it is.** On the branch `version-list`, as the files `version-list` and
-`version-list.sig`. Each list is a commit, so every one there has been can be
+`version-list.sig`, and the lab's as `lab-version-list` and
+`lab-version-list.sig`. Each list is a commit, so every one there has been can be
 seen. A box fetches the two files once a day (`pipeos look --daily`, with the
 image's `curl`) and installs nothing.
 
 **Who publishes.** A release is tagged, and put on the list, when Sam says
 "ship it": one tag and one change of the list for each time it is said
 (2026-12-22). Every box that carries the release keys is offered what is on
-the list; a list of its own for the lab's boxes is not built.
+the list it reads.
 
 **How it is made.** `.github/workflows/version-list.yml` signs the next one
 with `scripts/next-version-list`: on the 1st of each month with the same
-versions, or by hand with one added or withdrawn. A release is not offered to
+versions, for both lists, or by hand with one added to a list or withdrawn
+from it. A release is not offered to
 any box until it is added. GitHub starts such workflows only from the default
 branch, which is `next`.
 
