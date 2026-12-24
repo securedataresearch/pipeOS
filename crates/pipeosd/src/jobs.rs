@@ -59,9 +59,6 @@ const LARGEST_BUILT_FILE: u64 = 1024 * 1024 * 1024;
 /// How many processes a job has at once.
 const MOST_PROCESSES: u32 = 512;
 
-/// How much of why a run did not work is kept: a job has a say in it.
-const WHY_SHOWN: usize = 120;
-
 /// The longest script: as JSON it must fit in a request.
 const LONGEST_SCRIPT: usize = 32 * 1024;
 
@@ -531,6 +528,9 @@ pub fn list(data: &Path, working: &Working) -> Result<Vec<Job>, String> {
             .filter_map(|(at, line)| run_of(line, zone.as_ref(), refusals(at)))
             .collect();
         let running = RUNNING.lock().unwrap_or_else(PoisonError::into_inner).contains(&folder);
+        let current = running
+            .then(|| current_run(last_started(&folder), working, &name, zone.as_ref(), now()))
+            .flatten();
         Job {
             name,
             when: plan.when,
@@ -538,6 +538,7 @@ pub fn list(data: &Path, working: &Working) -> Result<Vec<Job>, String> {
             trusted: plan.trusted,
             running,
             runs,
+            current,
             egress: plan.egress,
             kept: plan.kept,
             keys: plan.keys,
@@ -564,29 +565,77 @@ struct Kept {
 /// One line of a history.
 fn run_of(line: &str, zone: Option<&when::Zone>, refusals: usize) -> Option<JobRun> {
     let line: Kept = serde_json::from_str(line).ok()?;
-    let started = line.started;
-    let at = match zone {
-        Some(zone) => zone.says(started),
+    Some(JobRun {
+        at: at(line.started, zone),
+        seconds: line.seconds,
+        problem: in_plain_words(line.problem.as_deref(), line.code).map(Into::into),
+        network: shown(line.network, refusals),
+    })
+}
+
+/// The run going on, which is not in the history until it ends. None in the
+/// moment before its start is written down, when what is written is the start
+/// of the run before it.
+fn current_run(
+    started: Option<u64>,
+    working: &Working,
+    name: &str,
+    zone: Option<&when::Zone>,
+    now: u64,
+) -> Option<JobRun> {
+    let last = working.last_of_history(name, 1);
+    let ended = last.first().and_then(|line| serde_json::from_str::<Kept>(line).ok());
+    let started = started.filter(|started| ended.is_none_or(|ended| ended.started != *started))?;
+    Some(JobRun {
+        at: at(started, zone),
+        seconds: now.saturating_sub(started),
+        problem: None,
+        network: EgressSummary::default(),
+    })
+}
+
+/// A moment as clocks where the job's schedule is say it, or else in UTC.
+fn at(moment: u64, zone: Option<&when::Zone>) -> String {
+    match zone {
+        Some(zone) => zone.says(moment),
         None => {
             let (day, hour, minute) = (
-                release::list::Day::from_clock(started),
-                started / 3600 % 24,
-                started / 60 % 60,
+                release::list::Day::from_clock(moment),
+                moment / 3600 % 24,
+                moment / 60 % 60,
             );
             format!("{day} {hour:02}:{minute:02} UTC")
         }
+    }
+}
+
+/// Why a run did not work, for somebody in an office: no numbers a script
+/// ended with, and nothing the system said. What was written down stays in
+/// the history as it was.
+fn in_plain_words(problem: Option<&str>, code: Option<i32>) -> Option<&'static str> {
+    let Some(why) = problem else {
+        return match code {
+            Some(0) => None,
+            Some(_) => Some("the script reported that it failed"),
+            None => Some("it was stopped before it finished"),
+        };
     };
-    let problem = match (line.problem, line.code) {
-        (Some(why), _) => Some(why.chars().take(WHY_SHOWN).collect()),
-        (None, Some(0)) => None,
-        (None, Some(code)) => Some(format!("it ended with {code}")),
-        (None, None) => Some("it was stopped".into()),
-    };
-    Some(JobRun {
-        at,
-        seconds: line.seconds,
-        problem,
-        network: shown(line.network, refusals),
+    // what `run` and `results::gather` say
+    let of_results = why.starts_with("what it left ");
+    Some(if why.contains(" was stopped after ") {
+        "it took too long, so the box stopped it"
+    } else if why.starts_with("it left a file with a name") {
+        "it left a file with a name this box does not take"
+    } else if why.starts_with("it left something") {
+        "it left something that is not an ordinary file"
+    } else if why.starts_with("it left more than") || of_results && why.contains(": more than ") {
+        "it left more files, or larger ones, than the box takes"
+    } else if of_results && why.ends_with(" wait already") {
+        "too many of its results are waiting for approval"
+    } else if of_results {
+        "the box could not keep what it left"
+    } else {
+        "something went wrong on the box"
     })
 }
 
@@ -1083,8 +1132,46 @@ mod tests {
         let kept: Kept = serde_json::from_str(line).unwrap();
         assert_eq!(serde_json::to_string(&kept).unwrap(), line);
         let run = run_of(line, None, REFUSALS_SHOWN).unwrap();
-        assert_eq!((run.seconds, run.problem.as_deref()), (3, Some("it ended with 2")));
+        let why = "the script reported that it failed";
+        assert_eq!((run.seconds, run.problem.as_deref()), (3, Some(why)));
         assert!(run.at.ends_with("00:00 UTC"), "{}", run.at);
+    }
+
+    #[test]
+    fn why_a_run_did_not_work_is_said_without_numbers_or_the_systems_words() {
+        let timed_out = "the job report was stopped after 600 seconds";
+        let kept = "what it left cannot be kept: No space left on device (os error 28)";
+        let waiting = "what it left cannot be kept: 20 results of this job wait already";
+        for (problem, code, said) in [
+            (None, Some(0), None),
+            (None, Some(127), Some("the script reported that it failed")),
+            (None, None, Some("it was stopped before it finished")),
+            (Some(timed_out), None, Some("it took too long, so the box stopped it")),
+            (Some(kept), Some(0), Some("the box could not keep what it left")),
+            (
+                Some(waiting),
+                Some(0),
+                Some("too many of its results are waiting for approval"),
+            ),
+        ] {
+            assert_eq!(in_plain_words(problem, code), said, "{problem:?} {code:?}");
+        }
+    }
+
+    #[test]
+    fn a_run_going_on_is_shown_once_its_start_is_written_down() {
+        let dir = std::env::temp_dir().join(format!("pipeosd-current-{}", std::process::id()));
+        let working = Working::new(&dir.join("memory"), &dir.join("stick"));
+        fs::create_dir_all(dir.join("stick/history")).unwrap();
+        let current = |started| current_run(started, &working, "report", None, 190);
+        // a job that has never run, in its first moment and then
+        assert_eq!(current(None), None);
+        assert_eq!(current(Some(100)).map(|run| run.seconds), Some(90));
+        // what is written down is still the run before this one
+        let line = r#"{"code":0,"problem":null,"seconds":3,"started":100}"#;
+        working.add_to_history("report", line).unwrap();
+        assert_eq!(current(Some(100)), None);
+        fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
