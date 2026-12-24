@@ -1148,7 +1148,11 @@ mod tests {
         assert_eq!(waits_for(&all, None, &all), names(&[]));
         assert_eq!(
             waits_for(&all, None, &[]),
-            names(&["the Claude key or the Claude subscription key", "the GitHub key", "the pipe key"])
+            names(&[
+                "the Claude key or the Claude subscription key",
+                "the GitHub key",
+                "the pipe key"
+            ])
         );
         // either of Claude's two does, if the job is handed the one there is
         let subscription = names(&["CLAUDE_CODE_OAUTH_TOKEN", "GH_TOKEN", "PIPE_RELAY_TOKEN"]);
