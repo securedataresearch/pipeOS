@@ -142,6 +142,8 @@ impl Web {
             ("GET", "/results/file", Some(who)) => self.result_file(who, "published", asked),
             ("GET", "/results/waiting", Some(who)) => self.result_file(who, "held", asked),
             ("POST", "/results/approve" | "/results/reject", Some(who)) => self.decide(who, asked),
+            ("GET", "/results/old", Some(who)) => self.old_results(who, ""),
+            ("POST", "/results/clear", Some(who)) => self.clear_results(who, asked),
             ("GET", "/files", Some(who)) => self.files(who, ""),
             ("GET", "/files/one", Some(who)) => self.one_file(who, asked),
             ("POST", "/files/put", Some(who)) => self.put_file(who, asked),

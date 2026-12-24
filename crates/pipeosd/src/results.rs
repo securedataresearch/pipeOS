@@ -162,6 +162,37 @@ pub fn decide(data: &Path, job: &str, run: u64, approve: bool, by: &str, now: u6
     act().map_err(|e| format!("it could not be {}: {e}", if approve { "approved" } else { "rejected" }))
 }
 
+/// Erases what `job` published from runs that started before `before`, after
+/// writing down who said so. It looks among the published alone: what waits
+/// for approval is never touched. Nothing calls this by itself.
+pub fn clear(data: &Path, job: &str, before: u64, by: &str, now: u64) -> Result<(), String> {
+    let _one = ONE.lock().unwrap_or_else(PoisonError::into_inner);
+    let results = folder(data);
+    let of_job = results.join("published").join(job);
+    let failed = |e: io::Error| format!("the old results could not be cleared: {e}");
+    let mut old = Vec::new();
+    match fs::read_dir(&of_job) {
+        Ok(entries) => {
+            for entry in entries {
+                let name = entry.map_err(failed)?.file_name();
+                let run = name.to_str().and_then(|name| name.parse::<u64>().ok());
+                old.extend(run.filter(|run| *run < before));
+            }
+        }
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+        Err(e) => return Err(failed(e)),
+    }
+    if old.is_empty() {
+        return Err("there is nothing that old to clear".into());
+    }
+    write_down(&results, job, None, Decided::Cleared, by, now)?;
+    for run in old {
+        let _ = fs::remove_file(results.join("meta").join(job).join(format!("{run}.json")));
+        remove(&of_job.join(run.to_string())).map_err(failed)?;
+    }
+    File::open(&of_job).and_then(|dir| dir.sync_all()).map_err(failed)
+}
+
 /// Writes down that somebody trusted a job, or no longer does.
 pub fn trusted(data: &Path, job: &str, trusted: bool, by: &str, now: u64) -> Result<(), String> {
     let _one = ONE.lock().unwrap_or_else(PoisonError::into_inner);

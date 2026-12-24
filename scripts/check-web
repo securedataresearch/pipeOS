@@ -172,6 +172,68 @@ d=$(get cal /); grep -q '<b>Holiday list</b><small>No (Sam, ' "$t/page" || d=unt
 [ "$a$b$c$d" = 403303200200 ] && r=ok || { r=no; echo "$a $b $c $d"; }
 row "The person who asked is told the outcome." "$r"
 
+# ---- what is left of review (#389). The job and what it left are put there
+# by hand, as pipeosd keeps them: scripts/check-jobs runs jobs
+mkdir -p "$t/data/jobs/report"
+echo '#!/bin/sh' > "$t/data/jobs/report/run"
+left() { mkdir -p "$t/data/results/$1/report/$2"; echo "made $2" > "$t/data/results/$1/report/$2/total.txt"; }
+now=$(date +%s)
+month_old=$((now - 60 * 86400)) year_old=$((now - 800 * 86400))
+waits=$((year_old - 1)) refused=$((year_old - 2))
+left held "$waits"; left held "$refused"
+a=$(get ben /results); grep -q 'waits for approval' "$t/page" || a=unseen
+b=$(get ben "/results/waiting?job=report&run=$waits&name=total.txt"); grep -qx "made $waits" "$t/page" || b=other
+c=$(post ben /results/reject -d "job=report&run=$refused")
+[ ! -e "$t/data/results/held/report/$refused" ] || c=kept
+left held "$now"
+d=$(post ben /results/approve -d "job=report&run=$now")
+[ -e "$t/data/results/published/report/$now/total.txt" ] || d=unpublished
+e=$(post ben /requests/ask -d 'name=Totals&words=Add+them+up')
+# every change the table has for more than anyone: what a Reviewer may make is
+# the three things, the office's files (decided in #521), and their own
+# password and session. Each other one is refused
+may=$(awk '$1 == "POST" && ($3 == "viewer" || $3 == "reviewer") { print $2 }' "$t/table" | LC_ALL=C sort | tr '\n' ' ')
+[ "$may" = '/files/back /files/delete /files/put /me/password /requests/ask /results/approve /results/reject /sign-out ' ] || e="$e, may $may"
+for path in $(awk '$1 == "POST" && $3 == "owner" { print $2 }' "$t/table"); do
+    got=$(post ben "$path" -d 'job=report&trusted=yes')
+    [ "$got" = 403 ] || e="$e, $path: $got"
+done
+[ "$a$b$c$d$e" = 200200303303303 ] && [ ! -e "$t/data/jobs/report/plan" ] && r=ok || { r=no; echo "$a $b $c $d $e"; }
+row "A Reviewer can view results, approve or reject them and request jobs, and can change nothing else." "$r"
+
+a=$(post sam /jobs/trust -d 'job=report&trusted=yes')
+b=$(post sam /jobs/trust -d 'job=report&trusted=no')
+c=$(get sam '/jobs/one?job=report')
+grep -q '<b>Trusted by Sam</b><small>[^<]* UTC</small>' "$t/page" \
+    && grep -q '<b>Trust withdrawn by Sam</b><small>[^<]* UTC</small>' "$t/page" || c=unsaid
+[ "$a$b$c" = 303303200 ] && r=ok || { r=no; echo "$a $b $c"; cat "$t/data/results/decisions"; }
+row "Marking a job trusted, and withdrawing that, is recorded with who and when." "$r"
+
+# three published: of just now, of two months ago and of two years ago; and
+# one older than all of them that still waits
+left published "$month_old"; left published "$year_old"
+a=$(get sam /results/old)
+for said in 'gone for good' '<b>Older than a month</b><small>2 results<' '<b>Older than a year</b><small>1 result<' \
+    '<b>All of them</b><small>3 results<'; do
+    grep -q "$said" "$t/page" || a="$a, no $said"
+done
+# the times the three buttons send, as the page has them
+set -- $(grep -o 'name="before" value="[0-9]*"' "$t/page" | grep -o '[0-9][0-9]*')
+of() { ls "$t/data/results/$1/report" | tr '\n' ' '; }
+b=$(post ben /results/clear -d "job=report&before=${3:-0}")
+c=$(post sam /results/clear -d "job=report&before=${2:-0}")
+[ "$(of published)" = "$month_old $now " ] || c="$c, left $(of published)"
+d=$(post sam /results/clear -d "job=report&before=${1:-0}")
+[ "$(of published)" = "$now " ] || d="$d, left $(of published)"
+# "all", on the page as it is now
+get sam /results/old >/dev/null
+set -- $(grep -o 'name="before" value="[0-9]*"' "$t/page" | grep -o '[0-9][0-9]*')
+e=$(post sam /results/clear -d "job=report&before=${1:-0}")
+[ "$(of published)" = "" ] && [ "$(of held)" = "$waits " ] || e="$e, left $(of published)/ $(of held)"
+[ "$a$b$c$d$e" = 200403303303303 ] && r=ok || { r=no; echo "$a $b $c $d $e"; }
+row "Published results that are old are cleared, or an Owner clears them." "$r"
+rm -r "$t/data/jobs/report" "$t/data/results/held/report" "$t/data/results/published/report"
+
 # ---- accounts
 post sam /users/role -d 'name=Ben&role=viewer' >/dev/null
 [ "$(get ben /)" = 303 ] && [ "$(get ada /)" = 200 ] && post sam /users/remove -d 'name=Ada' >/dev/null \
