@@ -50,7 +50,7 @@ programs="Cargo.toml Cargo.lock crates/ vendor/ rust-toolchain.toml rustfmt.toml
 # what the system image is built from. Not crates/: a check of the image
 # builds the programs for itself, and a change to them alone is seen by the
 # checks of the programs (CLAUDE.md)
-image="Cargo.toml Cargo.lock vendor/ rust-toolchain.toml .cargo/ image/ scripts/build-trial scripts/build-release scripts/assemble-image scripts/make-boot-partition scripts/fetch-packages scripts/c-compiler scripts/as-root scripts/make-stick scripts/sign-release .gitignore LICENSE NOTICE"
+image="Cargo.toml Cargo.lock vendor/ rust-toolchain.toml .cargo/ image/ scripts/build-trial scripts/release-steps scripts/build-release scripts/assemble-image scripts/make-boot-partition scripts/fetch-packages scripts/c-compiler scripts/as-root scripts/make-stick scripts/sign-release .gitignore LICENSE NOTICE"
 
 # inputs_of CHECK: what its inputs line says, with the lists written out
 inputs_of() {

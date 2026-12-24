@@ -87,6 +87,10 @@ belongs to the whole repository, not to a branch.
   run on `next` is put right before anything else is merged.
 - A branch that passed and is then rebased onto `next`, or merged with it,
   without a conflict needs no second run here.
+- **Before a release's tag: `scripts/rehearse-release VERSION`.** It runs
+  every step GitHub's release workflow runs (`scripts/release-steps`), here,
+  with the trial's keys, and publishes nothing. A few minutes; no part of
+  `scripts/ci.sh`.
 - `scripts/check-image` builds the real system image and `scripts/check-start`
   starts it in a virtual machine; a run of `scripts/ci.sh` builds it once
   for both. They need `newuidmap` (Debian package `uidmap`) or root,

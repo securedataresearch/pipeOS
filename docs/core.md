@@ -594,8 +594,9 @@ Sam, by answering questions.
 9. **Pilots wait for the whole single-box milestone** (#159), not for a
    smaller first version. Sam makes the sticks and brings them, there and to
    today's boxes (#384).
-10. **Packages and sources are kept for every release** (#501;
-    `docs/releases.md`).
+10. **Neither the packages nor their sources are kept with a release**
+    (2026-12-24; `docs/releases.md`): the sources are the ones Alpine
+    offers.
 
 ## 9. Cryptography: post-quantum from the first release
 
