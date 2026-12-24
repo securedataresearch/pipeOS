@@ -248,9 +248,47 @@ impl Web {
         } else {
             String::new()
         } + &assistant
+            + &self.writing_leaves(stop)?
             + &tools
             + &of_jobs;
         Ok((leaves, !reaching.is_empty()))
+    }
+}
+
+impl Web {
+    /// What writing a job sends to Claude (#387). With the files' names, for
+    /// an Owner, of the one there is. Nothing with the assistant off.
+    fn writing_leaves(&self, owner: bool) -> Result<String, String> {
+        let (true, draft) = self.the_draft()? else {
+            return Ok(String::new());
+        };
+        let mut rows = row(
+            &icon("world", ""),
+            "api.anthropic.com",
+            "When an Owner asks the assistant to write a job: what they typed, the names of the box's programs and \
+             the office's files they ticked.",
+            "",
+        );
+        if let Some(draft) = draft.filter(|_| owner) {
+            let when = if draft.sent {
+                "were sent"
+            } else {
+                "are sent when an Owner presses Send"
+            };
+            let what = if draft.files.is_empty() {
+                "what was typed, and no file".to_string()
+            } else {
+                format!("what was typed, and {}", draft.files.join(", "))
+            };
+            let second = format!("These {when}: {what}");
+            rows += &row(&icon("file", ""), &draft.name, &second, "");
+        }
+        Ok(group(
+            "Writing a job",
+            &rows,
+            "No password or key, no other job and no accounts are sent. The job that is added does not use the \
+             assistant.",
+        ))
     }
 }
 

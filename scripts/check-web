@@ -606,6 +606,24 @@ post sam /cluster/count/stop >/dev/null
 for path in / /users /secrets /leaving /files /updates /updates/back-everywhere /cluster/now; do get sam "$path" >/dev/null; done
 post sam /cluster/remove -d "id=$taken_out" >/dev/null
 get sam /cluster/removed >/dev/null
+# the pages of a job asked for in words (#387), which a box with the assistant
+# off has not: what pipeosd keeps of one is put there by hand, first as the
+# assistant answered it with a script that failed, then with no answer, and
+# then not sent yet. scripts/check-resident asks for one
+mkdir -p "$t/data/assistant" "$t/data/jobs/assistant-writes"
+echo 1.0 > "$t/data/assistant/current" && : > "$t/data/assistant/claude-1.0"
+echo '{"role":"writer"}' > "$t/data/jobs/assistant-writes/plan"
+asked_for() { # asked_for SENT DONE SCRIPT TRIED
+    echo "{\"id\":1,\"name\":\"total\",\"task\":\"Add up.\",\"wanted\":\"A total.\",\"files\":[\"May hours.csv\"],\"sites\":[\"a.example\"],\"sent\":$1,\"done\":$2,\"working\":false,\"note\":\"It adds.\",\"script\":\"$3\",\"problem\":null,\"tried\":$4,\"asked\":[\"b.example\"]}" \
+        > "$t/data/jobs/assistant-writes/draft"
+}
+asked_for true true '#!/bin/sh' '{"problem":"it ended with 1","printed":"one","run":null,"refused":["c.example"]}'
+for path in /jobs /jobs/write /jobs/draft /jobs/draft/now /jobs/draft/file /leaving; do get sam "$path" >/dev/null; done
+for sent in 'true true' 'false false'; do
+    # shellcheck disable=SC2086  # two words
+    asked_for $sent '' null
+    get sam /jobs/draft >/dev/null
+done
 # whatever in the table was not shown yet is asked for now; what is a file is
 # no page
 "$bin/pipeos" pages > "$t/table"

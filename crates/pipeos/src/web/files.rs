@@ -113,6 +113,12 @@ impl Web {
         Ok((data.join("files"), data.join("bin")))
     }
 
+    /// The names of the office's files.
+    pub(super) fn office_files(&self) -> Result<Vec<String>, String> {
+        let (files, _) = self.places()?;
+        Ok(kept(&files, false).into_iter().map(|one| one.name).collect())
+    }
+
     pub(super) fn files(&self, who: &Account, why: &str) -> Result<Answer, String> {
         let mut body = problem(why, Warning::FileRefused);
         if who.role != Role::Viewer {
