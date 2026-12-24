@@ -277,14 +277,21 @@ a=$(get 1 /updates/everywhere -X POST)
 within 60 [ -e "$t/fetching" ] || r=no
 switch_off "$second"
 within 40 page_has 1 / 'is not answering' 1 || r=no
-# long enough for the box that was pressed on to have looked at it, away
-sleep 6
+# long enough for the box that was pressed on to have looked at it, away: it
+# looks every 5 seconds, and up to 2 more go on trying to reach it
+sleep 10
 switch_on "$second"
-went_back() { get 1 /updates >/dev/null; grep -q 'role="alert">box-2: it tried 2099.01 and is back on [^<]*The boxes after it were left as they are' "$t/page"; }
+# an alert is said once, so what each look was told is kept for a failure; the
+# page writes its first letter large
+went_back() {
+    get 1 /updates >/dev/null
+    sed -n 's/.*role="alert">\([^<]*\).*/\1/p' "$t/page" >> "$t/told"
+    grep -q 'role="alert">Box-2: it tried 2099.01 and is back on [^<]*The boxes after it were left as they are' "$t/page"
+}
 within 60 went_back || r=no
 for number in $third $fourth; do get "$number" /updates >/dev/null; ! grep -q 'role="alert">[^<]*could not be fetched' "$t/page" || r=no; done
 [ "$a" = 303 ] && [ ! -e "$t/restarts" ] || r=no
-[ "$r" = ok ] || { echo "$a"; get 1 /updates >/dev/null; sed 's/<[^>]*>/ /g' "$t/page" | tr -s ' \n' ' ' | cut -c1-900; }
+[ "$r" = ok ] || { echo "$a"; cat "$t/told"; get 1 /updates >/dev/null; sed 's/<[^>]*>/ /g' "$t/page" | tr -s ' \n' ' ' | cut -c1-900; }
 row "if a box returns to its previous version by itself, the remaining boxes are not updated, and the Owner is told why" "$r"
 sign_in "$second"
 

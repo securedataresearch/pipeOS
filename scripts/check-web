@@ -285,7 +285,7 @@ mkdir -p "$t/data/system"
 echo '[{"version":"2027.05","kept":false,"reason":"a check that did not pass"}]' > "$t/data/system/tried"
 a=$(get sam /updates)
 [ "$a" = 200 ] && grep -q 'Back on 2027.03' "$t/page" && grep -q '2027.05 was tried and did not stay: a check that did not pass' "$t/page" \
-    && grep -q '<b>2027.05</b><small>a check that did not pass</small><span class="bad">Rejected</span>' "$t/page" \
+    && grep -q '<b>2027.05</b><small>a check that did not pass</small></span><span class="bad">Rejected</span>' "$t/page" \
     && r=ok || { r=no; echo "$a"; sed 's/<[^>]*>/ /g' "$t/page" | tr -s ' \n' ' ' | cut -c1-600; }
 row "the dashboard shows which version was tried, why it was rejected, and that the box is on the previous one" "$r"
 rm "$t/data/system/tried"
