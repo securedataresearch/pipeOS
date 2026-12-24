@@ -155,6 +155,7 @@ topics! {
         ],
         after: &[
             "Leave the drive plugged in. The box then backs up every day by itself.",
+            "To have it done at night, set the time and time zone on the Backup page and press Save.",
             "To open a backup you need the recovery code. Keep it on paper.",
             "If the page asks for a new recovery code first, make one under Users.",
         ],
@@ -455,6 +456,7 @@ warnings! {
     NeverBackedUp: "This box has never been backed up" => Backup,
     BackupFailed: "The last backup did not work" => Backup,
     BackupRefused: "A backup could not be made" => Backup,
+    BackupTimeRefused: "The time of the backup was not saved" => Backup,
     SiteRefused: "A job was stopped from reaching a site" => JobFailed,
     KeyMissing: "A job waits for a key" => Keys,
     KeyRefused: "A key or a program could not be set" => Keys,

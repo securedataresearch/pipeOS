@@ -520,11 +520,12 @@ fn keep_backup_key(settings: &Settings, code: &door::Secret) {
 }
 
 /// What a backup holds of this box.
-const BACKED_UP: [&str; 4] = [
+const BACKED_UP: [&str; 5] = [
     state::NAME.name,
     state::ACCOUNTS.name,
     state::CERTIFICATES.name,
     state::CLUSTER.name,
+    state::BACKUP_TIME.name,
 ];
 
 /// Opens a drive that [`installer::sticks`] offers now.
@@ -562,22 +563,18 @@ fn back_up(drive: &str, settings: &Settings) -> Result<(), String> {
     Ok(())
 }
 
-/// The box backs itself up (#243): a day after the last backup, to the
-/// drive that holds its backups, which it knows by its own mark on it. It
-/// begins once an Owner has made the first by hand, which is what chooses
-/// the drive. A backup that is due with no such drive plugged in has
-/// failed, and one that failed is tried again every hour of that day.
+/// The box backs itself up (#243): a day after the last backup, or each day
+/// at the time an Owner chose, to the drive that holds its backups, which it
+/// knows by its own mark on it. It begins once an Owner has made the first by
+/// hand, which is what chooses the drive. A backup that is due with no such
+/// drive plugged in has failed, and one that failed is tried again every hour.
 fn back_up_when_due(settings: &Settings) {
     let Some(last) = backup::last(&settings.data_volume) else {
         return;
     };
-    let wait = if last.problem.is_some() {
-        settings.back_up_every / 24
-    } else {
-        settings.back_up_every
-    };
+    let chosen = backup::chosen(&state::State::at(&settings.state_dir));
     let now = clock::now();
-    if now < last.at.saturating_add(wait.as_secs()) {
+    if !backup::is_due(&last, chosen.as_ref(), settings.back_up_every, now) {
         return;
     }
     let drives = updating::own_stick(settings).and_then(|own| installer::sticks(&own, &settings.mounts));
@@ -636,10 +633,16 @@ fn bring_back(drive: &str, code: &str, settings: &Settings) -> Result<String, St
         .map(|part| membership::of_backup(part))
         .transpose()?;
     // in a cluster, the certificates are the cluster's and stay
+    // the time of the backup is the office's choice, and comes with it
     let restored: &[&str] = if in_one {
-        &[state::ACCOUNTS.name]
+        &[state::ACCOUNTS.name, state::BACKUP_TIME.name]
     } else {
-        &[state::NAME.name, state::ACCOUNTS.name, state::CERTIFICATES.name]
+        &[
+            state::NAME.name,
+            state::ACCOUNTS.name,
+            state::CERTIFICATES.name,
+            state::BACKUP_TIME.name,
+        ]
     };
     let places = backup::Places {
         state: &settings.state_dir,
@@ -669,7 +672,7 @@ fn bring_back(drive: &str, code: &str, settings: &Settings) -> Result<String, St
         head.name, head.at
     );
     close_directories(settings)?;
-    // it goes on backing itself up, a day after the backup it came from
+    // it goes on backing itself up, counted from the backup it came from
     backup::note(&settings.data_volume, head.at, &Ok(()));
     Ok(head.name)
 }

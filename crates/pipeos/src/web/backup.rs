@@ -3,15 +3,15 @@
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use door::{Account, BackupRun, BlankStick, Request, Response, Secret};
+use door::{Account, BackupRun, BlankStick, Request, Response, Secret, When};
 
 use super::Web;
 use super::boxes::TRUST_AGAIN;
 use super::help::Warning;
-use super::html::{alone, esc, group, icon, page_link, problem, row, warning_row};
+use super::html::{alone, esc, field, group, icon, page_link, problem, row, warning_row};
 use super::http::{Answer, Asked};
 use super::jobs::size;
-use super::pages::{code_field, form, hero, moment};
+use super::pages::{code_field, form, hero, moment, small_form};
 use crate::asks::NOT_AN_ANSWER;
 
 /// What a drive is called for people.
@@ -28,6 +28,44 @@ const NO_DRIVE: &str = "Plug in a USB drive of 8 GB or more, and open this page 
 
 const TITLE: &str = "Bring a box back";
 
+/// What the page shows about backups.
+pub(super) struct Backups {
+    ready: bool,
+    pub(super) last: Option<BackupRun>,
+    drives: Vec<BlankStick>,
+    time: Option<When>,
+}
+
+/// The one time of day, and where it is. Until one is chosen the page puts
+/// this device's own time zone in.
+fn time_form(chosen: Option<&When>) -> String {
+    let time = chosen.map_or("02:00".into(), |when| format!("{:02}:{:02}", when.hour, when.minute));
+    let zone = chosen.map_or("UTC", |when| &when.zone);
+    let fields = field("Time", "time", "time", &time, "")
+        + &field(
+            "Time zone",
+            "zone",
+            "text",
+            zone,
+            r#"spellcheck="false" maxlength="64""#,
+        );
+    let hint = if chosen.is_some() {
+        "The box backs up every day at this time. If it is switched off then, it does so when it is on again."
+    } else {
+        "No time is chosen yet: the box backs up a day after the last backup."
+    };
+    let form = small_form(
+        "/backup/time",
+        &group("Time of the daily backup", &fields, hint),
+        "Save",
+    );
+    if chosen.is_some() {
+        form
+    } else {
+        form.replacen("<form ", "<form data-zone ", 1)
+    }
+}
+
 /// What a backup says of the box it is of.
 struct Backed {
     name: String,
@@ -38,15 +76,35 @@ struct Backed {
 
 impl Web {
     /// What `pipeosd` says about backups.
-    pub(super) fn backups(&self) -> Result<(bool, Option<BackupRun>, Vec<BlankStick>), String> {
+    pub(super) fn backups(&self) -> Result<Backups, String> {
         match self.ask(&Request::Backup {})? {
-            Response::Backup { ready, last, drives } => Ok((ready, last, drives)),
+            Response::Backup {
+                ready,
+                last,
+                drives,
+                time,
+            } => Ok(Backups {
+                ready,
+                last,
+                drives,
+                time,
+            }),
             _ => Err(NOT_AN_ANSWER.into()),
         }
     }
 
     pub(super) fn backup(&self, who: &Account, why: &str) -> Result<Answer, String> {
-        let (ready, last, drives) = self.backups()?;
+        self.backup_after(who, &problem(why, Warning::BackupRefused))
+    }
+
+    /// The page, under `above`.
+    fn backup_after(&self, who: &Account, above: &str) -> Result<Answer, String> {
+        let Backups {
+            ready,
+            last,
+            drives,
+            time,
+        } = self.backups()?;
         let how = match &last {
             None => warning_row(
                 &icon("no", "bad"),
@@ -76,7 +134,7 @@ impl Web {
                 )
             }
         };
-        let mut body = problem(why, Warning::BackupRefused) + &group("", &how, "");
+        let mut body = above.to_string() + &group("", &how, "");
         if ready {
             let mut rows: String = drives
                 .iter()
@@ -96,6 +154,7 @@ impl Web {
                 &rows,
                 "The drive is used for backups only and keeps the last two. Leave it plugged in: after the first backup the box makes one every day by itself. A new box is brought back from it with the recovery code.",
             );
+            body += &time_form(time.as_ref());
         } else {
             body += &group(
                 "Before the first backup",
@@ -114,9 +173,24 @@ impl Web {
         }
     }
 
+    pub(super) fn set_backup_time(&self, who: &Account, asked: &Asked) -> Result<Answer, String> {
+        let saved = match door::job_time(asked.typed("time")) {
+            Some((hour, minute)) => self.ask(&Request::SetBackupTime {
+                hour,
+                minute,
+                zone: asked.typed("zone").trim().into(),
+            }),
+            None => Err("that is not a time of day".into()),
+        };
+        match saved {
+            Ok(_) => Ok(Answer::go_to("/backup")),
+            Err(why) => self.backup_after(who, &problem(&why, Warning::BackupTimeRefused)),
+        }
+    }
+
     /// For a box nobody has claimed: instead of setting it up.
     pub(super) fn setup_back(&self, why: &str) -> Answer {
-        let drives = self.backups().map(|found| found.2).unwrap_or_default();
+        let drives = self.backups().map(|found| found.drives).unwrap_or_default();
         let mut rows: String = drives
             .iter()
             .enumerate()
