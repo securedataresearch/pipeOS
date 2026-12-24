@@ -9,7 +9,7 @@ use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 
 pub use door::ListedJob as Task;
-use door::{Job, Request, Response};
+use door::{Account, Job, Person, Request, Response, Role};
 use serde::{Deserialize, Serialize};
 
 use crate::asks::{Asks, NOT_AN_ANSWER};
@@ -25,6 +25,33 @@ pub struct Work {
     pub waiting: Vec<Review>,
     /// What went wrong, a sentence each.
     pub notices: Vec<String>,
+}
+
+impl Work {
+    /// What of it somebody with this role on the box sees: notices anyone,
+    /// what waits a Reviewer or an Owner, and jobs an Owner.
+    pub fn for_role(mut self, role: Role) -> Self {
+        if role == Role::Viewer {
+            self.waiting.clear();
+        }
+        if role != Role::Owner {
+            self.jobs.clear();
+        }
+        self
+    }
+}
+
+/// Who has this account, of the box with the id `here`.
+pub fn person(account: &Account, here: &str) -> Person {
+    Person {
+        name: account.name.clone(),
+        made_on: account.from.clone().unwrap_or_else(|| here.into()),
+    }
+}
+
+/// Whether two are one person. A name is one however it is typed.
+pub fn same_person(one: &Person, other: &Person) -> bool {
+    one.made_on == other.made_on && one.name.to_lowercase() == other.name.to_lowercase()
 }
 
 /// A result that waits for somebody to approve it.
@@ -157,6 +184,21 @@ pub fn room(folder: &Path) -> Option<(u64, u64)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_person_is_a_name_and_the_box_the_account_was_made_on() {
+        let account = |name: &str, from: Option<&str>| Account {
+            name: name.into(),
+            role: Role::Viewer,
+            change: 1,
+            from: from.map(Into::into),
+            copied_to: Vec::new(),
+        };
+        let made = person(&account("Sam", None), "desk");
+        assert!(same_person(&made, &person(&account("sam", Some("desk")), "back")));
+        assert!(!same_person(&made, &person(&account("Sam", None), "back")));
+        assert!(!same_person(&made, &person(&account("Ben", Some("desk")), "back")));
+    }
 
     #[test]
     fn a_disk_is_nearly_full_below_a_twentieth() {

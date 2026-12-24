@@ -3,7 +3,8 @@
 Status: **draft for review** (issue #400, with #428, #430, #359). Built so
 far: sections 3, 4 and 7, the one click of section 5, and from section 6 the
 member list, the version, the health verdict, the count, and the jobs,
-waiting reviews, notices and file names. The rules are in
+waiting reviews, notices and file names, each as much as a person's role
+allows. The rules are in
 `crates/cluster`, the keys and the list are kept by `pipeosd`
 (`membership.rs`), and what goes over the network is in
 `crates/pipeos/src/boxes`. `scripts/check-cluster` runs four boxes.
@@ -132,7 +133,9 @@ out only that it was. The last three are for a box that waits.
 | `here` | that box's member list, version, last health verdict and whether it has the name |
 | `authority` | the authority for `pipeos.local`, which every member holds |
 | `work` | names and times of its jobs, what waits for review, its notices |
-| `files` | names and sizes of its files |
+| `work-for` | the same, as much as the named person's role there lets them see |
+| `files-for` | names and sizes of its files, if the named person's role there opens them |
+| `owners` | who its Owners are, by name and the box each account was made on |
 | `count` | a piece of numbers sieved for primes |
 | `take-account` | an account an Owner copies there |
 | `drop-account` | the same account taken away again |
@@ -146,8 +149,9 @@ What is read, and only this:
 - its health verdict, version and whether an update is under way;
 - for the cluster page (#429): its jobs and next runs, what is waiting for
   review, its notices;
-- for the file index (#220): the names and sizes of its files, never their
-  contents;
+- for the Files page (#429, #220): the names and sizes of its files, never
+  their contents;
+- who its Owners are, to say who may be told of its jobs while it is down;
 - the member list;
 - to sieve a piece of numbers for primes (#549): the one thing a box does
   for another. It is built in, has a largest size, runs without root after
@@ -159,16 +163,38 @@ The names are all that crosses: of a job its name and next run, of a result
 that waits its job and when it ran, of a notice one sentence without the
 reason, and of a file its name and size. When a box was last heard is kept
 by `pipeosd`, so that it can still be said after a restart. So are the jobs
-it last said it has: each box that is up is asked for them once a minute,
-with the same question the page asks, and while it is down the cluster page
-lists them for an Owner, with when they were said (#433).
+it last said it has, and who its Owners were: each box that is up is asked
+for both once a minute, and while it is down the cluster page lists the jobs
+for somebody who was an Owner there, with when they were said (#433).
 
-What a person sees of this on the cluster page is limited by that person's
-role on the box the data came from. Built so far: it is limited by their
-role on the box whose page they are on; what they may see on the other box is
-not asked yet (#429). Doing anything on another box (approving
-a result, running a job, changing a setting) happens on that box's own
-dashboard, signed in there.
+What a person sees of this is limited by that person's role on the box the
+data came from (#429). The box that asks says for whom: the person's name,
+and the id of the box their account was made on, which a copied account has
+in common on every box (section 8). The box that is asked looks for that
+account among its own and answers with what its role there lets them see:
+notices to anyone, what waits for review to a Reviewer or an Owner, jobs to
+an Owner, and file names to a Reviewer or an Owner, as its own pages do.
+Somebody with no account there is told only that, and the box is shown as
+present, with no contents. Two accounts that were made apart with one name
+are two people.
+
+**The box that asks is believed about who is signed in on it.** It proves
+which member it is, and nothing about the person: no password and no session
+crosses. So a member that somebody got hold of could name any person, and
+read what the most trusted of them may see: names, sizes and times, never
+contents, and it could change nothing. That is what a member could read
+before, and it is why a box that was lost or taken is removed (section 5).
+
+The cluster page shows this for every box. The Files page on the box that
+holds `pipeos.local` also lists the other boxes' files, by box, each with a
+link to the box that has it. Doing anything on another box (approving a
+result, running a job, changing a setting, opening a file) happens on that
+box's own dashboard, signed in there.
+
+A box on the version before this one does not know `work-for`, `files-for`
+or `owners`: it is shown as present, with no contents, and its jobs are not
+listed while it is down. It asks `work` as it did, which names nobody, and is
+answered in full; its own pages limit that by the person's role on it.
 
 The exceptions, each started by an Owner and recorded on both boxes: copying
 an account (#430), sharing a secret, keeping a backup on another box (#433),

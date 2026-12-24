@@ -202,6 +202,39 @@ within 20 listed || r=no
 [ "$r" = ok ] || { cat "$t/jobs-made"; sed 's/<[^>]*>/ /g' "$t/page" | tr -s ' \n' ' ' | cut -c1-1500; }
 row "jobs, waiting reviews and notices from every box appear in one list, each marked with its box" "$r"
 
+# what each box shows goes by the person's role there (#429). Ben has an
+# account on the first box alone, then on every box as an Owner, and on the
+# first box only as a Viewer
+cp "$t/jar1" "$t/jar-sam"
+ben() { rm -f "$t/jar1"; get 1 /sign-in -X POST -d 'name=Ben&password=seven+other+words+here' >/dev/null; get 1 /cluster >/dev/null; }
+sam() { cp "$t/jar-sam" "$t/jar1"; }
+get 1 /users/add -X POST -d 'name=Ben&password=seven+other+words+here&role=owner' >/dev/null
+ben
+r=ok
+grep -q '<b>mine</b><small>On desk</small>' "$t/page" && ! grep -q '<b>tidy</b>\|report waits\|The job broken' "$t/page" \
+    && grep -q 'Nothing is shown of the boxes you have no account on: [^<]*box-3' "$t/page" \
+    && grep -q '<b>box-3</b><small>' "$t/page" || { r=no; sed 's/<[^>]*>/ /g' "$t/page" | tr -s ' \n' ' ' | cut -c1-1500; }
+sam
+get 1 /users/copy -X POST -d name=Ben >/dev/null
+get 1 /users/role -X POST -d name=Ben -d role=viewer >/dev/null
+ben
+grep -q '<b>tidy</b><small>On box-3</small>' "$t/page" && grep -q 'report waits for approval' "$t/page" \
+    && ! grep -q '<b>mine</b>' "$t/page" || { r=no; sed 's/<[^>]*>/ /g' "$t/page" | tr -s ' \n' ' ' | cut -c1-1500; }
+sam
+get 1 /users/uncopy -X POST -d name=Ben >/dev/null
+get 1 /users/remove -X POST -d name=Ben >/dev/null
+row "a person sees on this page only what their role on each box allows; a box they have no account on shows as present, with no contents" "$r"
+
+# the Files page of the box that has the name
+mkdir -p "$d/box$third/files"
+echo 'bring the blue folder' > "$d/box$third/files/monday.txt"
+within 20 held_by "10.9.0.1$second" && r=ok || r=no
+get "$second" /files >/dev/null
+grep -q '<h2>Files on box-3</h2><ul class="list"><li><div class="row">.*<b>monday.txt</b><small>22 bytes</small></span><a class="btn" href="https://box-3.local/files/one?name=monday.txt">' "$t/page" \
+    && grep -q '<h2>Files on desk</h2>' "$t/page" && ! grep -q 'blue folder' "$t/page" || { r=no; sed 's/<[^>]*>/ /g' "$t/page" | tr -s ' \n' ' ' | cut -c1-1500; }
+row "the Files page on the box that holds the name lists each member's files, by box" "$r"
+rm "$d/box$third/files/monday.txt"
+
 # the same page from the first box and from box-2. Left out is what is about
 # the box itself: the sidebar, which row is "This box", that its own links
 # name no box, and that it cannot take itself out
@@ -239,10 +272,13 @@ asks() { # asks FROM TO LINE
         "$t/ask-a-member" --exact boxes::tests::ask_a_member --ignored --nocapture 2>&1 | grep -o 'answered .*'
 }
 refused='answered {"no":{"why":"that is not something one box may ask another"}}'
-names=$(ask_member '{"files":{}}') || true
+# Sam, whose account was made on the first box
+desk_id=$(python3 -I -c 'import json,sys; m=json.load(open(sys.argv[1]))["content"]["members"]; print(next(i for i in m if m[i]["place"]==1))' "$t/box1/data/state/cluster")
+files_for="{\"files-for\":{\"name\":\"Sam\",\"made_on\":\"$desk_id\"}}"
+names=$(ask_member "$files_for") || true
 of_work=$(ask_member '{"work":{}}') || true
 a=$(ask_member '{"file":{"name":"rota.txt"}}') || true
-b=$(ask_member '{"files":{"name":"rota.txt"}}') || true
+b=$(ask_member "{\"files-for\":{\"name\":\"Sam\",\"made_on\":\"$desk_id\",\"file\":\"rota.txt\"}}") || true
 [ "$names" = 'answered {"files":{"files":[{"bytes":23,"name":"rota.txt"}]}}' ] && [ "$a" = "$refused" ] && [ "$b" = "$refused" ] \
     && echo "$of_work" | grep -q '"report"' && ! echo "$of_work" | grep -q 'why-it-broke\|week\.txt\|RESULTS' && r=ok \
     || { r=no; printf '%s\n' "$names" "$of_work" "$a" "$b"; }
@@ -479,14 +515,14 @@ for owners in set-job run-job decide set-egress set-key add-account set-role set
     a=$(asks "$member" 1 "{\"$owners\":{}}") || true
     [ "$a" = "$refused" ] || { r=no; echo "a member asked for $owners: $a"; }
 done
-a=$(asks "$member" 1 '{"files":{}}') || true
+a=$(asks "$member" 1 "$files_for") || true
 case $a in 'answered {"files":'*) ;; *) r=no; echo "a member asked for files: $a" ;; esac
-for members in '{"authority":{}}' '{"work":{}}' '{"files":{}}' '{"update":{}}' '{"drop-account":{"name":"Sam"}}' \
+for members in '{"authority":{}}' '{"work":{}}' "$files_for" '{"owners":{}}' '{"update":{}}' '{"drop-account":{"name":"Sam"}}' \
         '{"take-key":{"name":"GH_TOKEN","value":"x"}}'; do
     a=$(asks "$fourth" 1 "$members") || true
     [ "$a" = 'answered {"no":{"why":"that is not something this box may ask"}}' ] || { r=no; echo "a box that was taken out asked $members: $a"; }
 done
-a=$(asks 5 1 '{"files":{}}') || true
+a=$(asks 5 1 "$files_for") || true
 [ -z "$a" ] || { r=no; echo "a stranger asked for files: $a"; }
 sed -n '/^pub enum Ask {/,/^}/s/^    \([A-Z][A-Za-z]*\).*/\1/p' crates/pipeos/src/boxes/talk.rs \
     | sed 's/\(.\)\([A-Z]\)/\1-\2/g' | tr 'A-Z' 'a-z' | sort > "$t/asked"

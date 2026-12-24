@@ -3,14 +3,14 @@
 
 use std::time::Duration;
 
-use door::{Account, HeardJobs, Role};
+use door::{Account, HeardJobs};
 
 use super::Web;
 use super::html::{alone, esc, group, icon, is_owner, problem, row};
 use super::http::{Answer, Asked};
 use super::pages::{hero, moment, not_now, small_form, verdict};
-use crate::boxes::{Measured, SHORT, STANDARD, Share, Shown};
-use crate::work::Work;
+use crate::boxes::{Measured, SHORT, STANDARD, Share, Shown, Theirs};
+use crate::work::{Work, same_person};
 
 impl Web {
     /// The boxes, as they are this moment. The page asks for it again every
@@ -29,10 +29,20 @@ impl Web {
             now += &as_a_whole(&members, self.boxes.has_listened());
             let rows: String = members.iter().map(member).collect();
             now += &group("Boxes", &rows, "Each keeps its own people, jobs and files.");
-            // jobs are an Owner's to see, as in the list further down
-            if is_owner(who) && self.boxes.has_listened() {
+            // jobs are an Owner's to see: an Owner on the box they are of,
+            // as it last said
+            if self.boxes.has_listened() {
+                let person = self.boxes.person(who);
                 for one in members.iter().filter(|one| !one.up) {
-                    now += &not_running(&one.name, self.boxes.jobs_of(&one.id).as_ref());
+                    let heard = self.boxes.jobs_of(&one.id);
+                    let theirs = match &heard {
+                        Some(heard) => heard.owners.iter().any(|owner| same_person(owner, &person)),
+                        // it never said, so there is nothing of it to see
+                        None => is_owner(who),
+                    };
+                    if theirs {
+                        now += &not_running(&one.name, heard.as_ref());
+                    }
                 }
             }
             now += &self.count();
@@ -131,7 +141,7 @@ impl Web {
         }
         // the list is asked for when the page is opened, and not every few
         // seconds with the boxes
-        let mut body = problem(why) + &self.live(who) + &one_list(who, &self.boxes.work());
+        let mut body = problem(why) + &self.live(who) + &one_list(&self.boxes.work(who));
         let others: Vec<Shown> = self.boxes.members().into_iter().filter(|one| !one.is_this).collect();
         if is_owner(who) && !others.is_empty() {
             let all = self.boxes.members();
@@ -320,9 +330,9 @@ fn as_a_whole(members: &[Shown], listened: bool) -> String {
 }
 
 /// Notices, waiting reviews and jobs of every box in one list, each marked
-/// with its box and leading there. What this person's role here does not open
-/// is left out.
-fn one_list(who: &Account, work: &[(Shown, Option<Work>)]) -> String {
+/// with its box and leading there. Each box has left out what this person's
+/// role on it does not open.
+fn one_list(work: &[(Shown, Theirs<Work>)]) -> String {
     let link = |one: &Shown, path: &str| {
         let at = if one.is_this {
             String::new()
@@ -332,8 +342,10 @@ fn one_list(who: &Account, work: &[(Shown, Option<Work>)]) -> String {
         format!(r#"<a class="btn" href="{}">Open</a>"#, esc(&(at + path)))
     };
     let each = || {
-        work.iter()
-            .filter_map(|(one, work)| Some((one, work.as_ref()?, format!("On {}", one.name))))
+        work.iter().filter_map(|(one, work)| match work {
+            Theirs::Shown(work) => Some((one, work, format!("On {}", one.name))),
+            _ => None,
+        })
     };
     let mut rows = String::new();
     for (one, work, on) in each() {
@@ -341,40 +353,42 @@ fn one_list(who: &Account, work: &[(Shown, Option<Work>)]) -> String {
             rows += &row(&icon("no", "bad"), notice, &on, &link(one, "/"));
         }
     }
-    if who.role != Role::Viewer {
-        for (one, work, on) in each() {
-            for waiting in &work.waiting {
-                let name = format!("{} waits for approval", waiting.job);
-                let second = format!("{on}, run on {}", moment(waiting.run));
-                rows += &row(&icon("file", ""), &name, &second, &link(one, "/results"));
-            }
+    for (one, work, on) in each() {
+        for waiting in &work.waiting {
+            let name = format!("{} waits for approval", waiting.job);
+            let second = format!("{on}, run on {}", moment(waiting.run));
+            rows += &row(&icon("file", ""), &name, &second, &link(one, "/results"));
         }
     }
-    if is_owner(who) {
-        for (one, work, on) in each() {
-            for job in &work.jobs {
-                let second = match (&job.next, job.running) {
-                    (_, true) => format!("{on}, running now"),
-                    (Some(next), false) => format!("{on}, next {next}"),
-                    (None, false) => on.clone(),
-                };
-                rows += &row(&icon("clock", ""), &job.name, &second, &link(one, "/jobs"));
-            }
+    for (one, work, on) in each() {
+        for job in &work.jobs {
+            let second = match (&job.next, job.running) {
+                (_, true) => format!("{on}, running now"),
+                (Some(next), false) => format!("{on}, next {next}"),
+                (None, false) => on.clone(),
+            };
+            rows += &row(&icon("clock", ""), &job.name, &second, &link(one, "/jobs"));
         }
     }
     if rows.is_empty() {
         rows = row(&icon("yes", "ok"), "Nothing to show", "", "");
     }
-    let silent: Vec<&str> = work
-        .iter()
-        .filter(|(_, work)| work.is_none())
-        .map(|(one, _)| one.name.as_str())
-        .collect();
-    let hint = if silent.is_empty() {
-        String::new()
-    } else {
-        format!("Not in this list, because they did not say: {}.", silent.join(", "))
+    let names = |which: fn(&Theirs<Work>) -> bool| -> String {
+        let found = work.iter().filter(|(_, work)| which(work));
+        found.map(|(one, _)| one.name.as_str()).collect::<Vec<_>>().join(", ")
     };
+    let mut hint = Vec::new();
+    let strange = names(|work| matches!(work, Theirs::NoAccount));
+    if !strange.is_empty() {
+        hint.push(format!(
+            "Nothing is shown of the boxes you have no account on: {strange}."
+        ));
+    }
+    let silent = names(|work| matches!(work, Theirs::Silent));
+    if !silent.is_empty() {
+        hint.push(format!("Not in this list, because they did not say: {silent}."));
+    }
+    let hint = hint.join(" ");
     group("On every box", &rows, &hint)
 }
 
