@@ -176,6 +176,21 @@ plug "$second"
 within 30 held_by "10.9.0.1$second" || { r=no; holders; }
 row "the holder's cable is pulled and the name moves; put back, one box has it again" "$r"
 
+# a planned restart (#432): the pages are told to stop, as they are when a box
+# restarts. The holder says so, and the next box does not wait out its silence,
+# which would be 12 seconds or more
+pages_again() {
+    eval "holder=\$holder$1"
+    nsenter -t "$holder" -n "$bin/pipeos" --socket "$t/box$1/door.sock" dashboard 2>>"$t/box$1/web.log" &
+    eval "web$1=$!"; programs="$programs $!"
+}
+eval "kill -TERM \$web$second"; before=$(date +%s)
+within 9 held_by 10.9.0.11 && r=ok || { r=no; holders; }
+took=$(($(date +%s) - before))
+eval "wait \$web$second" 2>/dev/null || true
+pages_again "$second"
+row "the box that holds pipeos.local is told to stop, as for a restart, and hands the name on first ($took seconds)" "$r"
+
 get 1 /sign-in -X POST -d 'name=Sam&password=four+ordinary+words' >/dev/null
 within 20 page_has 1 /cluster 'Working\|Here' 4 || true
 # one list (#429): a result that waits and a job that failed on one box, a
@@ -328,6 +343,43 @@ for number in $third $fourth; do get "$number" /updates >/dev/null; ! grep -q 'r
 [ "$a" = 303 ] && [ ! -e "$t/restarts" ] || r=no
 [ "$r" = ok ] || { echo "$a"; cat "$t/told"; get 1 /updates >/dev/null; sed 's/<[^>]*>/ /g' "$t/page" | tr -s ' \n' ' ' | cut -c1-900; }
 row "if a box returns to its previous version by itself, the remaining boxes are not updated, and the Owner is told why" "$r"
+sign_in "$second"
+
+# an update of one box waits for the others (#432): the second box is fetching
+# a version, which with that curl never ends
+switch_off "$second"
+usual=$PATH; PATH=$t/slow:$PATH; switch_on "$second"; PATH=$usual
+second_serves() { [ "$(get "$second" /sign-in)" = 200 ]; }
+within 20 second_serves && r=ok || r=no
+sign_in "$second"
+within 40 page_has 1 / 'is not answering' 0 || r=no
+rm -f "$t/fetching"
+a=$(get "$second" /updates/install -X POST)
+within 60 [ -e "$t/fetching" ] || r=no
+b=$(get 1 /updates/install -X POST)
+waits() { get 1 /updates >/dev/null; grep -q 'This box waits for box-2, which is updating' "$t/page"; }
+within 30 waits || r=no
+# and goes on waiting, with nothing fetched
+sleep 7
+waits && ! grep -q 'could not be fetched' "$t/page" || r=no
+[ "$a$b" = 303303 ] || r=no
+cp "$t/page" "$t/waits"
+# "anyway" is pressed while it waits
+c=$(get 1 /updates/anyway -X POST)
+began() { get 1 /updates >/dev/null; grep -q 'role="alert">[^<]*could not be fetched' "$t/page"; }
+within 30 began && a=ok || a=no
+[ "$c" = 303 ] && grep -q 'Update this box anyway' "$t/waits" || a=no
+# switched off, the second box holds nothing back: the first tries at once
+switch_off "$second"
+within 40 page_has 1 / 'is not answering' 1 || r=no
+get 1 /updates/install -X POST >/dev/null
+within 30 began || r=no
+[ "$r" = ok ] || { sed 's/<[^>]*>/ /g' "$t/waits" | tr -s ' \n' ' ' | cut -c1-900; }
+row "a box does not start its update while another is updating, and says which it waits for; a box that is switched off is not waited for" "$r"
+[ "$a" = ok ] || sed 's/<[^>]*>/ /g' "$t/page" | tr -s ' \n' ' ' | cut -c1-900
+row "an Owner can still update a box that waits, by itself, with \"Update this box anyway\"" "$a"
+switch_on "$second"
+within 20 second_serves || true
 sign_in "$second"
 
 # a job on the box that is switched off further down (#433): the first box is

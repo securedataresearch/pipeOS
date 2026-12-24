@@ -20,6 +20,7 @@ mod requests;
 mod routes;
 mod secrets;
 mod starting;
+mod stopping;
 mod trust;
 mod updates;
 
@@ -160,6 +161,7 @@ pub fn serve(door: &Path, secure: SocketAddr, plain: SocketAddr) -> io::Result<(
         everywhere: Arc::default(),
         not_now: Mutex::default(),
     });
+    stopping::serve(web.boxes.clone());
     crate::measure::serve(web.boxes.clone(), door_at);
     while let Err(why) = web.show_certificates() {
         starting.waits("its certificates", &why);

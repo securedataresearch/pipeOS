@@ -138,6 +138,8 @@ out only that it was. The last three are for a box that waits.
 | `drop-account` | the same account taken away again |
 | `take-key` | a key an Owner typed in for every box, or its being forgotten |
 | `update` | the newest version that box's own list offers, installed there |
+| `updating` | whether it is updating, and its last health verdict, asked before a box updates itself |
+| `leaving` | it is told that the asking box is about to restart (section 7) |
 | `compare`, `reveal` | the six digits; only a box that waits answers |
 | `join` | the membership, for a box that waits, from one it worked out digits with |
 
@@ -181,7 +183,20 @@ button is pressed; the box that asks names no version and sends no file. One
 box at a time, the asking box last, and it stops at the first box that is not
 back on the new version and healthy, so a version that is not good reaches one
 box. A box on a version from before this one does not know the question and
-is updated by itself.
+is updated by itself. One that is switched off when its turn comes is left
+out.
+
+**A box waits for the others before it updates** (#432), when one box is
+updated as when all are. Just before it would fetch, it asks each box that
+answers whether it is updating and whether it is healthy. While one is
+updating or is not healthy it does not begin: its page says which box it
+waits for, asks again every few seconds, and goes on by itself. An Owner can
+press "Update this box anyway", or call it off. When the update was asked for
+by another box it does not wait, and that box is told why. A box that is
+switched off is not waited for. One that said it was restarting for another
+version is, for at most 15 minutes. A box on a version from before this one
+is judged by its last health verdict. `pipeos upgrade`, typed on the box,
+does not wait.
 
 ## 7. The name `pipeos.local` (#428)
 
@@ -192,8 +207,14 @@ is updated by itself.
 - The holder says so to the other members every few
   seconds over the same link. When a member has not heard from the
   holder for a set time, the earliest box in the join order that is up takes
-  the name and announces it on the network. Before a planned restart or an
-  update, the holder hands the name on first (#432).
+  the name and announces it on the network.
+- **Before a planned restart the holder hands the name on** (#432): an
+  update, going back, a backup brought back, or a restart typed on the box.
+  Each stops the services first, and the dashboard, told to stop, lets the
+  name go and tells the other members (`leaving`). The next in the order
+  takes it at once. This adds at most 3 seconds to a restart. A member on a
+  version from before this one does not know the message, and takes the name
+  after the silence, as above. Power that goes says nothing.
 - If the network splits, each half ends up with a holder. Nothing is shared
   beyond the member list, so both halves keep working; when the network
   heals, the later holder gives the name up.
