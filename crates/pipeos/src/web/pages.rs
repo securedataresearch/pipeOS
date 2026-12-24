@@ -88,6 +88,8 @@ impl Web {
             ("GET", "/recover", _) => Ok(recover_page("", "")),
             ("POST", "/recover", _) => Ok(self.recover(asked)),
             ("GET", "/", Some(who)) => Ok(self.home(who, accounts, "")),
+            ("GET", "/notices", Some(who)) => self.notices_page(who),
+            ("POST", "/notices/seen", Some(who)) => self.seen(who, asked),
             ("GET", "/help", Some(who)) => Ok(self.help(who)),
             ("GET", "/help/one", _) => Ok(self.help_page(asked, who)),
             ("POST", "/team/ask", Some(who)) => {
@@ -645,10 +647,12 @@ impl Web {
         if !needs.is_empty() {
             body += &group("Needs you", &needs, "");
         }
+        body += &self.since_seen(who);
         if is_owner(who) && !self.boxes.in_a_cluster() {
             body += &self.live(who);
         }
         body += &group("Checks", &checks, "");
+        body += &Self::all_notices_link();
         Answer::page(200, self.page(who, "/", "Home", &body))
     }
 

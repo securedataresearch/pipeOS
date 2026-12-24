@@ -20,6 +20,7 @@ mod installer;
 mod job_requests;
 mod jobs;
 mod membership;
+mod notices;
 mod offers;
 mod remote;
 mod requests;
@@ -71,6 +72,8 @@ struct Settings {
     /// The list of build tools (`tools.rs`).
     build_tools: PathBuf,
     working: working::Working,
+    /// What happened, kept for whoever was not looking (#394).
+    notices: notices::Notices,
     write_out_every: Duration,
     back_up_every: Duration,
     watchdog: Option<PathBuf>,
@@ -194,6 +197,7 @@ fn parse_args(mut args: impl Iterator<Item = String>) -> Result<Option<Settings>
     let memory = working_dir.unwrap_or_else(|| socket.with_file_name("working"));
     Ok(Some(Settings {
         working: working::Working::new(&memory, &data_volume.join("working")),
+        notices: notices::Notices::default(),
         write_out_every,
         back_up_every,
         watchdog,
@@ -343,6 +347,10 @@ fn serve(settings: Settings) -> io::Result<()> {
             }
         });
     }
+    {
+        let settings = Arc::clone(&settings);
+        thread::spawn(move || notices::watch(&settings));
+    }
     let busy = Arc::new(AtomicUsize::new(0));
     for stream in listener.incoming() {
         let stream = match stream {
@@ -407,6 +415,7 @@ fn only_the_pages_ask(request: &Request) -> bool {
             | Request::Join { .. }
             | Request::TakeKey { .. }
             | Request::Given { .. }
+            | Request::SilentBoxes { .. }
             | Request::NoteTakenOut { .. }
             | Request::TakenOut {}
             | Request::TakenOutDone { .. }
@@ -593,6 +602,7 @@ fn back_up_when_due(settings: &Settings) {
         eprintln!("pipeosd: the day's backup: {why}");
     }
     backup::note(&settings.data_volume, now, &done);
+    notices::look(settings);
 }
 
 /// The box a backup on a drive is of, for the Owner to see before it is

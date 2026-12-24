@@ -44,6 +44,9 @@ pub const TABLE: &[(&str, &str, Who)] = &[
     ("GET", "/recover", Anyone),
     ("POST", "/recover", Anyone),
     ("GET", "/", Viewer),
+    // what a person has seen of the notices is their own
+    ("GET", "/notices", Viewer),
+    ("POST", "/notices/seen", Viewer),
     ("GET", "/help", Viewer),
     // some pages say what to do about what is shown before anyone signs in
     ("GET", "/help/one", Anyone),

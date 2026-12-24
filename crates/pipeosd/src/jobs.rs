@@ -626,6 +626,29 @@ fn run_of(line: &str, zone: Option<&when::Zone>, refusals: usize) -> Option<JobR
     })
 }
 
+/// One run that ended, as the list of notices reads it.
+pub struct Ended {
+    pub started: u64,
+    pub seconds: u64,
+    /// Why it did not work, in plain words, if it did not.
+    pub problem: Option<String>,
+}
+
+/// Every run of a job that its history still has, the oldest first.
+pub fn history(working: &Working, name: &str) -> Vec<Ended> {
+    let lines = working.last_of_history(name, usize::MAX);
+    let kept = lines
+        .iter()
+        .rev()
+        .filter_map(|line| serde_json::from_str::<Kept>(line).ok());
+    kept.map(|line| Ended {
+        started: line.started,
+        seconds: line.seconds,
+        problem: in_plain_words(line.problem.as_deref(), line.code).map(Into::into),
+    })
+    .collect()
+}
+
 /// The run going on, which is not in the history until it ends: it began at
 /// `started`, as [`STARTED`] has it.
 fn current_run(started: u64, zone: Option<&when::Zone>, now: u64) -> JobRun {
