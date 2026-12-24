@@ -111,7 +111,7 @@ d=$(post sam /recovery-code/kept -d then=setup); grep -qi '^location: /setup/don
 get sam / >/dev/null; ! grep -q 'Nobody has confirmed' "$t/page" || d=$d-still
 e=$(get sam /setup/done); cp "$t/page" "$t/done"
 [ "$a$b$c$d$e" = 303200200303200 ] && [ "$(echo "$code" | wc -w)" = 24 ] && [ "$code" != "$old" ] \
-    && grep -q 'desk is ready' "$t/done" && r=ok || { r=no; echo "$a $b $c $d $e"; }
+    && grep -q 'desk is ready' "$t/done" && grep -q 'It never installs a new version by itself' "$t/done" && grep -q '<b>Back this box up</b>.*href="/backup"' "$t/done" && r=ok || { r=no; echo "$a $b $c $d $e"; }
 row "setup does not finish until the recovery code has been shown and the owner confirms they have it" "$r"
 get sam /leaving >/dev/null
 # each site with what is said of it

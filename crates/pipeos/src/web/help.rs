@@ -81,7 +81,7 @@ topics! {
         lead: "A new box asks for this the first time you open it.",
         steps: &[
             "Plug the box into the office network and switch it on.",
-            "On a computer or phone, open pipeos.local.",
+            "On a computer, open pipeos.local. The browser warns you, as it has not met this box: go on to the page.",
             "Name the box, then press Continue.",
             "Type your name and a password of 12 characters or more. Press Continue. You are the Owner.",
             "Write the 24 words of the recovery code on paper, then press I have written it down.",
@@ -118,7 +118,9 @@ topics! {
             "Press Save, then Run now to try it.",
         ],
         after: &[
+            "If it uses a key: type it in under Secrets, then on the job's page tick Hand it the key and press Save.",
             "What it makes waits under Results until somebody approves it.",
+            "To take a job away, press Remove on its page.",
             "To have what is approved put in Office files too, press Put it there too on the job's page.",
             "If it needs a website, the first page asks you. Press Allow only if the job should use that site.",
         ],
@@ -135,13 +137,13 @@ topics! {
         ],
         after: &[
             "Tell an Owner what was wrong, so the job can be put right.",
-            "An Owner can trust a job, on its page under Jobs. Its results are then published with nobody looking first.",
+            "An Owner can trust a job, on its page under Jobs. Its results are then published with nobody looking first, until they press Hold results.",
         ],
     }
     Ask {
         slug: "ask-for-a-job", title: "Ask for a job", open: false, at: Some(("/requests", "Open Requests")),
         does: Some(("POST", "/requests/ask")),
-        lead: "A Reviewer asks, and an Owner answers.",
+        lead: "A Reviewer asks here. An Owner sees what was asked on the same page, and answers.",
         steps: &[
             "Open Requests.",
             "Type a short name.",
@@ -201,6 +203,7 @@ topics! {
         ],
         after: &[
             "Then sign in as you did before. It has the old name, people, jobs and files.",
+            "Turn the assistant, the board and the build tools on again under Secrets if you used them: a backup does not hold that.",
             "What was made after the last backup is not there.",
             "With several boxes, first accept the new one on the Cluster page, then press Restore a box onto it there. It takes the old box's place.",
         ],
@@ -227,11 +230,12 @@ topics! {
         lead: "24 words that open the box when nothing else does. Nobody else has them. Without them, a broken box or a forgotten password can mean your files are lost.",
         steps: &[
             "Open Users.",
-            "Press Make a new code. The old one stops working.",
+            "Press Make a new code. The old one no longer opens this box.",
             "Write the words on paper, in their order.",
             "Press I have written it down.",
         ],
         after: &[
+            "Backups made before the new code still open only with the old one. Keep the old paper until a backup has been made with the new code: press Back up now.",
             "Keep the paper away from the box, where only Owners can reach it.",
             "If the first page says the code was used and it was not you, change your password and make a new code.",
         ],
@@ -248,7 +252,8 @@ topics! {
             "Press Accept it.",
         ],
         after: &[
-            "The new box has no people yet. Under Users, press Copy to every box for those who should sign in there.",
+            "The new box has no people yet. Under Users, press Copy to every box for those who should sign in there. For someone copied before, use Copy someone to chosen boxes.",
+            "Then sign in on the new box and make its own recovery code under Users. Until then it cannot be backed up, and nothing opens its files if its machine breaks.",
             "Each box keeps its own jobs and files.",
         ],
     }
@@ -265,7 +270,7 @@ topics! {
         after: &[
             "If the machine is broken, its stick can go into another machine. That one then asks for the recovery code.",
             "Or use a new box and its backup: see Bring a box back.",
-            "Take it out on the Cluster page only if it will not return.",
+            "An Owner takes it out on the Cluster page, only if it will not return.",
             "If a box says it needs somebody, press Open next to it and sign in there.",
         ],
     }
@@ -281,7 +286,7 @@ topics! {
         after: &[
             "After this it opens by itself on this machine, and no longer on the one it came from.",
             "If the stick was not meant to move, put it back in its own machine.",
-            "Without the code, the files cannot be opened. A backup drive needs the same code.",
+            "Without the code, the files cannot be opened. A backup opens with the code the box had when it was made.",
         ],
     }
     Trust {
@@ -289,12 +294,37 @@ topics! {
         does: Some(("GET", "/trust")),
         lead: "A browser warns you the first time, because it has not met this box. Do this once on each computer and phone.",
         steps: &[
-            "Press Stop the browser's warning, below or on the sign-in page.",
+            "On the sign-in page, press Stop the browser's warning on this device.",
             "Press Get the file.",
             "Follow the steps shown for your kind of device.",
             "Close the browser and open the box again by its name, not by a number.",
         ],
         after: &["The warning comes back if a box is taken out of your cluster. Then do this again."],
+    }
+    Read {
+        slug: "results", title: "Read a result", open: false, at: Some(("/results", "Open Results")),
+        does: Some(("GET", "/results")),
+        lead: "Everybody on the box can read what a job made, once it is approved.",
+        steps: &[
+            "Open Results.",
+            "Find the job. Its newest result is first.",
+            "Press Open next to a file.",
+        ],
+        after: &["If what you look for is not there, it may wait for approval. Ask a Reviewer or an Owner."],
+    }
+    Password {
+        slug: "password", title: "Change your password", open: false, at: Some(("/me", "Open your page")),
+        does: Some(("POST", "/me/password")),
+        lead: "Everybody does this for themselves. An Owner cannot see your password or set it.",
+        steps: &[
+            "Press your name, at the bottom of the menu.",
+            "Type the password you have now, and a new one of 12 characters or more.",
+            "Press Change it.",
+        ],
+        after: &[
+            "If you use several boxes, ask an Owner to press Copy again next to your name.",
+            "To leave the box on a shared computer, press Sign out on the same page.",
+        ],
     }
     Tools {
         slug: "programs", title: "Programs on the box", open: false, at: None,
@@ -311,7 +341,7 @@ topics! {
         steps: &[
             "After several wrong passwords the box makes you wait. The page says how long.",
             "Ask an Owner to remove your name and add you again.",
-            "An Owner who forgot theirs presses Use the recovery code, types the 24 words and a new password, then presses Change my password.",
+            "An Owner who forgot theirs presses Use the recovery code, types their name, the 24 words and a new password, then presses Change my password.",
         ],
         after: &["In a cluster, your name may be on another box. The sign-in page lists the others."],
     }
@@ -323,6 +353,7 @@ topics! {
             "Get the key from that service, or from whoever set the job up.",
             "Open Secrets.",
             "Put it under its name and press Keep, or Replace.",
+            "Open the job under Jobs, tick Hand it the key, and press Save under it.",
         ],
         after: &[
             "The box never shows a key again.",
@@ -336,9 +367,9 @@ topics! {
         steps: &[
             "Check that the clock of your own computer is right.",
             "Open Updates.",
-            "Under The clock, press Set it from this device.",
+            "Under The clock, an Owner presses Set it from this device.",
         ],
-        after: &["If it is wrong again after a restart, tell whoever looks after the box."],
+        after: &["The button is there only when the box itself finds its clock wrong. If there is none, check the job's time and time zone.", "If it is wrong again after a restart, tell whoever looks after the box."],
     }
     FullDisk {
         slug: "full-disk", title: "The disk is full", open: false, at: Some(("/files", "Open Files")),
@@ -347,7 +378,7 @@ topics! {
         steps: &[
             "Open Results and press Choose next to Clear old results.",
             "Press Clear for what you do not need. It is gone for good.",
-            "Under Jobs, remove jobs nobody needs. Their files are erased.",
+            "Under Jobs, remove jobs nobody needs. What they published stays until you clear it under Results.",
         ],
         after: &[
             "Deleting an office file does not make room at once: it stays in the Bin for 30 days.",
@@ -368,7 +399,7 @@ topics! {
     NeedsYou {
         slug: "box-needs-you", title: "The box says it needs you", open: false, at: Some(("/", "Open Home")),
         does: None,
-        lead: "A check of the box itself did not pass. The line under Health says which and why.",
+        lead: "A check of the box itself did not pass. The line under Health says which and why, to an Owner.",
         steps: &[
             "Write that line down.",
             "Switch the box off, wait ten seconds, switch it on. Wait five minutes.",
@@ -407,7 +438,7 @@ topics! {
         lead: "Whoever has that box may be able to read what was copied to it.",
         steps: &[
             "Press See them on the first page.",
-            "Give each person listed a new password.",
+            "Each person listed changes their password on the page with their name. Or remove them under Users and add them again.",
             "For each key listed, make a new one where it came from, end the old one, and type the new one in under Secrets.",
             "Press the button with that box's name and is done.",
         ],
@@ -422,7 +453,7 @@ topics! {
             "If one did, switch this box off. Both would run the same jobs.",
             "If none did, press Understood on the first page and carry on.",
         ],
-        after: &["Its files are still on it. Do not give the box or its stick away before they are erased."],
+        after: &["Its files are still on it. Do not give the box or its stick away: no page here erases them. Ask whoever looks after your boxes."],
     }
     Plain {
         slug: "not-encrypted", title: "Files are not encrypted", open: false, at: Some(("/backup", "Open Backup")),
@@ -461,7 +492,7 @@ topics! {
     Refused {
         slug: "did-not-work", title: "Something did not work", open: true, at: None,
         does: None,
-        lead: "The red line says what the box could not do. Nothing was changed unless it says so.",
+        lead: "The line on the page says what the box could not do. Nothing was changed unless it says so.",
         steps: &[
             "Read the line. It often says what to do.",
             "Go back, check what you typed, and try once more.",
@@ -534,7 +565,7 @@ warnings! {
 }
 
 /// The tasks, which the list begins with: the first of [`Topic::ALL`].
-const TASKS: usize = 15;
+const TASKS: usize = 17;
 
 fn address(topic: Topic) -> String {
     format!("{ONE}?page={}", topic.text().slug)

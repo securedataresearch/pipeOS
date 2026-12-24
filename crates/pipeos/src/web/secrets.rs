@@ -6,8 +6,8 @@ use door::{Account, Program, Request, Response, Secret};
 use super::Web;
 use super::help::Warning;
 use super::html::{
-    Look, aside, button, copy_line, empty_input, esc, group, hidden, hint_line, icon, press, problem, row, tick_under,
-    typed_row,
+    Look, aside, button, copy_line, empty_input, esc, group, hidden, hint_line, icon, labelled_button, press, problem,
+    row, tick_under, typed_row,
 };
 use super::http::{Answer, Asked};
 use crate::asks::NOT_AN_ANSWER;
@@ -121,7 +121,7 @@ impl Web {
                 "",
                 &sent,
                 &(empty_input("password", "value", &typed) + &everywhere),
-                &button(Look::Main, keeps),
+                &labelled_button(Look::Main, &format!("{keeps} the {called} key"), keeps),
             );
             if is_held {
                 let sure = format!(

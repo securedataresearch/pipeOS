@@ -447,6 +447,15 @@ pub fn stop_kept_handed(data: &Path, name: &str) {
     }
 }
 
+/// What a run may reach, and how much it may send and fetch.
+fn reach_of(plan: &Plan) -> door::EgressPolicy {
+    let mut reach = plan.egress.clone();
+    if plan.kept {
+        reach.max_bytes.get_or_insert(door::KEPT_EGRESS_MAX_BYTES);
+    }
+    reach
+}
+
 /// Sets where a job may reach on the network.
 pub fn set_egress(data: &Path, name: &str, hosts: &[String], max_bytes: Option<u64>, by: &str) -> Result<(), String> {
     let folder = folder_of(data, name)?;
@@ -1155,7 +1164,7 @@ pub fn run(
     // written down, which is how an Owner is asked about it (#386)
     let proxy = egress::RunningProxy::start(
         egress::a_port()?,
-        plan.egress.clone(),
+        reach_of(&plan),
         Instant::now() + limit,
         egress_test.clone(),
     )?;
@@ -1396,6 +1405,25 @@ fn is_live_and_of(status: &str, user: u32) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_job_kept_running_may_move_more_in_its_longer_run_unless_an_owner_set_a_limit() {
+        let moves = |kept, max_bytes| {
+            let egress = door::EgressPolicy {
+                max_bytes,
+                ..Default::default()
+            };
+            let plan = Plan {
+                kept,
+                egress,
+                ..Default::default()
+            };
+            reach_of(&plan).max_bytes
+        };
+        assert_eq!(moves(false, None), None);
+        assert_eq!(moves(true, None), Some(door::KEPT_EGRESS_MAX_BYTES));
+        assert_eq!(moves(true, Some(2048)), Some(2048));
+    }
 
     #[test]
     fn a_job_waits_for_the_keys_it_is_handed_and_the_box_has_not() {
