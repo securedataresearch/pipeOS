@@ -17,10 +17,11 @@ version=$(cat "$out/VERSION")
 kept=$out/pipeos-packages-$version.tar
 "$out/source/scripts/fetch-packages" "$out/source/image/packages.lock" "$out/packages" >/dev/null || no "the image's packages are not whole"
 "$out/source/scripts/fetch-packages" "$out/source/image/tools.lock" "$out/tool-packages" >/dev/null || no "the build tools' packages are not whole"
-# a package both name is the same file
 t=$(mktemp -d "$out/keep.XXXXXX")
 trap 'rm -rf "$t"' EXIT
-ln -f "$out"/packages/*.apk "$out"/tool-packages/*.apk "$t/" 2>/dev/null || cp "$out"/packages/*.apk "$out"/tool-packages/*.apk "$t/"
+# one folder after the other: a package that both name is the same file, and
+# `ln` and `cp` refuse to write one name twice in one go
+for from in "$out/packages" "$out/tool-packages"; do cp "$from"/*.apk "$t/"; done
 if [ -f "$out/source/image/apk-tools" ]; then
     "$out/source/scripts/fetch-packages" "$out/source/image/apk-tools" "$out/keep-tool" >/dev/null || no "the package tool is not there"
     mv "$out"/keep-tool/*.apk "$t/"; rm -rf "$out/keep-tool"

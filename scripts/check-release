@@ -105,6 +105,8 @@ row "a package that changed after it was locked is refused" "$r"
 # Alpine removes a version when it publishes a newer one: the build then
 # takes what was kept with the release (#381). What follows the packages is
 # the same build as above
+# one package is named by both locks, as some of the real ones are
+grep '/one-' "$t/out/source/image/packages.lock" >> "$t/out/source/image/tools.lock"
 scripts/keep-packages "$t/out" >"$t/keep.log" 2>&1 && [ "$(tar -tf "$t/out/pipeos-packages-2027.03.tar" | grep -c '^\(one\|two\)-')" = 2 ] && r=ok || { r=no; cat "$t/keep.log"; }
 rm "$t"/mirror/*.apk
 PIPEOS_KEPT_PACKAGES="file://$t/no-such.tar file://$t/out/pipeos-packages-2027.03.tar" \
