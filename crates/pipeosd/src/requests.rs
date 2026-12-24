@@ -433,9 +433,11 @@ fn about_accounts(request: &Request, settings: &Settings) -> Result<Response, St
 /// directories are closed to the job; otherwise says why not.
 fn with_jobs<T>(job: &str, settings: &Settings, work: impl FnOnce(&Path) -> Result<T, String>) -> Result<T, String> {
     if !state::is_a_box_name(job) {
-        return Err("a job's name is 1 to 63 letters a to z, digits and hyphens, with no spaces, and does not begin or \
+        return Err(
+            "a job's name is 1 to 63 letters a to z, digits and hyphens, with no spaces, and does not begin or \
              end with a hyphen"
-                .into());
+                .into(),
+        );
     }
     close_directories(settings)?;
     work(&settings.data_volume)

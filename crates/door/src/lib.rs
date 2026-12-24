@@ -1388,7 +1388,9 @@ mod tests {
         assert_eq!(job_name("  Weekly-Report "), "weekly-report");
         assert_eq!(job_time(" 16:00 "), Some((16, 0)));
         assert_eq!(job_time("9:05"), Some((9, 5)));
-        for bad in ["", "16", "9:5", "16:005", "16:00pm", "16:00:00", "+9:00", "009:00", "16 : 00"] {
+        for bad in [
+            "", "16", "9:5", "16:005", "16:00pm", "16:00:00", "+9:00", "009:00", "16 : 00",
+        ] {
             assert_eq!(job_time(bad), None, "{bad}");
         }
         let longest = format!("#!{}", "\n".repeat(LONGEST_SCRIPT - 2));
