@@ -1,8 +1,8 @@
 #!/bin/sh
-# inputs: @programs scripts/door-stand-ins scripts/in-firefox image/services image/outside image/toolbox image/system/etc/pipeos/clock.conf image/trial-keys/
+# inputs: @programs docs/style.md scripts/door-stand-ins scripts/in-firefox image/services image/outside image/toolbox image/system/etc/pipeos/clock.conf image/trial-keys/
 #
 # The dashboard, as built for the box and asked over the network as a browser
-# asks it (#361, #391). Needs curl, openssl, firefox, ip and unshare, and
+# asks it (#361, #391). Needs curl, openssl, python3, firefox, ip and unshare, and
 # user namespaces or root.
 set -eu
 cd "$(dirname "$0")/.."
@@ -47,15 +47,51 @@ again() { kill "$web"; wait "$web" 2>/dev/null || true; open_web; }
 # what came before it in $t/head
 get() {
     jar=$t/$1 path=$2; shift 2
-    curl -sk --resolve "pipeos.local:18443:127.0.0.1" --resolve "desk.local:18443:127.0.0.1" \
-        -b "$jar" -c "$jar" -D "$t/head" -o "$t/page" -w '%{http_code}' "$@" "$site$path"
+    status_=$(curl -sk --resolve "pipeos.local:18443:127.0.0.1" --resolve "desk.local:18443:127.0.0.1" \
+        -b "$jar" -c "$jar" -D "$t/head" -o "$t/page" -w '%{http_code}' "$@" "$site$path")
+    ! grep -qi '^content-type: text/html' "$t/head" || seen "$status_" "${path%%\?*}"
+    printf %s "$status_"
+}
+# every page that is shown is kept, for the row about its parts at the end
+mkdir "$t/seen"
+seen() { # seen STATUS PATH: $t/page was shown
+    kept_=$(mktemp "$t/seen/XXXXXX") && cp "$t/page" "$kept_" && echo "$kept_ $1 $2" >> "$t/shown"
 }
 post() { jar_=$1 path_=$2; shift 2; get "$jar_" "$path_" -H "Origin: $site" -X POST "$@"; }
 
 start "$(id -u)"
 open_web
 
+# ---- a save that saves (#419): a new box, before it has an Owner. The clock is
+# not here: it is kept by the machine, not on the data volume
+on_the_volume() { find "$t/data" -type f -exec cksum {} + | LC_ALL=C sort -k 3; }
+printf '#!/bin/sh\ntrue\n' > "$t/early.sh"
+echo 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIBvV6wZ5dYQ3mX7QkqkqkqkqkqkqkqkqkqkqkqkqkqkqkQ a' > "$t/early.pub"
+wrong=''
+ask name early; [ "$rc" = 0 ] || wrong="name: $out;"
+ask name; [ "$out" = early ] || wrong="$wrong the name was not kept: $out;"
+on_the_volume > "$t/before"
+: > "$t/mounts"
+for command in 'name late' "new-job late $t/early.sh" "set-job early $t/early.sh" 'schedule early mon 09:00 UTC' \
+    'remove-job early' 'egress early a.example' 'egress-lan early allow' 'egress-tls12 early allow' \
+    'allow early a.example' 'role builder' 'remote on '"$t/early.pub" 'remote off' 'lab-box on' \
+    'assistant off' 'board off' 'tools off' write-out; do
+    # shellcheck disable=SC2086  # a command and its words
+    ask $command
+    { [ "$rc" != 0 ] && case $out in *'not mounted'*) true ;; *) false ;; esac; } || wrong="$wrong $command: $rc $out;"
+done
+for path in /setup/name /setup/you /setup/back; do
+    got=$(post none "$path" -d 'name=late&password=four+ordinary+words&drive=none&code=none')
+    { [ "$got" = 503 ] && grep -q 'The box could not do that just now' "$t/page"; } || wrong="$wrong $path: $got;"
+done
+mounted rw
+on_the_volume | cmp -s - "$t/before" || wrong="$wrong something was written while the volume was not mounted;"
+[ -z "$wrong" ] && r=ok || { r=no; echo "$wrong"; }
+row "before a box is set up, what it is asked to save is kept, or refused in words" "$r"
+
 # ---- setup, and the recovery code
+# the pages of setup, while the box has no Owner to send them elsewhere
+for path in /setup /setup/you /setup/back; do get none "$path" >/dev/null; done
 a=$(get none /); grep -qi '^location: /setup' "$t/head" && b=$(post none /setup/name --data-urlencode name=desk) || b=no
 c=$(post sam /setup/you --data-urlencode name=Sam --data-urlencode "password=four ordinary words")
 code=$(grep -o '<li>[a-z]*</li>' "$t/page" | sed 's/<[^>]*>//g' | tr '\n' ' ')
@@ -523,6 +559,7 @@ r=no i=0
 until a=$(curl -s -m 2 "http://$plain/ready") && [ -n "$a" ]; do i=$((i + 1)); [ "$i" -lt 100 ] || break; sleep 0.05; done
 b=$(curl -s -m 2 -o "$t/page" -w '%{http_code}' "http://$plain/")
 c=$(curl -sk -m 2 -o /dev/null -w '%{http_code}' --resolve "pipeos.local:18443:127.0.0.1" "$site/") || true
+seen "$b" /
 mv "$t/mounts.kept" "$t/mounts"
 i=0
 until d=$(curl -sk -m 2 --resolve "pipeos.local:18443:127.0.0.1" "$site/ready") && [ -n "$d" ]; do
@@ -533,6 +570,98 @@ case "$a" in "not ready"*"the data volume is not mounted"*) [ "$b$c" = 503000 ] 
 " ] && r=ok ;; esac
 [ "$r" = ok ] || { echo "waiting: $a / $b $c / then: $d"; cat "$t/web.log"; }
 row "a box that cannot serve its pages yet says so and why without encryption, and serves them once it can" "$r"
+
+# ---- one set of parts (#398): every page this run was shown, and, made here,
+# the pages of a box in a cluster, of a locked one and of one without its chip
+signed_in() { again; post sam /sign-in -d 'name=Sam&password=another+good+one' >/dev/null; }
+# member NAME DIGIT: another box on the list, which never answers
+member() {
+    python3 -I - "$t/door.sock" "$1" "$2" <<'PY'
+import json, socket, sys
+door = socket.socket(socket.AF_UNIX)
+door.connect(sys.argv[1])
+keys = {"ed25519": sys.argv[3] * 64, "ml_dsa_87": sys.argv[3] * 64}
+door.sendall(json.dumps({"request": "add-member", "name": sys.argv[2], "keys": keys}).encode() + b"\n")
+said = door.makefile().readline()
+if "box" not in said or '"refused"' in said:
+    sys.exit("add-member: " + said)
+PY
+}
+r=ok
+member box-2 2 && member box-3 3 || r=no
+signed_in
+i=0
+until get sam /cluster >/dev/null && grep -q '<b>box-3</b>' "$t/page" && ! grep -q 'Looking for the other boxes' "$t/page"; do
+    i=$((i + 1)); [ "$i" -lt 100 ] || { r=no; echo "the cluster was not shown"; break; }
+    sleep 0.2
+done
+post sam /cluster/team >/dev/null
+post sam /secrets/remote --data-urlencode 'key=ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIBvV6wZ5dYQ3mX7QkqkqkqkqkqkqkqkqkqkqkqkqkqkqkQ a' >/dev/null
+get sam /cluster >/dev/null
+short=$(sed -n 's/.*name="below" value="\([0-9]*\)">A short try.*/\1/p' "$t/page")
+other=$(sed -n 's/.*<option value="\([0-9a-f]*\)">box-3<.*/\1/p' "$t/page" | head -n 1)
+post sam /cluster/count -d "below=$short" >/dev/null
+get sam /cluster >/dev/null
+post sam /cluster/count/stop >/dev/null
+for path in / /users /secrets /leaving /files /updates /updates/back-everywhere /cluster/now; do get sam "$path" >/dev/null; done
+post sam /cluster/remove -d "id=$other" >/dev/null
+get sam /cluster/removed >/dev/null
+# whatever in the table was not shown yet is asked for now; what is a file is
+# no page
+"$bin/pipeos" pages > "$t/table"
+while read -r method path _; do
+    [ "$method" = GET ] && ! grep -q " 200 $path\$" "$t/shown" || continue
+    got=$(get sam "$path")
+    grep -q " 200 $path\$" "$t/shown" || { [ "$got" = 200 ] && ! grep -qi '^content-type: text/html' "$t/head"; } \
+        || { r=no; echo "no page was seen at $path: $got"; }
+done < "$t/table"
+for state in locked no-chip; do
+    echo "{\"state\":\"$state\",\"device\":\"/dev/sda4\"}" > "$t/volume"
+    again
+    get none / >/dev/null
+    grep -q 'This box is locked\|Switch on the security chip' "$t/page" || { r=no; echo "no page of a box that is $state"; }
+done
+rm "$t/volume"
+python3 -I - docs/style.md "$t/shown" <<'PY' || r=no
+import re, sys
+from html.parser import HTMLParser
+
+# what a page may hold is the last column of the table of parts, and is read
+# from there alone
+parts = open(sys.argv[1], encoding="utf-8").read().split("\n## Parts\n")[1].split("\n## ")[0]
+allowed = set()
+for line in parts.splitlines():
+    if line.startswith("| "):
+        allowed.update(re.findall(r"`([^`]+)`", line.rstrip(" |").rsplit("|", 1)[1]))
+found = {}
+
+
+class Page(HTMLParser):
+    def __init__(self, path):
+        super().__init__()
+        self.path, self.head = path, False
+
+    def handle_starttag(self, tag, attrs):
+        if tag in ("html", "head", "body"):
+            self.head = tag == "head"
+            return
+        if self.head:
+            return
+        names = [tag] + ["." + one for name, value in attrs if name == "class" for one in value.split()]
+        names += ["style=" for name, _ in attrs if name == "style"]
+        for name in names:
+            if name not in allowed:
+                found.setdefault(name, self.path)
+
+
+shown = [line.split() for line in open(sys.argv[2], encoding="utf-8")]
+for kept, _, path in shown:
+    Page(path).feed(open(kept, encoding="utf-8").read())
+for name, path in sorted(found.items()):
+    print(f"in no part of docs/style.md: {name}, on {path}")
+sys.exit(1 if found or not allowed or len(shown) < 40 else 0)
+PY
+row "Setup and every core page use only the components in docs/style.md." "$r"
 
 echo "$((n))/$n rows run"
 exit "$fail"

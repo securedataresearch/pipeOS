@@ -11,9 +11,12 @@ use door::{Account, Decided, Decision, EgressSummary, Job, Request, Response, Ro
 
 use super::Web;
 use super::help::Warning;
-use super::html::{esc, field, group, icon, is_owner, page_link, problem, row, warning_row};
+use super::html::{
+    Look, answers, button, buttons, choice, choice_at_end, esc, field, form_of, group, hidden, icon, is_owner,
+    lines_field, link_button, page_link, press, printed_row, problem, row, small_form, verdict, warning_row,
+};
 use super::http::{Answer, Asked};
-use super::pages::{moment, verdict};
+use super::pages::moment;
 use crate::asks::NOT_AN_ANSWER;
 use crate::wanted::{self, Wanted};
 use crate::work::{names, runs};
@@ -86,7 +89,7 @@ impl Web {
                     Some(_) => icon("yes", "ok"),
                     None => icon("clock", ""),
                 };
-                let end = format!(r#"<a class="btn" href="/jobs/one?job={}">Open</a>"#, esc(&job.name));
+                let end = link_button(Look::Soft, &format!("/jobs/one?job={}", job.name), "Open");
                 match job.runs.first() {
                     Some(last) if last.problem.is_some() => {
                         warning_row(&mark, &job.name, &how(job), &end, Warning::JobFailed)
@@ -95,7 +98,7 @@ impl Web {
                 }
             })
             .collect();
-        let new = r#"<div class="go"><a class="btn main pill" href="/jobs/one">New job</a></div>"#;
+        let new = &buttons(&link_button(Look::Big, "/jobs/one", "New job"));
         let body = if jobs.is_empty() {
             problem(why, Warning::JobRefused)
                 + &verdict(
@@ -152,21 +155,19 @@ impl Web {
         let fixed = if job.is_some() { "readonly" } else { "autofocus" };
         let more = format!(r#"autocapitalize="none" spellcheck="false" maxlength="63" {fixed}"#);
         let mut what = field("Name", "job", "text", name, &more);
-        // the first line end in a text area is not part of what is in it
-        what += &format!(
-            r#"<li><label class="entry"><span>Script</span><textarea name="script" rows="10" required spellcheck="false" autocapitalize="none">{}{}</textarea></label></li>"#,
-            "\n",
-            esc(script)
+        what += &lines_field(
+            "Script",
+            "script",
+            r#"rows="10" required spellcheck="false" autocapitalize="none""#,
+            script,
         );
         let days: String = DAYS
             .iter()
             .enumerate()
             .map(|(number, day)| {
                 let on = when.is_some_and(|when| when.days.iter().any(|on| usize::from(*on) == number));
-                let on = if on { " checked" } else { "" };
-                format!(
-                    r#"<li><label class="row"><span class="text"><b>{day}</b></span><input type="checkbox" name="day{number}"{on}></label></li>"#
-                )
+                let on = if on { "checked" } else { "" };
+                choice_at_end("checkbox", &format!("day{number}"), on, day)
             })
             .collect();
         let time = when.map_or("09:00".into(), |when| format!("{:02}:{:02}", when.hour, when.minute));
@@ -182,31 +183,22 @@ impl Web {
         // the page puts this device's own zone in a new one
         let new = if when.is_none() { " data-zone" } else { "" };
         if draft.new {
-            what += r#"<input type="hidden" name="new" value="yes">"#;
+            what += &hidden("new", "yes");
         }
-        let mut body = above.to_string()
-            + &format!(
-                r#"<form method="post" action="/jobs/save" class="form"{new}>{}{}{}<div class="go"><button class="btn main pill">Save</button></div></form>"#,
-                group(
-                    "What it runs",
-                    &what,
-                    "It runs as a user of its own, for ten minutes at most."
-                ),
-                group("Days", &days, "With no day ticked it runs only when you press Run now."),
-                group("At", &times, "It stays the same local time when the clocks change."),
-            );
+        let inside = group(
+            "What it runs",
+            &what,
+            "It runs as a user of its own, for ten minutes at most.",
+        ) + &group("Days", &days, "With no day ticked it runs only when you press Run now.")
+            + &group("At", &times, "It stays the same local time when the clocks change.")
+            + &buttons(&button(Look::Big, "Save"));
+        let mut body = above.to_string() + &form_of("/jobs/save", new, &inside);
         // what the job says for itself: a role that waits for an Owner says
         // for what, and this is where an Owner reads it
         if !draft.printed.trim().is_empty() {
-            let lines: String = draft
-                .printed
-                .trim()
-                .lines()
-                .map(|line| format!("<li><span class=\"text\"><small>{}</small></span></li>", esc(line)))
-                .collect();
             body += &group(
                 "What it last printed",
-                &lines,
+                &printed_row(draft.printed.trim()),
                 "The end of it, from its last run or the one going on now.",
             );
         }
@@ -328,20 +320,20 @@ impl Web {
     /// answers. `back` is the page to show afterwards.
     pub(super) fn asks_of(&self, jobs: &[Job], back: &str) -> String {
         let not_now = super::held(&self.not_now);
-        let rows = jobs.iter().flat_map(wanted::of).filter(|one| !not_now.contains(one)).map(|one| {
-            let hidden = format!(
-                r#"<input type="hidden" name="job" value="{}"><input type="hidden" name="site" value="{}"><input type="hidden" name="older" value="{}"><input type="hidden" name="back" value="{}">"#,
-                esc(&one.job),
-                esc(&one.site),
-                if one.older { "yes" } else { "" },
-                esc(back),
-            );
-            let end = format!(
-                r#"<form method="post" action="/jobs/not-now">{hidden}<button class="btn">Not now</button></form><form method="post" action="/jobs/allow">{hidden}<button class="btn main">Allow</button></form>"#
-            );
-            let second = "It was stopped when it last ran. Allow it if this job should use that site.";
-            warning_row(&icon("world", ""), &one.sentence(), second, &end, Warning::SiteRefused)
-        });
+        let rows = jobs
+            .iter()
+            .flat_map(wanted::of)
+            .filter(|one| !not_now.contains(one))
+            .map(|one| {
+                let sent = hidden("job", &one.job)
+                    + &hidden("site", &one.site)
+                    + &hidden("older", if one.older { "yes" } else { "" })
+                    + &hidden("back", back);
+                let end = press("/jobs/not-now", "", &sent, &button(Look::Soft, "Not now"))
+                    + &press("/jobs/allow", "", &sent, &button(Look::Main, "Allow"));
+                let second = "It was stopped when it last ran. Allow it if this job should use that site.";
+                warning_row(&icon("world", ""), &one.sentence(), second, &end, Warning::SiteRefused)
+            });
         rows.collect()
     }
 
@@ -444,7 +436,7 @@ impl Web {
         if published.is_empty() {
             body += &group("Published", &row(&icon("file", ""), "Nothing yet", "", ""), "");
         } else if is_owner(who) {
-            let choose = r#"<a class="btn" href="/results/old">Choose</a>"#;
+            let choose = &link_button(Look::Soft, "/results/old", "Choose");
             let old = row(
                 &icon("clock", ""),
                 "Clear old results",
@@ -627,10 +619,10 @@ fn clear_row(job: &str, name: &str, before: u64, many: usize) -> String {
         return row(&icon("clock", ""), name, "None", "");
     }
     let many = counted(many);
-    let job = esc(job);
-    let end = format!(
-        r#"<form method="post" action="/results/clear" data-sure="Clear {many} of {job}?" data-lost="Their files are gone for good."><input type="hidden" name="job" value="{job}"><input type="hidden" name="before" value="{before}"><button class="btn">Clear</button></form>"#
-    );
+    let (raw, job) = (job, esc(job));
+    let sure = format!(r#" data-sure="Clear {many} of {job}?" data-lost="Their files are gone for good.""#);
+    let sent = hidden("job", raw) + &hidden("before", &before.to_string());
+    let end = press("/results/clear", &sure, &sent, &button(Look::Soft, "Clear"));
     row(&icon("clock", ""), name, &many, &end)
 }
 
@@ -659,10 +651,9 @@ fn trusts(decisions: &str, job: &str) -> String {
 /// Under the form: how it went, and what else there is to do with it.
 fn about(job: &Job, trusts: &str) -> String {
     let name = esc(&job.name);
-    let press = |to: &str, more: &str, hidden: &str, button: &str| {
-        format!(
-            r#"<form method="post" action="{to}"{more}><input type="hidden" name="job" value="{name}">{hidden}<button class="btn">{button}</button></form>"#
-        )
+    let act = |to: &str, more: &str, also: &str, words: &str| {
+        let sent = hidden("job", &job.name) + also;
+        press(to, more, &sent, &button(Look::Soft, words))
     };
     let mut runs: String = job
         .runs
@@ -696,14 +687,14 @@ fn about(job: &Job, trusts: &str) -> String {
     let now = if job.running {
         "Running now".into()
     } else {
-        press("/jobs/run", "", "", "Run now")
+        act("/jobs/run", "", "", "Run now")
     };
-    let (is, turn, button) = if job.trusted {
+    let (is, turn, turns) = if job.trusted {
         ("What it leaves is published at once", "no", "Hold results")
     } else {
         ("What it leaves waits for somebody to approve it", "yes", "Trust it")
     };
-    let trusted = format!(r#"<input type="hidden" name="trusted" value="{turn}">"#);
+    let trusted = hidden("trusted", turn);
     let (put, turn, put_button) = if job.to_files {
         let put = format!("What is approved is put there too, with {} before its name", job.name);
         (put, "no", "Stop")
@@ -714,13 +705,13 @@ fn about(job: &Job, trusts: &str) -> String {
             "Put it there too",
         )
     };
-    let to_files = format!(r#"<input type="hidden" name="to-files" value="{turn}">"#);
+    let to_files = hidden("to-files", turn);
     let mut reaches: String = job
         .egress
         .hosts
         .iter()
         .map(|site| {
-            let hidden = format!(r#"<input type="hidden" name="site" value="{}">"#, esc(site));
+            let sent = hidden("site", site);
             let where_ = if door::in_the_office(site) {
                 "In this office"
             } else {
@@ -730,7 +721,7 @@ fn about(job: &Job, trusts: &str) -> String {
                 &icon("world", ""),
                 site,
                 where_,
-                &press("/jobs/forget", "", &hidden, "Stop"),
+                &act("/jobs/forget", "", &sent, "Stop"),
             )
         })
         .collect();
@@ -739,7 +730,7 @@ fn about(job: &Job, trusts: &str) -> String {
             &icon("key", ""),
             "Sites that protect what is sent in an older way",
             "",
-            &press("/jobs/forget", "", "", "Stop"),
+            &act("/jobs/forget", "", "", "Stop"),
         );
     }
     let hint = if reaches.is_empty() {
@@ -752,12 +743,7 @@ fn about(job: &Job, trusts: &str) -> String {
         r#" data-sure="Remove {name}?" data-lost="Its script, its files and what waits for approval are erased. What it published stays.""#
     );
     let tick = |field: &str, on: bool, text: &str, second: &str| {
-        format!(
-            r#"<li><label class="row"><input type="checkbox" name="{field}"{}><span class="text"><b>{}</b><small>{}</small></span></label></li>"#,
-            if on { " checked" } else { "" },
-            esc(text),
-            esc(second)
-        )
+        choice("checkbox", field, if on { "checked" } else { "" }, text, second)
     };
     let mut always = tick(
         "kept",
@@ -769,9 +755,10 @@ fn about(job: &Job, trusts: &str) -> String {
         let has = job.keys.iter().any(|one| one == key);
         always += &tick(key, has, &format!("Hand it the {called} key"), "From the Secrets page");
     }
-    let always = format!(
-        r#"<form method="post" action="/jobs/kept" class="form"><input type="hidden" name="job" value="{name}">{}<div class="go"><button class="btn">Save</button></div></form>"#,
-        group("All the time, and with keys", &always, "")
+    let always = small_form(
+        "/jobs/kept",
+        &(hidden("job", &job.name) + &group("All the time, and with keys", &always, "")),
+        "Save",
     );
     let trusts = if trusts.is_empty() {
         String::new()
@@ -792,19 +779,19 @@ fn about(job: &Job, trusts: &str) -> String {
                     &icon("person", ""),
                     "Approval",
                     is,
-                    &press("/jobs/trust", "", &trusted, button),
+                    &act("/jobs/trust", "", &trusted, turns),
                 )
                 + &row(
                     &icon("file", ""),
                     "Office files",
                     &put,
-                    &press("/jobs/to-files", "", &to_files, put_button),
+                    &act("/jobs/to-files", "", &to_files, put_button),
                 )
                 + &row(
                     &icon("no", ""),
                     "Remove it",
                     "",
-                    &press("/jobs/remove", &remove, "", "Remove"),
+                    &act("/jobs/remove", &remove, "", "Remove"),
                 )),
             "",
         )
@@ -824,11 +811,7 @@ fn files(one: &Left, at: &str) -> String {
 }
 
 fn waits(folder: &Path, one: &Left, to_files: bool) -> String {
-    let hidden = format!(
-        r#"<input type="hidden" name="job" value="{}"><input type="hidden" name="run" value="{}">"#,
-        esc(&one.job),
-        one.run
-    );
+    let sent = hidden("job", &one.job) + &hidden("run", &one.run.to_string());
     let rows = files(one, "/results/waiting") + &egress_rows(folder, one);
     let hint = if to_files {
         "Once approved, these are also put in Office files, where every job can read them."
@@ -836,8 +819,13 @@ fn waits(folder: &Path, one: &Left, to_files: bool) -> String {
         ""
     };
     group(&format!("{} waits for approval", title(one)), &rows, hint)
-        + &format!(
-            r#"<div class="answers"><form method="post" action="/results/reject" data-sure="Reject this result?" data-lost="Its files are erased.">{hidden}<button class="btn">Reject</button></form><form method="post" action="/results/approve">{hidden}<button class="btn main">Approve</button></form></div>"#
+        + &answers(
+            &(press(
+                "/results/reject",
+                r#" data-sure="Reject this result?" data-lost="Its files are erased.""#,
+                &sent,
+                &button(Look::Soft, "Reject"),
+            ) + &press("/results/approve", "", &sent, &button(Look::Main, "Approve"))),
         )
 }
 

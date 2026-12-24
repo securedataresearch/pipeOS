@@ -7,10 +7,13 @@ use door::{Account, JobRequest, Request, Response, Role};
 
 use super::Web;
 use super::help::Warning;
-use super::html::{esc, field, group, icon, is_owner, problem, row};
+use super::html::{
+    Look, NO_ENTER, buttons, choosing_button, entry, field, form_of, group, hidden, icon, input, is_owner, lines_field,
+    link_button, problem, row, small_form, words_row,
+};
 use super::http::{Answer, Asked};
 use super::jobs::JobDraft;
-use super::pages::{moment, small_form};
+use super::pages::moment;
 use crate::asks::NOT_AN_ANSWER;
 
 /// How many answers a person's first page shows, the latest first.
@@ -55,14 +58,19 @@ impl Web {
             }
         } else {
             let fields = field("A short name", "name", "text", "", r#"maxlength="60""#)
-                + r#"<li><label class="entry"><span>What should it do, and how often?</span><textarea name="words" rows="4" required maxlength="2000"></textarea></label></li>"#;
+                + &lines_field(
+                    "What should it do, and how often?",
+                    "words",
+                    r#"rows="4" required maxlength="2000""#,
+                    "",
+                );
             let hint =
                 "Say what it starts from, what you want back and who looks at it. An Owner reads this and answers.";
             body += &small_form("/requests/ask", &group("Ask for a job", &fields, hint), "Send");
             let rows: String = all
                 .iter()
                 .filter(|one| one.by == who.name)
-                .map(|one| row(&mark(one), &one.name, &state(one), "") + &said(&one.words))
+                .map(|one| row(&mark(one), &one.name, &state(one), "") + &words_row(&one.words))
                 .collect();
             if !rows.is_empty() {
                 body += &group("Your requests", &rows, "");
@@ -126,7 +134,7 @@ impl Web {
             &one.name,
             &format!("Asked by {} on {}", one.by, moment(one.at)),
             "",
-        ) + &said(&one.words);
+        ) + &words_row(&one.words);
         let asked = group(
             "What was asked",
             &asked,
@@ -145,7 +153,7 @@ impl Web {
             1 => "Somebody asks for a job".to_string(),
             more => format!("{more} requests for a job wait"),
         };
-        let end = r#"<a class="btn" href="/requests">See requests</a>"#;
+        let end = &link_button(Look::Soft, "/requests", "See requests");
         row(&icon("person", ""), &title, "Say yes or no, and they are told", end)
     }
 
@@ -174,30 +182,20 @@ impl Web {
 /// given once, and by nobody by accident.
 fn to_answer(one: &JobRequest) -> String {
     let second = format!("Asked by {} on {}", one.by, moment(one.at));
-    let rows = row(&icon("person", ""), &one.name, &second, &make_it(one)) + &said(&one.words);
-    let words = r#"<li><label class="entry"><span>A few words for them, if you like</span><input type="text" name="words" maxlength="200"></label></li>"#;
+    let rows = row(&icon("person", ""), &one.name, &second, &make_it(one)) + &words_row(&one.words);
+    let words = entry(
+        "A few words for them, if you like",
+        &input("text", "words", "", r#"maxlength="200""#),
+    );
     let id = one.id;
-    format!(
-        r#"{}<form method="post" action="/requests/answer" class="form"><button disabled hidden></button><input type="hidden" name="id" value="{id}">{}<div class="go"><button class="btn" name="answer" value="no">No</button><button class="btn main" name="answer" value="yes">Yes</button></div></form>"#,
-        group("Waits for your answer", &rows, ""),
-        group("", words, ""),
-    )
+    let choices =
+        choosing_button(Look::Soft, "answer", "no", "No") + &choosing_button(Look::Main, "answer", "yes", "Yes");
+    let inside = NO_ENTER.to_string() + &hidden("id", &id.to_string()) + &group("", &words, "") + &buttons(&choices);
+    group("Waits for your answer", &rows, "") + &form_of("/requests/answer", "", &inside)
 }
 
 fn make_it(one: &JobRequest) -> String {
-    format!(
-        r#"<a class="btn" href="/jobs/one?request={}">Make this job</a>"#,
-        one.id
-    )
-}
-
-/// What somebody typed, as they laid it out.
-fn said(words: &str) -> String {
-    let lines: Vec<String> = words.lines().map(esc).collect();
-    format!(
-        r#"<li><div class="row"><span class="text">{}</span></div></li>"#,
-        lines.join("<br>")
-    )
+    link_button(Look::Soft, &format!("/jobs/one?request={}", one.id), "Make this job")
 }
 
 fn mark(one: &JobRequest) -> String {

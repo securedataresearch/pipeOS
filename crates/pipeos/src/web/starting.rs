@@ -15,9 +15,9 @@ use door::{Request, Response, Verdict};
 
 use super::held;
 use super::help::{self, Warning};
-use super::html::{alone, esc, icon};
+use super::html::{alert, alone, esc, hero, hint_line, icon};
 use super::http::{Answer, Asked};
-use super::pages::{self, hero};
+use super::pages;
 use crate::asks::Asks;
 
 /// The short answer for a program: whether the pages are served, why not,
@@ -86,7 +86,7 @@ pub fn serial(door: &Asks) -> Option<String> {
 /// before anyone has named it.
 pub fn which(serial: Option<&str>) -> String {
     serial.map_or_else(String::new, |serial| {
-        format!(r#"<p class="hint">This machine's serial number: {}</p>"#, esc(serial))
+        hint_line(&format!("This machine's serial number: {}", esc(serial)))
     })
 }
 
@@ -117,12 +117,10 @@ fn page(why: &str, serial: Option<&str>) -> String {
         &icon("box", "big"),
         "This box is not ready",
         "It has started, and cannot show its pages yet. This page looks again by itself.",
-    ) + &format!(
-        r#"<p class="bad" role="alert">It waits for {}.</p>{}<p class="hint">pipeOS {}</p>"#,
-        esc(why),
-        help::line(Warning::NotReady),
-        esc(&release::Version::built_as_text())
-    ) + &which(serial);
+    ) + &alert(&format!("It waits for {why}."))
+        + &help::line(Warning::NotReady)
+        + &hint_line(&format!("pipeOS {}", esc(&release::Version::built_as_text())))
+        + &which(serial);
     alone("This box is not ready", None, &body)
 }
 

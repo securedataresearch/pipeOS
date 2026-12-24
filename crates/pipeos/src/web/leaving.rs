@@ -8,7 +8,7 @@ use std::fs;
 use door::{Account, Decided, Decision, Role, in_the_office};
 
 use super::Web;
-use super::html::{esc, group, icon, row};
+use super::html::{Look, button, group, hidden, icon, press, row};
 use super::http::Answer;
 
 /// What each service sends, as `image/outside` says it.
@@ -147,11 +147,8 @@ impl Web {
                         second += &format!(", allowed by {by}");
                     }
                     let end = if stop {
-                        format!(
-                            r#"<form method="post" action="/jobs/forget"><input type="hidden" name="back" value="/leaving"><input type="hidden" name="job" value="{}"><input type="hidden" name="site" value="{}"><button class="btn">Stop</button></form>"#,
-                            esc(&job.name),
-                            esc(site)
-                        )
+                        let sent = hidden("back", "/leaving") + &hidden("job", &job.name) + &hidden("site", site);
+                        press("/jobs/forget", "", &sent, &button(Look::Soft, "Stop"))
                     } else {
                         String::new()
                     };
