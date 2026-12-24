@@ -73,11 +73,15 @@ pub(super) struct JobDraft<'a> {
 }
 
 /// What an Owner reads before handing a job a key (#521).
-const USING_A_KEY: &str = "A job never sees a key you hand it, but can use it while it runs. \
+const USING_A_KEY: &str = "A job that only reads the office's files and writes a result needs none of \
+    this: leave it as it is. A job never sees a key you hand it, but can use it while it runs. \
     With a Claude key it can use up your Claude allowance. With the GitHub key it can read and push to \
     every repository that key reaches, and open and merge pull requests, which starts whatever runs on a \
     change. With \
     the pipe key it can read and post as you on every board that key reaches.";
+
+/// Under each key a job can be handed.
+const HANDED: &str = "Only for a job that needs it. From the Secrets page";
 
 impl Web {
     pub(super) fn the_jobs(&self) -> Result<(Vec<Job>, PathBuf), String> {
@@ -701,7 +705,12 @@ fn about(job: &Job, trusts: &str) -> String {
     let (is, turn, turns) = if job.trusted {
         ("What it leaves is published at once", "no", "Hold results")
     } else {
-        ("What it leaves waits for somebody to approve it", "yes", "Trust it")
+        (
+            "What it leaves waits for somebody to approve it. That is the safe way: leave it so until its \
+             results have come out right a few times.",
+            "yes",
+            "Publish at once",
+        )
     };
     let trusted = hidden("trusted", turn);
     let (put, turn, put_button) = if job.to_files {
@@ -762,7 +771,7 @@ fn about(job: &Job, trusts: &str) -> String {
     );
     for (key, called) in door::KEYS {
         let has = job.keys.iter().any(|one| one == key);
-        always += &tick(key, has, &format!("Hand it the {called} key"), "From the Secrets page");
+        always += &tick(key, has, &format!("Hand it the {called} key"), HANDED);
     }
     let always = small_form(
         "/jobs/kept",
