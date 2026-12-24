@@ -25,7 +25,7 @@
 //! record of it that could disagree. The rules for what a job may be are
 //! #386's; this is only how one is kept apart from everything else.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, DirBuilder, File, OpenOptions};
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt, chown};
@@ -528,9 +528,12 @@ pub fn list(data: &Path, working: &Working) -> Result<Vec<Job>, String> {
             .filter_map(|(at, line)| run_of(line, zone.as_ref(), refusals(at)))
             .collect();
         let running = RUNNING.lock().unwrap_or_else(PoisonError::into_inner).contains(&folder);
-        let current = running
-            .then(|| current_run(last_started(&folder), working, &name, zone.as_ref(), now()))
-            .flatten();
+        let started = STARTED
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(&folder)
+            .copied();
+        let current = started.map(|started| current_run(started, zone.as_ref(), now()));
         Job {
             name,
             when: plan.when,
@@ -573,25 +576,15 @@ fn run_of(line: &str, zone: Option<&when::Zone>, refusals: usize) -> Option<JobR
     })
 }
 
-/// The run going on, which is not in the history until it ends. None in the
-/// moment before its start is written down, when what is written is the start
-/// of the run before it.
-fn current_run(
-    started: Option<u64>,
-    working: &Working,
-    name: &str,
-    zone: Option<&when::Zone>,
-    now: u64,
-) -> Option<JobRun> {
-    let last = working.last_of_history(name, 1);
-    let ended = last.first().and_then(|line| serde_json::from_str::<Kept>(line).ok());
-    let started = started.filter(|started| ended.is_none_or(|ended| ended.started != *started))?;
-    Some(JobRun {
+/// The run going on, which is not in the history until it ends: it began at
+/// `started`, as [`STARTED`] has it.
+fn current_run(started: u64, zone: Option<&when::Zone>, now: u64) -> JobRun {
+    JobRun {
         at: at(started, zone),
         seconds: now.saturating_sub(started),
         problem: None,
         network: EgressSummary::default(),
-    })
+    }
 }
 
 /// A moment as clocks where the job's schedule is say it, or else in UTC.
@@ -827,15 +820,25 @@ impl Running {
 
 impl Drop for Running {
     fn drop(&mut self) {
+        STARTED.lock().unwrap_or_else(PoisonError::into_inner).remove(&self.0);
         RUNNING.lock().unwrap_or_else(PoisonError::into_inner).remove(&self.0);
     }
 }
+
+/// When each run that is going on began. Kept here and not read from the
+/// stick, where the start of a run and of the one before it can be the same
+/// second: a job run again at once was then shown as not running.
+static STARTED: Mutex<BTreeMap<PathBuf, u64>> = Mutex::new(BTreeMap::new());
 
 /// Writes down that a job starts now, straight to the stick: after a power
 /// cut the box must not think it has yet to run, and run it twice (#520).
 fn write_started(folder: &Path) -> io::Result<u64> {
     let now = now();
     write_whole(folder, "last-started", &now.to_string())?;
+    STARTED
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .insert(folder.to_path_buf(), now);
     Ok(now)
 }
 
@@ -1159,18 +1162,18 @@ mod tests {
     }
 
     #[test]
-    fn a_run_going_on_is_shown_once_its_start_is_written_down() {
+    fn a_run_going_on_is_shown_from_when_its_start_is_written_down_until_it_ends() {
         let dir = std::env::temp_dir().join(format!("pipeosd-current-{}", std::process::id()));
-        let working = Working::new(&dir.join("memory"), &dir.join("stick"));
-        fs::create_dir_all(dir.join("stick/history")).unwrap();
-        let current = |started| current_run(started, &working, "report", None, 190);
-        // a job that has never run, in its first moment and then
-        assert_eq!(current(None), None);
-        assert_eq!(current(Some(100)).map(|run| run.seconds), Some(90));
-        // what is written down is still the run before this one
-        let line = r#"{"code":0,"problem":null,"seconds":3,"started":100}"#;
-        working.add_to_history("report", line).unwrap();
-        assert_eq!(current(Some(100)), None);
+        fs::create_dir_all(&dir).unwrap();
+        let started = |folder: &Path| STARTED.lock().unwrap().get(folder).copied();
+        let run = Running::begin(&dir).unwrap();
+        assert_eq!(started(&dir), None);
+        let began = write_started(&dir).unwrap();
+        // also when the run before it began in the same second
+        assert_eq!(started(&dir), Some(began));
+        assert_eq!(current_run(began, None, began + 90).seconds, 90);
+        drop(run);
+        assert_eq!(started(&dir), None);
         fs::remove_dir_all(&dir).unwrap();
     }
 
