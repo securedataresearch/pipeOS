@@ -14,6 +14,7 @@ use std::io::Write as _;
 use std::os::unix::ffi::OsStrExt as _;
 use std::os::unix::fs::OpenOptionsExt as _;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::thread;
 use std::time::Duration;
@@ -151,9 +152,11 @@ struct Held {
     written: String,
 }
 
-/// The box's one list.
+/// The box's one list, and whether a health verdict since the last look was
+/// a fail. That is only marked when it is given: the verdict must not wait
+/// for a stick that hangs, which is one of the things it tells of.
 #[derive(Debug, Default)]
-pub struct Notices(Mutex<Held>);
+pub struct Notices(Mutex<Held>, AtomicBool);
 
 impl Notices {
     fn held(&self) -> MutexGuard<'_, Held> {
@@ -287,12 +290,16 @@ pub fn look(settings: &Settings) {
     }
 }
 
-/// Writes down what a health verdict said.
-pub fn verdict(settings: &Settings, verdict: &Verdict) {
-    let holding: &[Noticed] = match verdict {
-        Verdict::Pass {} => &[],
-        Verdict::Fail { .. } => &[Noticed::Unwell {}],
-    };
+/// Has the next look write down that this verdict was a fail.
+pub fn heard(settings: &Settings, verdict: &Verdict) {
+    if matches!(verdict, Verdict::Fail { .. }) {
+        settings.notices.1.store(true, Ordering::Relaxed);
+    }
+}
+
+/// Writes down whether the box is well.
+fn verdict(settings: &Settings, well: bool) {
+    let holding: &[Noticed] = if well { &[] } else { &[Noticed::Unwell {}] };
     let noted = change(settings, |list| {
         list.settle(|one| matches!(one, Noticed::Unwell {}), holding, clock::now());
     });
@@ -360,7 +367,13 @@ pub fn watch(settings: &Settings) {
         look(settings);
         if looks % HEALTH_EVERY == HEALTH_EVERY - 1 {
             let found = health::verdict(health::checks(&places(settings)), settings.health_limit);
-            verdict(settings, &found);
+            heard(settings, &found);
+            if matches!(found, Verdict::Pass {}) {
+                verdict(settings, true);
+            }
+        }
+        if settings.notices.1.swap(false, Ordering::Relaxed) {
+            verdict(settings, false);
         }
         looks = looks.wrapping_add(1);
         thread::sleep(EVERY);
