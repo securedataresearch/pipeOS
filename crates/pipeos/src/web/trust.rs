@@ -91,7 +91,8 @@ impl Web {
         if asked.path == FILE {
             return Some(Answer::file("application/x-x509-ca-cert", authority.into_bytes()));
         }
-        Some(page(&name, host, asked.header("user-agent").unwrap_or_default()))
+        let browser = asked.header("user-agent").unwrap_or_default();
+        Some(page(&name, host, browser, self.boxes.in_a_cluster()))
     }
 
     /// The authority that signed for `host`, or for the shared name when the
@@ -114,7 +115,7 @@ fn second(chain: &str) -> Option<&str> {
     chain.get(at..)
 }
 
-fn page(name: &str, host: &str, browser: &str) -> Answer {
+fn page(name: &str, host: &str, browser: &str, in_a_cluster: bool) -> Answer {
     let own = DEVICES
         .iter()
         .position(|(marks, _, _)| marks.iter().any(|mark| browser.contains(mark)))
@@ -153,8 +154,13 @@ fn page(name: &str, host: &str, browser: &str) -> Answer {
         + &steps(own)
         + &format!(r#"<div class="go"><a class="btn main pill" href="{FILE}">Get the file</a></div>"#)
         + &format!(
-            r#"<p class="hint">The file lets this device recognise {} and nothing else: it cannot vouch for any other site. If a box is taken out of your cluster the boxes make a new file, and the warning comes back until you do this again.</p>"#,
-            esc(name)
+            r#"<p class="hint">The file lets this device recognise {} and nothing else: it cannot vouch for any other site.{}</p>"#,
+            esc(name),
+            if in_a_cluster {
+                " If a box is taken out of your cluster the boxes make a new file, and the warning comes back until you do this again."
+            } else {
+                ""
+            }
         )
         + r#"<h2>On another kind of device</h2>"#
         + &others

@@ -8,16 +8,22 @@
 
 use std::collections::BTreeSet;
 use std::io;
-use std::net::{Ipv4Addr, SocketAddr, SocketAddrV4, UdpSocket};
+use std::net::{IpAddr, Ipv4Addr, SocketAddr, SocketAddrV4, UdpSocket};
 use std::os::fd::AsRawFd;
 use std::process::Command;
 use std::time::{Duration, Instant};
+
+use crate::boxes::Limit;
 
 pub const GROUP: Ipv4Addr = Ipv4Addr::new(224, 0, 0, 251);
 const PORT: u16 = 5353;
 
 /// How often the name and the addresses are looked at again.
 const LOOK_AGAIN: Duration = Duration::from_secs(3);
+
+/// How many questions about our names are answered for one address in a
+/// minute. A device asks a few, and remembers the answer.
+const ASKS: u32 = 300;
 
 /// For how long others may remember an answer, in seconds.
 const REMEMBER: u32 = 120;
@@ -57,6 +63,7 @@ pub fn serve(wanted: impl Fn() -> BTreeSet<String>) -> io::Result<()> {
     let mut addresses = BTreeSet::new();
     let mut looked: Option<Instant> = None;
     let mut packet = [0; 9000];
+    let mut asks = Limit::new(ASKS);
     loop {
         if looked.is_none_or(|at| at.elapsed() >= LOOK_AGAIN) {
             let now = wanted();
@@ -95,6 +102,9 @@ pub fn serve(wanted: impl Fn() -> BTreeSet<String>) -> io::Result<()> {
         let Some((name, asked)) = asked else {
             continue;
         };
+        if !asks.allows(IpAddr::V4(*from.ip())) {
+            continue;
+        }
         // someone not using the mDNS port is an ordinary DNS client, and
         // gets an ordinary DNS answer
         let plain = from.port() != PORT;

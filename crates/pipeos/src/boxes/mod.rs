@@ -54,6 +54,12 @@ const LINKS: usize = 32;
 const FOR_MEMBERS: usize = 12;
 const LINKS_EACH: usize = 6;
 
+/// How much a box that is not a member may send in one line, and how many
+/// questions it may put on one link: a box that waits is asked two things and
+/// then told one, and one that was taken out says one.
+const LONGEST_FROM_A_STRANGER: usize = 128 * 1024;
+const STRANGER_QUESTIONS: usize = 4;
+
 /// How often a box begins to work out digits while they last, and how often
 /// with one address. Either end can know the digits before the other, and
 /// could begin again until they are the ones it wants (`docs/cluster.md`
@@ -315,7 +321,9 @@ impl Boxes {
             let boxes = boxes.clone();
             thread::spawn(move || work(&boxes));
         };
-        run(|boxes| boxes.around.listen(|| boxes.word()));
+        run(|boxes| {
+            boxes.around.listen(|| boxes.word(), |ip| boxes.is_at_a_member(ip));
+        });
         run(|boxes| {
             loop {
                 boxes.tick();
@@ -1377,7 +1385,7 @@ impl Boxes {
                 continue;
             };
             let from = *from.ip();
-            let a_member = held(&self.state).peers.values().any(|peer| peer.at == from);
+            let a_member = self.is_at_a_member(from);
             {
                 let mut links = held(&self.links);
                 let all: usize = links.1.values().sum();
@@ -1397,6 +1405,11 @@ impl Boxes {
                 self.link_ended(from);
             }
         }
+    }
+
+    /// Whether a member was last heard from this address.
+    fn is_at_a_member(&self, ip: Ipv4Addr) -> bool {
+        held(&self.state).peers.values().any(|peer| peer.at == ip)
     }
 
     fn link_ended(&self, from: Ipv4Addr) {
@@ -1438,8 +1451,18 @@ impl Boxes {
         let peer = talk.link.peer().id();
         // the digits being worked out on this link
         let mut comparing: Option<(String, String)> = None;
+        let is_a_member = || held(&self.state).members.get(&peer).is_some();
+        let mut from_a_stranger = 0;
         loop {
-            let ask: Ask = match talk.hear() {
+            let heard = if is_a_member() {
+                talk.hear()
+            } else if from_a_stranger < STRANGER_QUESTIONS {
+                from_a_stranger += 1;
+                talk.hear_at_most(LONGEST_FROM_A_STRANGER)
+            } else {
+                return Ok(());
+            };
+            let ask: Ask = match heard {
                 Ok(ask) => ask,
                 Err(e) if e.kind() == io::ErrorKind::InvalidData => {
                     return talk.say(&Told::No {
@@ -1448,7 +1471,6 @@ impl Boxes {
                 }
                 Err(_) => return Ok(()),
             };
-            let is_a_member = || held(&self.state).members.get(&peer).is_some();
             let told = match ask {
                 Ask::Count(piece) if is_a_member() => self.count_for(&mut talk, piece),
                 ask => self.told(ask, &talk.link, from, &mut comparing),

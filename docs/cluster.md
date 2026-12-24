@@ -260,6 +260,22 @@ version is, for at most 15 minutes. A box on a version from before this one
 is judged by its last health verdict. `pipeos upgrade`, typed on the box,
 does not wait.
 
+**Who may knock** (#359). What a box that is not a member can reach is
+limited. "Stranger" is here an address no member was last heard from, or on a
+link, keys that are not a member's. A box that has just started knows no
+member's address until it first hears it.
+
+| Way in | At once | Size | How long | A minute from one address |
+|---|---|---|---|---|
+| Boxes, TCP 7473 | 6 from one address, 20 from strangers, 32 in all | 128 KiB a line, 4 questions a link, from a stranger | 8 s | 30 links from a stranger |
+| Boxes, UDP 7473 | one at a time; 64 boxes remembered, and members | 64 bytes | remembered 10 s | 120 from a stranger |
+| Names, UDP 5353 | one at a time | 9000 bytes | nothing is kept | 300 questions about its names |
+| Pages, TCP 80 and 443 | 24 from one address, 128 in all | 16 KiB of headers, 64 KiB of body without signing in | 20 s to ask, 20 s to take the answer | 1800 connections, 600 requests, 10 passwords |
+| ssh, TCP 22, when on | 16 from one address; 4 logging in from one, 60 in all | as sshd has it | 30 s to log in | 120 connections |
+| The runner's app, TCP 8080 | 32 from one address | the app's own | the app's own | 600 connections |
+
+The last two are held by the firewall and `sshd_config`.
+
 ## 7. The name `pipeos.local` (#428)
 
 - One member answers the name. Each box also answers its own name always.
