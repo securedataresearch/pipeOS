@@ -121,7 +121,27 @@ still holds them (#430).
 
 ## 6. What one box may ask another
 
-Read only, and only these:
+This is every question there is (`Ask` in `crates/pipeos/src/boxes/talk.rs`;
+`scripts/check-cluster` holds the two against each other). A box is never
+taken for an Owner: whatever is not here is refused. A box with an Owner
+opens no link to one that never was a member, and tells one that was taken
+out only that it was. The last three are for a box that waits.
+
+| Question | What it gets or does |
+|---|---|
+| `here` | that box's member list, version, last health verdict and whether it has the name |
+| `authority` | the authority for `pipeos.local`, which every member holds |
+| `work` | names and times of its jobs, what waits for review, its notices |
+| `files` | names and sizes of its files |
+| `count` | a piece of numbers sieved for primes |
+| `take-account` | an account an Owner copies there |
+| `drop-account` | the same account taken away again |
+| `take-key` | a key an Owner typed in for every box, or its being forgotten |
+| `update` | the newest version that box's own list offers, installed there |
+| `compare`, `reveal` | the six digits; only a box that waits answers |
+| `join` | the membership, for a box that waits, from one it worked out digits with |
+
+What is read, and only this:
 
 - its health verdict, version and whether an update is under way;
 - for the cluster page (#429): its jobs and next runs, what is waiting for
