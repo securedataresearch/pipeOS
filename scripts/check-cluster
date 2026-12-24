@@ -1,11 +1,16 @@
 #!/bin/sh
-# inputs: @programs scripts/door-stand-ins scripts/as-root scripts/team-stand-ins image/trial-keys/ docs/cluster.md
+# inputs: @programs scripts/door-stand-ins scripts/as-root scripts/cluster-boxes image/trial-keys/ docs/cluster.md
 #
 # Four boxes on one network (#359, #400, #428): the two programs as built for
 # a box, four times, each in a network of its own with a cable to one switch.
 # No virtual machine is started. Needs curl, ip, nsenter and unshare, and
 # root or a user namespace with users to spare (scripts/as-root): a job runs
 # as a user of its own.
+#
+# How boxes join, what each shows and is told of the others, and how one is
+# taken out. Updating and working together is in scripts/check-cluster-work,
+# and a box brought back from a backup in scripts/check-cluster-back: apart, so
+# that they run side by side.
 set -eu
 cd "$(dirname "$0")/.."
 if [ "${1:-}" != inside ]; then
@@ -21,83 +26,7 @@ if [ "${1:-}" != inside ]; then
     scripts/as-root "$t" unshare --net --pid --fork --kill-child --mount-proc sh "$0" inside "$t" "$bin"; exit
 fi
 t=$2 bin=$3
-# the boxes' data, where the user of a job can reach it whatever TMPDIR says
-d=$(mktemp -d /tmp/check-cluster.XXXXXX)
-chmod 0755 "$d"
-
-n=0; fail=0
-row() { n=$((n + 1)); if [ "$2" = ok ]; then echo "PASS $n $1"; else echo "FAIL $n $1"; fail=1; fi; }
-programs=''
-# shellcheck disable=SC2329  # run by the trap
-finish() {
-    for p in $programs; do kill -KILL "$p" 2>/dev/null || true; done
-    rm -rf "$d"
-    [ "$fail" = 0 ] || tail -n 12 "$t"/box?/daemon.log "$t"/box?/web.log
-}
-trap finish EXIT
-ip link add switch type bridge; ip link set switch up; ip addr add 10.9.0.1/24 dev switch
-
-# box N: its own network, 10.9.0.1N, and its own data
-in_box() { number=$1; shift; eval "holder=\$holder$number"; nsenter -t "$holder" -n "$@"; }
-plug() { ip link set "cable$1" up; }
-unplug() { ip link set "cable$1" down; }
-make_box() {
-    unshare -n sleep 3600 & eval "holder$1=$!"; programs="$programs $!"
-    until [ "$(readlink "/proc/$!/ns/net")" != "$(readlink /proc/$$/ns/net)" ]; do sleep 0.05; done
-    ip link add "cable$1" type veth peer name port netns "$!"
-    ip link set "cable$1" master switch
-    in_box "$1" ip link set lo up; in_box "$1" ip link set port up
-    in_box "$1" ip addr add "10.9.0.1$1/24" dev port
-    mkdir -p "$t/box$1" "$d/box$1"
-    ln -s "$d/box$1" "$t/box$1/data"
-    echo "/dev/sda4 $d/box$1 ext4 rw 0 0" > "$t/box$1/mounts"
-}
-switch_on() {
-    b=$t/box$1
-    rm -f "$b/door.sock"
-    eval "holder=\$holder$1"
-    # in the box's own network, as its jobs then are: each has its own ports
-    # shellcheck disable=SC2086  # nothing, or two options and their values
-    PATH="$t/bin:$PATH" nsenter -t "$holder" -n "$t/pipeosd-2027.03" --allow-uid "$(id -u)" --manage-uid 802 --socket "$b/door.sock" --sys-root "$t/sys" \
-        --data-volume "$d/box$1" --mounts "$b/mounts" --release-keys "$PWD/image/trial-keys" ${drive_options:-} 2>>"$b/daemon.log" &
-    eval "daemon$1=$!"; programs="$programs $!"
-    until [ -S "$b/door.sock" ]; do sleep 0.05; done
-    nsenter -t "$holder" -n "$bin/pipeos" --socket "$b/door.sock" dashboard 2>>"$b/web.log" &
-    eval "web$1=$!"; programs="$programs $!"
-    plug "$1"
-}
-# as when the power goes: the cable is dead first, so nobody is told
-switch_off() { unplug "$1"; eval "kill -KILL \$web$1 \$daemon$1"; eval "wait \$web$1 \$daemon$1" 2>/dev/null || true; }
-
-# get N PATH [options]: the page from box N, as the person whose cookies are in $t/jar
-get() {
-    number=$1 path=$2; shift 2
-    curl -sk --max-time 10 -b "$t/jar$number" -c "$t/jar$number" -o "$t/page" -w '%{http_code}' -H "Origin: https://10.9.0.1$number" "$@" "https://10.9.0.1$number$path" || true
-}
-# within SECONDS COMMAND: until it is so
-within() {
-    last=$(($(date +%s) + $1)); shift
-    until "$@"; do [ "$(date +%s)" -lt "$last" ] || return 1; sleep 0.3; done
-}
-# who answers for pipeos.local, as somebody on the switch hears it
-holders() {
-    python3 -I - "$@" <<'PY'
-import socket, struct, sys, time
-s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-s.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_IF, socket.inet_aton("10.9.0.1"))
-s.sendto(struct.pack("!6H", 7, 0, 1, 0, 0, 0) + b"\6pipeos\5local\0" + struct.pack("!HH", 1, 1), ("224.0.0.251", 5353))
-found, end = set(), time.monotonic() + 0.7
-while (left := end - time.monotonic()) > 0:
-    s.settimeout(left)
-    try: found.add(s.recvfrom(9000)[1][0])
-    except TimeoutError: break
-print(*sorted(found))
-PY
-}
-held_by() { [ "$(holders)" = "$1" ]; }
-page_has() { number=$1 path=$2 what=$3 many=$4; get "$number" "$path" >/dev/null; [ "$(grep -o "$what" "$t/page" | wc -l)" = "$many" ]; }
-list() { python3 -I -c 'import json,sys; print(json.dumps(json.load(open(sys.argv[1]))["content"]["members"], sort_keys=True))' "$t/box$1/data/state/cluster" 2>/dev/null; }
-same_lists() { for number in "$@"; do [ "$(list "$number")" = "$(list "$1")" ] || return 1; done; }
+. scripts/cluster-boxes
 
 for number in 1 2 3 4; do make_box "$number"; switch_on "$number"; done
 
@@ -168,8 +97,6 @@ code=$(get 1 /cluster/accept -X POST -d "${ids%&}")
     || { r=no; echo "$code"; sed -n 's/.*role="alert">\([^<]*\).*/\1/p' "$t/page"; tail -3 "$t"/box?/web.log "$t"/box?/daemon.log; }
 row "one click accepts all three, and every box has the same list ($(($(date +%s) - before)) seconds)" "$r"
 
-# they joined in the order of their ids, which differs each time
-joined_as() { for number in 2 3 4; do if grep -q "\"box-$1\"" "$t/box$number/data/state/name"; then echo "$number"; fi; done; }
 second=$(joined_as 2) third=$(joined_as 3) fourth=$(joined_as 4)
 
 grep -aq 'pipeos 1 who' "$t/wire1" && ! cat "$t"/wire? | grep -aqE 'four ordinary|PRIVATE KEY|ed25519' && r=ok || r=no
@@ -198,7 +125,6 @@ row "an Owner copied their account to every box, and signs in on the box the nam
 a=$(at_the_name "$second" --cacert "$t/trusted.crt" https://pipeos.local/sign-in)
 [ "$warned $gave $trusted $a" = '000 200 200 200' ] && r=ok || { r=no; echo "$warned $gave $trusted $a"; }
 row "a device that has trusted the cluster once sees no warning when the name moves" "$r"
-sign_in() { get "$1" /sign-in -X POST -d 'name=Sam&password=four+ordinary+words' >/dev/null; }
 r=ok
 for number in 2 3 4; do
     sign_in "$number"
@@ -239,7 +165,6 @@ third=$(joined_as 3)
 printf '#!/bin/sh\necho 42 > "$RESULTS/week.txt"\n' > "$t/report"
 printf '#!/bin/sh\necho why-it-broke; exit 1\n' > "$t/broken"
 printf '#!/bin/sh\n' > "$t/tidy"
-job_on() { number=$1; shift; "$bin/pipeos" --socket "$t/box$number/door.sock" "$@" >>"$t/jobs-made" 2>&1; }
 r=ok
 job_on "$second" set-job report "$t/report" && job_on "$second" set-job broken "$t/broken" \
     && job_on "$third" set-job tidy "$t/tidy" && job_on 1 set-job mine "$t/tidy" || r=no
@@ -299,7 +224,6 @@ get 1 /users/remove -X POST -d name=Ben >/dev/null
 row "a person sees on this page only what their role on each box allows; a box they have no account on shows as present, with no contents" "$r"
 
 # an Owner chooses the boxes (#428)
-id_of() { python3 -I -c 'import json,sys; m=json.load(open(sys.argv[1]))["content"]["members"]; print(next(i for i in m if m[i]["name"]==sys.argv[2]))' "$t/box1/data/state/cluster" "$1"; }
 # has_ada: which of the other boxes have the account
 has_ada() { for number in "$second" "$third" "$(joined_as 4)"; do if grep -q '"name":"Ada"' "$t/box$number/data/state/accounts"; then printf 'y'; else printf 'n'; fi; done; }
 get 1 /users/add -X POST -d 'name=Ada&password=seven+other+words+here&role=viewer' >/dev/null
@@ -543,166 +467,6 @@ b=$(get 1 /secrets/forget -X POST -d name=ANTHROPIC_API_KEY)
 [ "$r" = ok ] || { echo "$a $b"; sed -n 's/.*role="alert">\([^<]*\).*/\1/p' "$t/page"; ls "$t"/box?/data/vault/; tail -2 "$t"/box?/daemon.log; }
 row "an Owner types a key in once and every box holds it, unreadable on the way; forgotten on one, it is gone from all" "$r"
 
-# back on every box (#432). The first box and box-2 are given a stick with two
-# slots, the one they did not start from holding the version they ran before,
-# as the stand-in mount says it; the other two have none
-for number in 1 2 3 4; do
-    mkdir -p "$t/sys/devices/sdb/sdb$number" "$t/sys/class/block" "$t/dev"
-    echo "$number" > "$t/sys/devices/sdb/sdb$number/partition"
-    printf 'PARTN=%s\nPARTUUID=2222bbbb-0%s\n' "$number" "$number" > "$t/sys/devices/sdb/sdb$number/uevent"
-    ln -sfn "$t/sys/devices/sdb/sdb$number" "$t/sys/class/block/sdb$number"
-    : > "$t/dev/sdb$number"
-done
-echo "console=ttyS0 pipeos.disk=2222BBBB-01 pipeos.slot=b" > "$t/cmdline-back"
-with_slots() { # with_slots N: box N again, on slot b with 2027.02 in slot a
-    switch_off "$1"
-    mkdir -p "$t/box$1/boot/EFI/pipeos" "$d/box$1/system"
-    cp crates/release/tests/grubenv/good-b-try-cleared "$t/box$1/boot/EFI/pipeos/grubenv"
-    echo '{"format":1,"good":"b","trying":null,"repairs":0,"previous":{"slot":"a","version":"2027.02"}}' > "$d/box$1/system/slots"
-    drive_options="--dev-root $t/dev --command-line $t/cmdline-back --boot-dir $t/box$1/boot"
-    export MOUNT_SAYS=2027.02; switch_on "$1"; unset MOUNT_SAYS
-    drive_options=''
-}
-all_there() {
-    for number in 1 "$second"; do [ "$(get "$number" /sign-in)" = 200 ] || return 1; done
-    sign_in 1; sign_in "$second"
-    page_has 1 / 'is not answering' 0
-}
-with_slots 1; with_slots "$second"
-within 40 all_there && r=ok || r=no
-get 1 /updates/back-everywhere >/dev/null
-[ "$(grep -o 'Goes back to 2027.02' "$t/page" | wc -l)" = 2 ] && [ "$(grep -o 'Stays as it is' "$t/page" | wc -l)" = 2 ] \
-    && grep -q '<h2>box-2</h2>' "$t/page" && grep -q 'this box, last</h2>' "$t/page" && grep -q 'Nothing is lost' "$t/page" || r=no
-cp "$t/page" "$t/asks"
-boxes=$(sed -n 's/.*name="boxes" value="\([^"]*\)".*/\1/p' "$t/page")
-own=$(sed -n 's/.*name="version" value="\([^"]*\)".*/\1/p' "$t/page")
-[ ! -e "$t/restarts" ] || r=no
-a=$(get 1 /updates/back-everywhere -X POST --data-urlencode "boxes=$boxes" -d "version=$own")
-within 60 [ -e "$t/restarts" ] || r=no
-# box-2 goes away, as for its restart, and is back on the version it had
-switch_off "$second"
-within 40 page_has 1 / 'is not answering' 1 || r=no
-sleep 10
-rm -f "$d/box$second/system/slots"
-switch_on "$second"
-stayed() {
-    get 1 /updates >/dev/null
-    grep -q 'role="alert">Box-2: it restarted and is still on [^<]*The boxes after it were left as they are' "$t/page"
-}
-within 60 stayed || r=no
-# one box restarted: the one pressed on did not go back
-[ "$a" = 303 ] && [ "$(wc -l < "$t/restarts")" = 1 ] || r=no
-[ "$r" = ok ] || { echo "$a $boxes $own"; sed 's/<[^>]*>/ /g' "$t/asks" "$t/page" | tr -s ' \n' ' ' | cut -c1-1500; }
-row "\"Go back\" for every box says for each which version it goes back to and what is lost, leaves one that cannot, and stops at the first that does not come back on it, this box last" "$r"
-# as they were, for the rows below
-rm -f "$t/restarts"
-switch_off 1; rm -f "$d/box1/system/slots"; switch_on 1
-within 40 all_there || true
-
-# every box at once (#376): one press on one box has the others install the
-# newest version their lists offer, one after another, and that box last.
-# Here every box is offered a version that is nowhere to fetch, so the first
-# one asked cannot: it stops there. That a box really updates is in
-# scripts/check-start; four boxes doing so in turn is tried by hand.
-echo "{\"format\":1,\"number\":1,\"signed\":\"$(date -u -d yesterday +%Y-%m-%d)\",\"stale-after\":\"$(date -u -d '+89 days' +%Y-%m-%d)\",\"versions\":[{\"version\":\"2099.01\",\"size\":1,\"sha512\":\"$(printf '%0128d' 0)\"}]}" > "$t/list"
-PIPEOS_RELEASE_KEY_ED25519=$(cat image/trial-keys/ed25519.seed) PIPEOS_RELEASE_KEY_ML_DSA_87=$(cat image/trial-keys/ml-dsa-87.seed) "$bin/pipeos-sign" sign version-list "$t/list"
-for number in 1 2 3 4; do "$bin/pipeos" --socket "$t/box$number/door.sock" updates "$t/list" >"$t/offered" 2>&1 || true; done
-# what is new comes beside the list, signed (#432), and is text
-printf 'The clock is set <b>by itself</b>.\n' > "$t/changes"
-"$bin/pipeos-sign" words 2099.01 "$t/changes" "$t/pipeos-2099.01.words"
-PIPEOS_RELEASE_KEY_ED25519=$(cat image/trial-keys/ed25519.seed) PIPEOS_RELEASE_KEY_ML_DSA_87=$(cat image/trial-keys/ml-dsa-87.seed) "$bin/pipeos-sign" sign release-words "$t/pipeos-2099.01.words"
-"$bin/pipeos" --socket "$t/box1/door.sock" look "file://$t/list" >>"$t/offered" 2>&1 || true
-get 1 /updates >/dev/null
-grep -q '2099.01 is ready' "$t/page" && grep -q '<h2>What is new in 2099.01</h2>.*The clock is set &lt;b&gt;by itself&lt;/b&gt;\.' "$t/page" \
-    && ! grep -q '<b>by itself</b>' "$t/page" && r=ok || r=no
-row "the notice of a newer version names it and lists what changes, as text, in words signed as the release is" "$r"
-get 1 /updates >/dev/null; grep -q 'Update every box to 2099.01' "$t/page" && r=ok || r=no
-a=$(get 1 /updates/everywhere -X POST)
-stopped() { get 1 /updates >/dev/null; grep -q 'role="alert">[^<]*could not be fetched[^<]*The boxes after it were left as they are' "$t/page"; }
-within 90 stopped && grep -q '2099.01 is ready' "$t/page" || r=no
-tried=0
-for number in 2 3 4; do get "$number" /updates >/dev/null; ! grep -q 'role="alert">[^<]*could not be fetched' "$t/page" || tried=$((tried + 1)); done
-[ "$a$tried" = 3031 ] && [ ! -e "$t/restarts" ] || r=no
-[ "$r" = ok ] || { echo "$a $tried"; cat "$t/offered"; get 1 /updates >/dev/null; sed 's/<[^>]*>/ /g' "$t/page" | tr -s ' \n' ' ' | cut -c1-900; }
-row "one press on one box updates every box, one at a time and that box last; a box that cannot stops it there, and no box after it is touched" "$r"
-
-# a box that went back by itself (#432). No box here really restarts into
-# another version, so the first one asked is made to look as such a box does
-# from outside: it takes the question, is still fetching, goes away, and is
-# back on the version it had. Its pages' curl is a stand-in that never ends
-# the fetching of an image.
-mkdir "$t/slow"
-printf '#!/bin/sh\nfor last; do :; done\ncase $last in *.squashfs*) : > "%s/fetching"; exec sleep 600 ;; esac\nexit 1\n' "$t" > "$t/slow/curl"
-chmod 0755 "$t/slow/curl"
-switch_off "$second"
-usual=$PATH; PATH=$t/slow:$PATH; switch_on "$second"; PATH=$usual
-serves() { [ "$(get "$second" /sign-in)" = 200 ]; }
-within 20 serves && r=ok || r=no
-# until it has been heard again
-sleep 5
-within 40 page_has 1 / 'is not answering' 0 || r=no
-a=$(get 1 /updates/everywhere -X POST)
-within 60 [ -e "$t/fetching" ] || r=no
-switch_off "$second"
-within 40 page_has 1 / 'is not answering' 1 || r=no
-# long enough for the box that was pressed on to have looked at it, away: it
-# looks every 5 seconds, and up to 2 more go on trying to reach it
-sleep 10
-switch_on "$second"
-# an alert is said once, so what each look was told is kept for a failure; the
-# page writes its first letter large
-went_back() {
-    get 1 /updates >/dev/null
-    sed -n 's/.*role="alert">\([^<]*\).*/\1/p' "$t/page" >> "$t/told"
-    grep -q 'role="alert">Box-2: it tried 2099.01 and is back on [^<]*The boxes after it were left as they are' "$t/page"
-}
-within 60 went_back || r=no
-for number in $third $fourth; do get "$number" /updates >/dev/null; ! grep -q 'role="alert">[^<]*could not be fetched' "$t/page" || r=no; done
-[ "$a" = 303 ] && [ ! -e "$t/restarts" ] || r=no
-[ "$r" = ok ] || { echo "$a"; cat "$t/told"; get 1 /updates >/dev/null; sed 's/<[^>]*>/ /g' "$t/page" | tr -s ' \n' ' ' | cut -c1-900; }
-row "if a box returns to its previous version by itself, the remaining boxes are not updated, and the Owner is told why" "$r"
-sign_in "$second"
-
-# an update of one box waits for the others (#432): the second box is fetching
-# a version, which with that curl never ends
-switch_off "$second"
-usual=$PATH; PATH=$t/slow:$PATH; switch_on "$second"; PATH=$usual
-second_serves() { [ "$(get "$second" /sign-in)" = 200 ]; }
-within 20 second_serves && r=ok || r=no
-sign_in "$second"
-within 40 page_has 1 / 'is not answering' 0 || r=no
-rm -f "$t/fetching"
-a=$(get "$second" /updates/install -X POST)
-within 60 [ -e "$t/fetching" ] || r=no
-b=$(get 1 /updates/install -X POST)
-waits() { get 1 /updates >/dev/null; grep -q 'This box waits for box-2, which is updating' "$t/page"; }
-within 30 waits || r=no
-# and goes on waiting, with nothing fetched
-sleep 7
-waits && ! grep -q 'could not be fetched' "$t/page" || r=no
-[ "$a$b" = 303303 ] || r=no
-cp "$t/page" "$t/waits"
-# "anyway" is pressed while it waits
-c=$(get 1 /updates/anyway -X POST)
-began() { get 1 /updates >/dev/null; grep -q 'role="alert">[^<]*could not be fetched' "$t/page"; }
-within 30 began && a=ok || a=no
-[ "$c" = 303 ] && grep -q 'Update this box anyway' "$t/waits" || a=no
-# switched off, the second box holds nothing back: the first tries at once
-switch_off "$second"
-within 40 page_has 1 / 'is not answering' 1 || r=no
-get 1 /updates/install -X POST >/dev/null
-within 30 began || r=no
-[ "$r" = ok ] || { sed 's/<[^>]*>/ /g' "$t/waits" | tr -s ' \n' ' ' | cut -c1-900; }
-row "a box does not start its update while another is updating, and says which it waits for; a box that is switched off is not waited for" "$r"
-[ "$a" = ok ] || sed 's/<[^>]*>/ /g' "$t/page" | tr -s ' \n' ' ' | cut -c1-900
-row "an Owner can still update a box that waits, by itself, with \"Update this box anyway\"" "$a"
-switch_on "$second"
-within 20 second_serves || true
-sign_in "$second"
-# until the others hear it again: what an Owner shares below goes only to a
-# box that answers
-within 40 page_has 1 / 'is not answering' 0 || echo "the first box does not hear box-2"
-
 # a job on the box that is switched off further down (#433): the first box is
 # to have heard of it by then, with nobody opening a page for that
 job_on "$fourth" set-job nightly "$t/tidy" || echo "box-4 was given no job"
@@ -711,34 +475,10 @@ job_on "$fourth" set-job nightly "$t/tidy" || echo "box-4 was given no job"
 get "$second" /users/add -X POST -d 'name=Noor&password=seven+other+words+here&role=viewer' >/dev/null
 get "$second" /users/copy -X POST -d "name=Noor&$(id_of box-4)=on" >/dev/null
 
-# the four boxes build something (#578). What is not ours stands in
-# (scripts/team-stand-ins); the boxes, their jobs and the pages are real.
-# Every pipeosd here is in one set of processes and gives its first job the
-# same user, so a job that ends takes the other boxes' with it for a moment.
-s=$d/team
-. scripts/team-stand-ins
-runner=$(get 1 /cluster >/dev/null; sed -n 's/.*<option value="\([0-9a-f]*\)">box-3<.*/\1/p' "$t/page" | head -1)
-get 1 /cluster/role -X POST -d "id=$runner" -d role=runner >/dev/null
+# the keys an Owner gave every box and took back: box-4 had them (below)
 for key in PIPE_RELAY_TOKEN=board-key ANTHROPIC_API_KEY=claude-key GH_TOKEN=gh-key; do
-    [ "$(get 1 /secrets/keep -X POST -d "name=${key%=*}" -d "value=${key#*=}" -d everywhere=on)" = 303 ] \
-        || { echo "$key is not on every box"; sed -n 's/.*role="alert">\([^<]*\).*/\1/p' "$t/page"; }
+    get 1 /secrets/keep -X POST -d "name=${key%=*}" -d "value=${key#*=}" -d everywhere=on >/dev/null
 done
-r=ok
-for number in 1 2 3 4; do
-    stand_in "$d/box$number/jobs/team" || { r=no; echo "box $number has no job for its role"; }
-    # the sites of its role; the yes on the first page is tried in the team's own check
-    "$bin/pipeos" --socket "$t/box$number/door.sock" egress team pipe.online,api.anthropic.com,github.com,api.github.com >/dev/null || r=no
-done
-before=$(date +%s)
-a=$(get 1 /team/ask -X POST --data-urlencode 'text=We need a page that lists our opening hours' -d repository=acme/site)
-within 300 grep -q '"text": "running ' "$s/board/1.json" || r=no
-took=$(($(date +%s) - before))
-page=$(curl -s --max-time 5 "http://10.9.0.1$third:8080/hours.html") || true
-[ "$a" = 303 ] && [ "$(echo "$page" | head -n 1)" = '<title>Hours</title>' ] \
-    && grep -o '"nick": "[a-z]*"' "$s/board/1.json" | tr -d '\n' | grep -q 'coordinator.*builder.*tester.*builder.*tester.*runner' \
-    && grep -q '"text": "running http://box-3.local:8080' "$s/board/1.json" || r=no
-[ "$r" = ok ] || { echo "$a"; cat "$s/board/1.json" || true; for number in 1 2 3 4; do tail -n 4 "$d/box$number/jobs/team/output" || true; done; ls -la "$d/box1/jobs/team/" "$d/box1/jobs/team/asked" || true; grep -h 'team\|role' "$t"/box?/daemon.log | tail -12; }
-row "what is typed on the coordinator's page is planned, written, sent back, written again, merged and served by four boxes, with nobody at a terminal ($took seconds)" "$r"
 for key in PIPE_RELAY_TOKEN ANTHROPIC_API_KEY GH_TOKEN; do get 1 /secrets/forget -X POST -d "name=$key" >/dev/null; done
 
 # the measurement (#549): the record gaps between primes, by box 1 alone and
@@ -887,113 +627,6 @@ sed -n '/^pub enum Ask {/,/^}/s/^    \([A-Z][A-Za-z]*\).*/\1/p' crates/pipeos/sr
 sed -n '/^| Question |/,/^$/p' docs/cluster.md | cut -d'|' -f2 | grep -o '`[a-z-]*`' | tr -d '`' | sort > "$t/listed"
 [ -s "$t/asked" ] && cmp "$t/asked" "$t/listed" || { r=no; diff "$t/asked" "$t/listed" || true; }
 row "a box is never treated as an Owner, and can do nothing that is not listed for it" "$r"
-
-# a box dies and another takes its place (#433). The box named box-3 has a
-# job, a person of its own and a USB drive with its backups; the fifth box,
-# new, replaces it. The drive is a file that both are started with, plugged
-# into one of them at a time
-mkdir -p "$t/sys/devices/sda/sda1" "$t/sys/class/block" "$t/sys/block" "$t/dev" "$t/sys/devices/usb1/1-1/sdc/device"
-printf 'PARTN=1\nPARTUUID=1111aaaa-01\n' > "$t/sys/devices/sda/sda1/uevent"
-ln -s "$t/sys/devices/sda/sda1" "$t/sys/class/block/sda1"
-drive=$t/sys/devices/usb1/1-1/sdc
-echo $((9 * 1024 * 1024 * 2)) > "$drive/size"; echo 0 > "$drive/ro"; echo 7 > "$drive/diskseq"
-echo Kingston > "$drive/device/vendor"; echo DataTraveler > "$drive/device/model"
-ln -s "$drive" "$t/sys/block/sdc"
-truncate -s 9G "$t/dev/sdc"
-echo "console=ttyS0 pipeos.disk=1111AAAA-01 pipeos.slot=a" > "$t/cmdline"
-drive_options="--dev-root $t/dev --command-line $t/cmdline"
-
-dead=$third
-switch_off "$dead"; switch_on "$dead"
-serves() { [ "$(get "$dead" /sign-in)" = 200 ]; }
-within 30 serves || echo "box-3 does not serve"
-sign_in "$dead"
-get "$dead" /users/add -X POST -d 'name=Kim&password=four+more+ordinary+words&role=reviewer' >/dev/null
-get "$dead" /users/recovery-code -X POST -d then=users >/dev/null
-code=$(grep -o '<li>[a-z]*</li>' "$t/page" | sed 's/<[^>]*>//g' | tr '\n' ' ')
-# a time a few minutes from now, after the replacing is done
-due=$((($(date +%s) / 60 + 5) * 60))
-job_on "$dead" set-job takings "$t/tidy" && job_on "$dead" schedule takings mon,tue,wed,thu,fri,sat,sun "$(date -u -d "@$due" +%H:%M)" UTC \
-    || echo "box-3 was given no job"
-backed=$(get "$dead" /backup/now -X POST -d drive=sdc-7)
-
-# it restarted since the first box worked out digits with it, so the first
-# press may be refused; then they are worked out again, and the next one works
-switch_off 5; switch_on 5
-accepted_new() {
-    get 1 /cluster >/dev/null
-    new=$(grep -o 'name="[0-9a-f]\{32\}"' "$t/page" | head -n 1 | sed 's/name="\(.*\)"/\1/')
-    [ -n "$new" ] && [ "$(get 1 /cluster/accept -X POST -d "$new=on")" = 303 ]
-}
-within 60 accepted_new || { echo "the fifth box was not accepted"; sed 's/<[^>]*>/ /g' "$t/page" | tr -s ' \n' ' ' | cut -c1-600; }
-offered() {
-    get 1 /cluster >/dev/null
-    grep -q '<b>box-4</b><small>[^<]*</small></span><a class="btn" href="https://box-4.local/setup/back">Restore a box onto it</a>' "$t/page"
-}
-r=ok
-within 90 offered || r=no
-[ "$(get 5 /)" = 200 ] && grep -q 'href="/setup/back"' "$t/page" || r=no
-[ "$(get 5 /setup/back)" = 200 ] && grep -q 'value="sdc-7"' "$t/page" && grep -q 'takes the place' "$t/page" || r=no
-[ "$backed" = 303 ] || r=no
-[ "$r" = ok ] || { echo "$backed"; sed 's/<[^>]*>/ /g' "$t/page" | tr -s ' \n' ' ' | cut -c1-900; }
-row "from the dashboard the replacement is added, \"Restore a box onto it\" is chosen for it, and the backup's drive is picked" "$r"
-
-# look [more]: what the fifth box says of the backup
-look() { get 5 /setup/back -X POST -d drive=sdc-7 --data-urlencode "code=$code" "$@" >/dev/null; }
-there() { get 5 / >/dev/null && grep -q '<b>box-3</b></span><a' "$t/page"; }
-silent() { get 5 / >/dev/null && grep -q '<b>box-3</b><small>Not answering' "$t/page"; }
-r=ok
-within 40 there || r=no
-# it answers still: said, and pressing on without the tick changes nothing
-look -d sure=yes
-grep -q '<h2>box-3 still answers</h2>' "$t/page" && grep -q 'name="answers"' "$t/page" || r=no
-get 1 /cluster >/dev/null; grep -q '<b>box-3</b><small>' "$t/page" || r=no
-switch_off "$dead"
-within 60 silent || r=no
-look
-grep -q 'The backup was made on [0-9-]* [0-9:]* UTC, less than a day ago\.' "$t/page" \
-    && grep -q 'What was made on box-3 from [0-9-]* [0-9:]* UTC until [0-9-]* [0-9:]* UTC is lost' "$t/page" \
-    && ! grep -q 'still answers' "$t/page" && [ ! -e "$d/box5/jobs/takings" ] || r=no
-[ "$r" = ok ] || sed 's/<[^>]*>/ /g' "$t/page" | tr -s ' \n' ' ' | cut -c1-900
-row "before the Owner confirms, the dashboard says when the backup was made and from when until when what was made is lost, and if the box still answers" "$r"
-
-look -d sure=yes
-grep -q 'box-3 is back' "$t/page" && r=ok || { r=no; sed 's/<[^>]*>/ /g' "$t/page" | tr -s ' \n' ' ' | cut -c1-900; }
-restored=$r
-# the stand-in for reboot restarts nothing
-switch_off 5; switch_on 5
-gone_from() { # gone_from N: box-3 is the new box there, and the old one is out
-    python3 -I - "$t/box$1/data/state/cluster" "$new" <<'PY'
-import json, sys
-members = json.load(open(sys.argv[1]))["content"]["members"]
-now = [i for i in members if members[i]["name"] == "box-3" and not members[i]["removed"]]
-sys.exit(0 if now == [sys.argv[2]] and any(m["removed"] and m["name"] == "box-3" for m in members.values()) else 1)
-PY
-}
-for number in 1 "$second" 5; do within 30 gone_from "$number" || r=no; done
-switch_on "$dead"
-# waited for on the stick: signing in again and again is refused
-heard_so() { grep -qs true "$t/box$dead/data/state/left"; }
-serves() { [ "$(get "$dead" /sign-in)" = 200 ]; }
-within 60 heard_so && within 30 serves || r=no
-sign_in "$dead"
-get "$dead" / >/dev/null; grep -q 'This box was taken out of its cluster' "$t/page" || r=no
-for number in 1 "$second" 5; do gone_from "$number" || r=no; done
-[ "$r" = ok ] || { list 1; list "$dead"; }
-row "the dead box is removed from the member list; switched on again it is out of the cluster and says so" "$r"
-
-r=$restored
-serves() { [ "$(get 5 /sign-in)" = 200 ]; }
-within 30 serves || r=no
-a=$(get 5 /sign-in -X POST -d 'name=Kim&password=four+more+ordinary+words')
-b=$(get 5 /sign-in -X POST -d 'name=Sam&password=four+ordinary+words')
-[ "$a$b" = 303303 ] || r=no
-started=$d/box5/jobs/takings/last-started
-# not before its time, which is what was missed or not yet
-[ "$(date +%s)" -ge "$due" ] || [ ! -e "$started" ] || r=no
-within $((due - $(date +%s) + 60)) [ -e "$started" ] && [ "$(cat "$started")" -ge "$due" ] || r=no
-[ "$r" = ok ] || { echo "$a $b, due $due, started $(cat "$started" 2>/dev/null || echo never)"; tail -n 5 "$t/box5/daemon.log"; }
-row "after the restore the replacement runs the dead box's scheduled job at its next run time, and its users can sign in" "$r"
 
 echo "$((n))/$n rows run"
 exit "$fail"

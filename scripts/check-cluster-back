@@ -1,0 +1,132 @@
+#!/bin/sh
+# inputs: @programs scripts/door-stand-ins scripts/as-root scripts/cluster-boxes image/trial-keys/
+#
+# A box of a cluster (scripts/cluster-boxes) dies, and a new one takes its
+# place from the backup on its drive (#433). Most of its time is the wait for
+# the time of the dead box's scheduled job.
+set -eu
+cd "$(dirname "$0")/.."
+if [ "${1:-}" != inside ]; then
+    # built outside, where the user's own files are
+    . scripts/door-stand-ins
+    # a pipeosd that is some version: one that is none is offered no other
+    as_version 2027.03
+    # processes of its own too, so that nothing it starts outlives it
+    scripts/as-root "$t" unshare --net --pid --fork --kill-child --mount-proc sh "$0" inside "$t" "$bin"; exit
+fi
+t=$2 bin=$3
+. scripts/cluster-boxes
+
+# three boxes, and a new one beside them that is box-4 when it is accepted
+a_cluster 3
+make_box 5; switch_on 5
+
+# a box dies and another takes its place (#433). The box named box-3 has a
+# job, a person of its own and a USB drive with its backups; a new box
+# replaces it. The drive is a file that both are started with, plugged
+# into one of them at a time
+mkdir -p "$t/sys/devices/sda/sda1" "$t/sys/class/block" "$t/sys/block" "$t/dev" "$t/sys/devices/usb1/1-1/sdc/device"
+printf 'PARTN=1\nPARTUUID=1111aaaa-01\n' > "$t/sys/devices/sda/sda1/uevent"
+ln -s "$t/sys/devices/sda/sda1" "$t/sys/class/block/sda1"
+drive=$t/sys/devices/usb1/1-1/sdc
+echo $((9 * 1024 * 1024 * 2)) > "$drive/size"; echo 0 > "$drive/ro"; echo 7 > "$drive/diskseq"
+echo Kingston > "$drive/device/vendor"; echo DataTraveler > "$drive/device/model"
+ln -s "$drive" "$t/sys/block/sdc"
+truncate -s 9G "$t/dev/sdc"
+echo "console=ttyS0 pipeos.disk=1111AAAA-01 pipeos.slot=a" > "$t/cmdline"
+drive_options="--dev-root $t/dev --command-line $t/cmdline"
+
+dead=$third
+switch_off "$dead"; switch_on "$dead"
+serves() { [ "$(get "$dead" /sign-in)" = 200 ]; }
+within 30 serves || echo "box-3 does not serve"
+sign_in "$dead"
+get "$dead" /users/add -X POST -d 'name=Kim&password=four+more+ordinary+words&role=reviewer' >/dev/null
+get "$dead" /users/recovery-code -X POST -d then=users >/dev/null
+code=$(grep -o '<li>[a-z]*</li>' "$t/page" | sed 's/<[^>]*>//g' | tr '\n' ' ')
+# a time a few minutes from now, after the replacing is done
+due=$((($(date +%s) / 60 + 5) * 60))
+job_on "$dead" set-job takings "$t/tidy" && job_on "$dead" schedule takings mon,tue,wed,thu,fri,sat,sun "$(date -u -d "@$due" +%H:%M)" UTC \
+    || echo "box-3 was given no job"
+backed=$(get "$dead" /backup/now -X POST -d drive=sdc-7)
+
+# it restarted since the first box worked out digits with it, so the first
+# press may be refused; then they are worked out again, and the next one works
+switch_off 5; switch_on 5
+accepted_new() {
+    get 1 /cluster >/dev/null
+    new=$(grep -o 'name="[0-9a-f]\{32\}"' "$t/page" | head -n 1 | sed 's/name="\(.*\)"/\1/')
+    [ -n "$new" ] && [ "$(get 1 /cluster/accept -X POST -d "$new=on")" = 303 ]
+}
+within 60 accepted_new || { echo "the fifth box was not accepted"; sed 's/<[^>]*>/ /g' "$t/page" | tr -s ' \n' ' ' | cut -c1-600; }
+offered() {
+    get 1 /cluster >/dev/null
+    grep -q '<b>box-4</b><small>[^<]*</small></span><a class="btn" href="https://box-4.local/setup/back">Restore a box onto it</a>' "$t/page"
+}
+r=ok
+within 90 offered || r=no
+[ "$(get 5 /)" = 200 ] && grep -q 'href="/setup/back"' "$t/page" || r=no
+[ "$(get 5 /setup/back)" = 200 ] && grep -q 'value="sdc-7"' "$t/page" && grep -q 'takes the place' "$t/page" || r=no
+[ "$backed" = 303 ] || r=no
+[ "$r" = ok ] || { echo "$backed"; sed 's/<[^>]*>/ /g' "$t/page" | tr -s ' \n' ' ' | cut -c1-900; }
+row "from the dashboard the replacement is added, \"Restore a box onto it\" is chosen for it, and the backup's drive is picked" "$r"
+
+# look [more]: what the fifth box says of the backup
+look() { get 5 /setup/back -X POST -d drive=sdc-7 --data-urlencode "code=$code" "$@" >/dev/null; }
+there() { get 5 / >/dev/null && grep -q '<b>box-3</b></span><a' "$t/page"; }
+silent() { get 5 / >/dev/null && grep -q '<b>box-3</b><small>Not answering' "$t/page"; }
+r=ok
+within 40 there || r=no
+# it answers still: said, and pressing on without the tick changes nothing
+look -d sure=yes
+grep -q '<h2>box-3 still answers</h2>' "$t/page" && grep -q 'name="answers"' "$t/page" || r=no
+get 1 /cluster >/dev/null; grep -q '<b>box-3</b><small>' "$t/page" || r=no
+switch_off "$dead"
+within 60 silent || r=no
+look
+grep -q 'The backup was made on [0-9-]* [0-9:]* UTC, less than a day ago\.' "$t/page" \
+    && grep -q 'What was made on box-3 from [0-9-]* [0-9:]* UTC until [0-9-]* [0-9:]* UTC is lost' "$t/page" \
+    && ! grep -q 'still answers' "$t/page" && [ ! -e "$d/box5/jobs/takings" ] || r=no
+[ "$r" = ok ] || sed 's/<[^>]*>/ /g' "$t/page" | tr -s ' \n' ' ' | cut -c1-900
+row "before the Owner confirms, the dashboard says when the backup was made and from when until when what was made is lost, and if the box still answers" "$r"
+
+look -d sure=yes
+grep -q 'box-3 is back' "$t/page" && r=ok || { r=no; sed 's/<[^>]*>/ /g' "$t/page" | tr -s ' \n' ' ' | cut -c1-900; }
+restored=$r
+# the stand-in for reboot restarts nothing
+switch_off 5; switch_on 5
+gone_from() { # gone_from N: box-3 is the new box there, and the old one is out
+    python3 -I - "$t/box$1/data/state/cluster" "$new" <<'PY'
+import json, sys
+members = json.load(open(sys.argv[1]))["content"]["members"]
+now = [i for i in members if members[i]["name"] == "box-3" and not members[i]["removed"]]
+sys.exit(0 if now == [sys.argv[2]] and any(m["removed"] and m["name"] == "box-3" for m in members.values()) else 1)
+PY
+}
+for number in 1 "$second" 5; do within 30 gone_from "$number" || r=no; done
+switch_on "$dead"
+# waited for on the stick: signing in again and again is refused
+heard_so() { grep -qs true "$t/box$dead/data/state/left"; }
+serves() { [ "$(get "$dead" /sign-in)" = 200 ]; }
+within 60 heard_so && within 30 serves || r=no
+sign_in "$dead"
+get "$dead" / >/dev/null; grep -q 'This box was taken out of its cluster' "$t/page" || r=no
+for number in 1 "$second" 5; do gone_from "$number" || r=no; done
+[ "$r" = ok ] || { list 1; list "$dead"; }
+row "the dead box is removed from the member list; switched on again it is out of the cluster and says so" "$r"
+
+r=$restored
+serves() { [ "$(get 5 /sign-in)" = 200 ]; }
+within 30 serves || r=no
+a=$(get 5 /sign-in -X POST -d 'name=Kim&password=four+more+ordinary+words')
+b=$(get 5 /sign-in -X POST -d 'name=Sam&password=four+ordinary+words')
+[ "$a$b" = 303303 ] || r=no
+started=$d/box5/jobs/takings/last-started
+# not before its time, which is what was missed or not yet
+[ "$(date +%s)" -ge "$due" ] || [ ! -e "$started" ] || r=no
+within $((due - $(date +%s) + 60)) [ -e "$started" ] && [ "$(cat "$started")" -ge "$due" ] || r=no
+[ "$r" = ok ] || { echo "$a $b, due $due, started $(cat "$started" 2>/dev/null || echo never)"; tail -n 5 "$t/box5/daemon.log"; }
+row "after the restore the replacement runs the dead box's scheduled job at its next run time, and its users can sign in" "$r"
+
+echo "$((n))/$n rows run"
+exit "$fail"
