@@ -205,6 +205,28 @@ impl EgressSummary {
     }
 }
 
+/// What one box says of a job of its own to the others of its cluster.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ListedJob {
+    /// Its name.
+    pub name: String,
+    /// When it runs next, if it runs by itself.
+    pub next: Option<String>,
+    /// Whether it runs at this moment.
+    pub running: bool,
+}
+
+/// The jobs a box last said it has.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct HeardJobs {
+    /// When it said so, in seconds since 1970.
+    pub at: u64,
+    /// Them.
+    pub jobs: Vec<ListedJob>,
+}
+
 /// A job, and how it is getting on.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -760,12 +782,15 @@ pub enum Request {
         /// It.
         members: cluster::Members,
     },
-    /// When the dashboard last heard other members, so that it can still say
-    /// it after a restart. Of two times for a box the later one is kept:
-    /// `pipeosd` holds it, and writes it now and then.
+    /// When the dashboard last heard other members, and the jobs they said
+    /// they have, so that it can still say both after a restart. Of two for
+    /// a box the later one is kept: `pipeosd` holds it, and writes it now
+    /// and then.
     Seen {
         /// By id, in seconds since 1970. Empty only asks what is kept.
         seen: std::collections::BTreeMap<String, u64>,
+        /// By id. Empty only asks what is kept.
+        jobs: std::collections::BTreeMap<String, HeardJobs>,
     },
     /// The authority for `pipeos.local`, to hand to another member. It is
     /// refused when that box is not one at this moment.
@@ -1145,6 +1170,8 @@ pub enum Response {
     Seen {
         /// What is kept now, for the boxes that are members.
         seen: std::collections::BTreeMap<String, u64>,
+        /// The jobs kept now, for the same.
+        jobs: std::collections::BTreeMap<String, HeardJobs>,
     },
     /// The answer to [`Request::CopyOfAccount`].
     AccountCopy {

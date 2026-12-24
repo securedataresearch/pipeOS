@@ -138,7 +138,10 @@ Read only, and only these:
 The names are all that crosses: of a job its name and next run, of a result
 that waits its job and when it ran, of a notice one sentence without the
 reason, and of a file its name and size. When a box was last heard is kept
-by `pipeosd`, so that it can still be said after a restart.
+by `pipeosd`, so that it can still be said after a restart. So are the jobs
+it last said it has: each box that is up is asked for them once a minute,
+with the same question the page asks, and while it is down the cluster page
+lists them for an Owner, with when they were said (#433).
 
 What a person sees of this on the cluster page is limited by that person's
 role on the box the data came from. Built so far: it is limited by their

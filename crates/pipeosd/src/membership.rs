@@ -13,11 +13,11 @@ use cluster::{Authority, HIGHEST, Members, QUIET};
 use crypto::password::{hex, unhex};
 use crypto::tls::{Identity, KnownBy};
 use crypto::{SEED_LEN, SigningKey};
-use door::{Request, Response, Secret, SharedAuthority};
+use door::{HeardJobs, Request, Response, Secret, SharedAuthority};
 use serde::{Deserialize, Serialize};
 
 use crate::certificates;
-use crate::state::{self, CLUSTER, NAME, SEEN, State};
+use crate::state::{self, CLUSTER, HEARD_JOBS, NAME, SEEN, State};
 
 /// The most records a list may have: many times the boxes promised, with
 /// those that were removed.
@@ -30,6 +30,8 @@ const SEEN_EVERY: u64 = 60 * 60;
 /// When the others were last heard, as told since `pipeosd` started, for each
 /// place state is kept: newer than what is written, while they answer.
 static HEARD: Mutex<BTreeMap<PathBuf, BTreeMap<String, u64>>> = Mutex::new(BTreeMap::new());
+/// The jobs heard, held in the same way.
+static JOBS: Mutex<BTreeMap<PathBuf, BTreeMap<String, HeardJobs>>> = Mutex::new(BTreeMap::new());
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -109,7 +111,11 @@ pub fn answer(request: &Request, state: State) -> Result<Response, String> {
             cluster.change(|_, members| members.make_team().map_err(|e| e.to_string()))?;
         }
         Request::MergeMembers { from, members } => merge(&cluster, from, members)?,
-        Request::Seen { seen } => return cluster.seen(seen).map(|seen| Response::Seen { seen }),
+        Request::Seen { seen, jobs } => {
+            let seen = cluster.seen(seen)?;
+            let jobs = cluster.heard_jobs(jobs, &seen)?;
+            return Ok(Response::Seen { seen, jobs });
+        }
         Request::TakeAuthority { from, authority } => {
             if cluster.change(|_, _| Ok(()))?.members.get(from).is_none() {
                 return Err(NOT_ANY_MORE.into());
@@ -235,6 +241,46 @@ impl Cluster {
             self.0.write(&SEEN, content).map_err(|e| e.to_string())?;
         }
         Ok(seen.clone())
+    }
+
+    /// As [`Cluster::seen`], for the jobs each other member last said it
+    /// has. They are written when they are not what was written, when the
+    /// box that said them has gone quiet, and else once in [`SEEN_EVERY`].
+    fn heard_jobs(
+        &self,
+        told: &BTreeMap<String, HeardJobs>,
+        seen: &BTreeMap<String, u64>,
+    ) -> Result<BTreeMap<String, HeardJobs>, String> {
+        let written: BTreeMap<String, HeardJobs> = match self.0.read(&HEARD_JOBS) {
+            Ok(content) => content
+                .and_then(|content| serde_json::from_value(content).ok())
+                .unwrap_or_default(),
+            Err(state::StateError::Damaged(_)) => BTreeMap::new(),
+            Err(e) => return Err(e.to_string()),
+        };
+        let mut all = JOBS.lock().unwrap_or_else(PoisonError::into_inner);
+        let held = all.entry(self.0.place().into()).or_default();
+        for (id, said) in written.iter().chain(told) {
+            if held.get(id).is_none_or(|held| said.at > held.at) {
+                held.insert(id.clone(), said.clone());
+            }
+        }
+        // `seen` has the other members that were heard, and no one else
+        held.retain(|id, _| seen.contains_key(id));
+        let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
+        let due = |(id, said): (&String, &HeardJobs)| {
+            written.get(id).is_none_or(|written| {
+                let quiet = seen
+                    .get(id)
+                    .is_some_and(|at| now.saturating_sub(*at) >= QUIET.as_secs());
+                said.jobs != written.jobs || said.at > written.at + if quiet { 0 } else { SEEN_EVERY }
+            })
+        };
+        if held.iter().any(due) || written.keys().any(|id| !held.contains_key(id)) {
+            let content = serde_json::to_value(&*held).map_err(|e| e.to_string())?;
+            self.0.write(&HEARD_JOBS, content).map_err(|e| e.to_string())?;
+        }
+        Ok(held.clone())
     }
 
     fn now(&self) -> Result<Response, String> {
@@ -404,8 +450,9 @@ mod tests {
         let (one, _, two) = joined("heard");
         let tell = |at: u64| {
             let seen = BTreeMap::from([(two.clone(), at)]);
-            match answer(&Request::Seen { seen }, one.clone()).unwrap() {
-                Response::Seen { seen } => seen[&two],
+            let jobs = BTreeMap::new();
+            match answer(&Request::Seen { seen, jobs }, one.clone()).unwrap() {
+                Response::Seen { seen, .. } => seen[&two],
                 other => panic!("{other:?}"),
             }
         };

@@ -295,6 +295,10 @@ for number in $third $fourth; do get "$number" /updates >/dev/null; ! grep -q 'r
 row "if a box returns to its previous version by itself, the remaining boxes are not updated, and the Owner is told why" "$r"
 sign_in "$second"
 
+# a job on the box that is switched off further down (#433): the first box is
+# to have heard of it by then, with nobody opening a page for that
+job_on "$fourth" set-job nightly "$t/tidy" || echo "box-4 was given no job"
+
 # the four boxes build something (#578). What is not ours stands in
 # (scripts/team-stand-ins); the boxes, their jobs and the pages are real.
 # Every pipeosd here is in one set of processes and gives its first job the
@@ -347,6 +351,7 @@ row "every box that is up takes a share of a measurement, and the page shows eac
 nice=$(ps -eLo ni,pcpu,comm | awk '$3 == "pipeos" && $2 > 5 { print $1 }' | sort -u)
 [ "$nice" = 19 ] || { r=no; echo "priorities: $nice"; }
 get 1 /cluster >/dev/null; grep -q '<h2>The cluster is working</h2>' "$t/page" && whole=ok || whole=no
+within 90 grep -qs '"nightly"' "$t/box1/data/state/heard-jobs" || echo "the first box has not heard of box-4's job"
 gone=$(date +%s)
 switch_off "$fourth"
 within 240 measured && grep -q '4,118,054,813 primes and 40 record gaps' "$t/page" && grep -q 'stopped answering' "$t/page" || { r=no; get 1 /cluster; }
@@ -375,6 +380,15 @@ within 30 last_seen && at=$(date -u -d "$(seen)" +%s) && [ "$at" -le "$gone" ] &
 [ "$r" = ok ] || { echo "switched off at $(date -u -d "@$gone")"; grep -o '<b>[a-z0-9-]*</b><small>[^<]*' "$t/page"; }
 row "the page lists every member, with a box that is not answering shown as such, with when it was last seen" "$r"
 
+# the pages of the first box have been started again since box-4 went
+down_jobs() {
+    get 1 /cluster >/dev/null
+    grep -q '<h2>Not running while box-4 is down</h2>' "$t/page" && grep -q '<b>nightly</b><small>No time set for it</small>' "$t/page" \
+        && grep -q 'As box-4 last said, on [0-9-]* [0-9:]* UTC\.' "$t/page"
+}
+within 40 down_jobs && r=ok || { r=no; sed 's/<[^>]*>/ /g' "$t/page" | tr -s ' \n' ' ' | cut -c1-1500; }
+row "while a box is down, the cluster page lists the jobs that are not running because of it" "$r"
+
 verdicts() {
     get 1 /cluster >/dev/null
     grep -q '<h2>The cluster needs somebody</h2><p class="quiet">box-4 is not answering\.</p>' "$t/page" \
@@ -392,6 +406,9 @@ row "it gives one verdict for the cluster and one for each box: another box bein
 # taken out while it was off: it hears of it when it is back
 rest=$(echo 1 2 3 4 | sed "s/ $fourth//")
 id=$(python3 -I -c 'import json,sys; m=json.load(open(sys.argv[1]))["content"]["members"]; print(next(i for i in m if m[i]["place"]==4))' "$t/box1/data/state/cluster")
+get 1 /cluster >/dev/null
+grep -q '<form data-sure="Take this box out of the cluster?" data-lost="Every phone and computer that trusted pipeos.local will be asked to trust it again\.' "$t/page" && r=ok || r=no
+row "the page that removes a box says, before the Owner confirms, that every device will be asked to trust again" "$r"
 get 1 /cluster/remove -X POST -d "id=$id" >/dev/null
 authority() { python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["content"]["pipeos.local"]["authority"])' "$t/box$1/data/state/certificates"; }
 same_authority() { for number in $rest; do [ "$(authority "$number")" = "$(authority 1)" ] || return 1; done; }
