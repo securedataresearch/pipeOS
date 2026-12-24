@@ -40,8 +40,8 @@ pub fn file(path: &str) -> Option<Answer> {
     Some(Answer::file(kind, body.to_vec()).with("Cache-Control", "max-age=300".into()))
 }
 
-const PASSWORD_HINT: &str = "12 characters or more. Four ordinary words work well.";
-const NEW_PASSWORD: &str = r#"autocomplete="new-password" minlength="12""#;
+pub(super) const PASSWORD_HINT: &str = "12 characters or more. Four ordinary words work well.";
+pub(super) const NEW_PASSWORD: &str = r#"autocomplete="new-password" minlength="12""#;
 const STEPS: usize = 4;
 
 impl Web {
@@ -281,7 +281,7 @@ impl Web {
 
     // ---- setup
 
-    fn setup_name(&self, why: &str) -> Answer {
+    pub(super) fn setup_name(&self, why: &str) -> Answer {
         let name = field(
             "Name",
             "name",
@@ -303,7 +303,7 @@ impl Web {
         Answer::page(200, alone("Set up this box", Some((1, STEPS)), &body))
     }
 
-    fn give_name(&self, asked: &Asked) -> Result<Answer, String> {
+    pub(super) fn give_name(&self, asked: &Asked) -> Result<Answer, String> {
         let name = asked.typed("name").trim().to_lowercase();
         if let Err(why) = self.ask(&Request::SetName { name }) {
             return Ok(self.setup_name(&why));
@@ -313,7 +313,7 @@ impl Web {
         Ok(Answer::go_to("/setup/you"))
     }
 
-    fn claim(&self, asked: &Asked) -> Result<Answer, String> {
+    pub(super) fn claim(&self, asked: &Asked) -> Result<Answer, String> {
         let name = asked.typed("name").trim();
         let request = Request::FirstOwner {
             name: name.into(),
@@ -332,7 +332,7 @@ impl Web {
 
     /// Under `heading`, that there is no backup yet and where one is made;
     /// nothing once there has been one.
-    fn never_backed_up(&self, heading: &str) -> String {
+    pub(super) fn never_backed_up(&self, heading: &str) -> String {
         match self.backups() {
             Ok(found) if found.last.is_none() => group(
                 heading,
@@ -349,7 +349,7 @@ impl Web {
     }
 
     /// The last screen of setup.
-    fn ready(&self) -> Result<Answer, String> {
+    pub(super) fn ready(&self) -> Result<Answer, String> {
         let name = self.name_or_default();
         let (well, text) = match self.health() {
             Ok(()) => (true, "Health check passed.".to_string()),
@@ -385,7 +385,7 @@ impl Web {
 
     // ---- signing in
 
-    fn sign_in_page(&self, text: &str, name: &str, why: &str) -> Answer {
+    pub(super) fn sign_in_page(&self, text: &str, name: &str, why: &str) -> Answer {
         let fields = field("Name", "name", "text", name, r#"autocomplete="username" autofocus"#)
             + &field(
                 "Password",
@@ -435,7 +435,7 @@ impl Web {
         )
     }
 
-    fn sign_in(&self, asked: &Asked) -> Result<Answer, String> {
+    pub(super) fn sign_in(&self, asked: &Asked) -> Result<Answer, String> {
         let request = Request::SignIn {
             name: asked.typed("name").into(),
             password: secret(asked, "password"),
@@ -449,7 +449,7 @@ impl Web {
         }
     }
 
-    fn recover(&self, asked: &Asked) -> Answer {
+    pub(super) fn recover(&self, asked: &Asked) -> Answer {
         let name = asked.typed("name");
         let request = Request::Recover {
             code: secret(asked, "code"),
@@ -699,7 +699,7 @@ impl Web {
         )
     }
 
-    fn me(&self, who: &Account, why: &str) -> Answer {
+    pub(super) fn me(&self, who: &Account, why: &str) -> Answer {
         let fields = field(
             "Password now",
             "now",
@@ -714,7 +714,7 @@ impl Web {
         Answer::page(200, self.page(who, "/me", "You", &body))
     }
 
-    fn my_password(&self, who: &Account, asked: &Asked) -> Answer {
+    pub(super) fn my_password(&self, who: &Account, asked: &Asked) -> Answer {
         let check = Request::SignIn {
             name: who.name.clone(),
             password: secret(asked, "now"),
@@ -742,7 +742,7 @@ impl Web {
         }
     }
 
-    fn users(&self, who: &Account, accounts: &Accounts, why: &str) -> Answer {
+    pub(super) fn users(&self, who: &Account, accounts: &Accounts, why: &str) -> Answer {
         let (mut people, mut names, mut made_here) = (String::new(), String::new(), String::new());
         let members = self.boxes.members();
         let others = members.len() > 1;
@@ -852,7 +852,7 @@ impl Web {
     }
 
     /// Asks for a change to the accounts. Whoever's it is, is signed out by it.
-    fn change_users(
+    pub(super) fn change_users(
         &self,
         who: &Account,
         accounts: &Accounts,
@@ -866,7 +866,7 @@ impl Web {
 
     /// Copies someone to the boxes an Owner chose, or takes their copies
     /// away from all that have one.
-    fn copy_user(&self, who: &Account, accounts: &Accounts, asked: &Asked) -> Answer {
+    pub(super) fn copy_user(&self, who: &Account, accounts: &Accounts, asked: &Asked) -> Answer {
         let (name, take_away) = (asked.typed("name"), asked.path == "/users/uncopy");
         let Some(account) = accounts.people.iter().find(|one| one.name == name) else {
             return self.users(who, accounts, "there is no account with that name");
@@ -900,7 +900,7 @@ impl Web {
     }
 
     /// `then` is "setup" from the first page, where setup is still open.
-    fn new_code(&self, then: &str) -> Result<Answer, String> {
+    pub(super) fn new_code(&self, then: &str) -> Result<Answer, String> {
         let then = ["setup", "home"]
             .into_iter()
             .find(|one| *one == then)
@@ -912,7 +912,7 @@ impl Web {
     }
 }
 
-fn setup_you(name: &str, why: &str) -> Answer {
+pub(super) fn setup_you(name: &str, why: &str) -> Answer {
     let fields = field(
         "Your name",
         "name",
@@ -933,7 +933,7 @@ fn setup_you(name: &str, why: &str) -> Answer {
 }
 
 /// The code, this once. `then` is where the press that confirms it leads.
-fn code_page(code: &Secret, then: &str, step: Option<(usize, usize)>) -> Answer {
+pub(super) fn code_page(code: &Secret, then: &str, step: Option<(usize, usize)>) -> Answer {
     let inside = hidden("then", then) + &hint_line("It is not shown again. Keep it away from the box.");
     let body = hero(
         &icon("key", "big"),
@@ -956,7 +956,7 @@ pub(super) fn code_field(more: &str) -> String {
     )
 }
 
-fn recover_page(name: &str, why: &str) -> Answer {
+pub(super) fn recover_page(name: &str, why: &str) -> Answer {
     let fields = code_field("autofocus")
         + &field("Your name", "name", "text", name, r#"autocomplete="username""#)
         + &field("New password", "password", "password", "", NEW_PASSWORD);
@@ -972,11 +972,11 @@ fn recover_page(name: &str, why: &str) -> Answer {
     Answer::page(200, alone("Use the recovery code", None, &body))
 }
 
-fn too_many() -> Answer {
+pub(super) fn too_many() -> Answer {
     sorry(429, "Many people are signing in at once. Try again in a moment.")
 }
 
-fn secret(asked: &Asked, field: &str) -> Secret {
+pub(super) fn secret(asked: &Asked, field: &str) -> Secret {
     Secret::new(asked.typed(field).into())
 }
 
