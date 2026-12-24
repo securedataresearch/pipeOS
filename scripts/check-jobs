@@ -196,7 +196,7 @@ row "a key an Owner typed in once reaches the job it is handed to, unchanged, an
 
 # ---- what a job's page says of its runs (#386): one that never ran, one that
 # worked, one that failed and one that is still going
-save() { web sam /jobs/save $2 -d job=recent --data-urlencode "script=#!/bin/sh
+save() { web sam /jobs/save ${2:-} -d job=recent --data-urlencode "script=#!/bin/sh
 $1" -d time=06:00 -d zone=UTC >/dev/null; }
 page() { web sam '/jobs/one?job=recent'; }
 started='<b>Started [0-9-]* [0-9][0-9]:[0-9][0-9] UTC</b><small>'

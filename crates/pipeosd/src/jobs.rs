@@ -25,7 +25,7 @@
 //! record of it that could disagree. The rules for what a job may be are
 //! #386's; this is only how one is kept apart from everything else.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, DirBuilder, File, OpenOptions};
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt, chown};
@@ -382,7 +382,12 @@ pub fn stop_kept_handed(data: &Path, name: &str) {
     for job in names(data).unwrap_or_default() {
         let folder = data.join("jobs").join(&job);
         let plan = plan_of(&folder);
-        let running = || RUNNING.lock().unwrap_or_else(PoisonError::into_inner).contains(&folder);
+        let running = || {
+            RUNNING
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .contains_key(&folder)
+        };
         if plan.kept && plan.keys.iter().any(|key| key == name) && running() {
             eprintln!("pipeosd: the key {name} changed: the job {job} is started again with it");
             if let Err(why) = stop(data, &job) {
@@ -521,16 +526,18 @@ pub fn list(data: &Path, working: &Working) -> Result<Vec<Job>, String> {
             (Some(when), Some(zone)) => when::around(when, zone, now()).1.map(|next| zone.says(next)),
             _ => None,
         };
-        let runs = working.last_of_history(&name, RUNS_SHOWN);
+        let (runs, running, going_on) = runs_of(&folder, working, &name);
         let refusals = |at| if at == 0 { LAST_REFUSALS_SHOWN } else { REFUSALS_SHOWN };
         let runs = runs.iter().enumerate();
         let runs = runs
             .filter_map(|(at, line)| run_of(line, zone.as_ref(), refusals(at)))
             .collect();
-        let running = RUNNING.lock().unwrap_or_else(PoisonError::into_inner).contains(&folder);
-        let current = running
-            .then(|| current_run(last_started(&folder), working, &name, zone.as_ref(), now()))
-            .flatten();
+        let current = going_on.map(|started| JobRun {
+            at: at(started, zone.as_ref()),
+            seconds: now().saturating_sub(started),
+            problem: None,
+            network: EgressSummary::default(),
+        });
         Job {
             name,
             when: plan.when,
@@ -573,25 +580,13 @@ fn run_of(line: &str, zone: Option<&when::Zone>, refusals: usize) -> Option<JobR
     })
 }
 
-/// The run going on, which is not in the history until it ends. None in the
-/// moment before its start is written down, when what is written is the start
-/// of the run before it.
-fn current_run(
-    started: Option<u64>,
-    working: &Working,
-    name: &str,
-    zone: Option<&when::Zone>,
-    now: u64,
-) -> Option<JobRun> {
-    let last = working.last_of_history(name, 1);
-    let ended = last.first().and_then(|line| serde_json::from_str::<Kept>(line).ok());
-    let started = started.filter(|started| ended.is_none_or(|ended| ended.started != *started))?;
-    Some(JobRun {
-        at: at(started, zone),
-        seconds: now.saturating_sub(started),
-        problem: None,
-        network: EgressSummary::default(),
-    })
+/// The last lines of a job's history, whether it runs, and when the run going
+/// on started if it is not among those lines yet. All three are of one moment.
+fn runs_of(folder: &Path, working: &Working, name: &str) -> (Vec<String>, bool, Option<u64>) {
+    let running = RUNNING.lock().unwrap_or_else(PoisonError::into_inner);
+    let lines = working.last_of_history(name, RUNS_SHOWN);
+    let run = running.get(folder);
+    (lines, run.is_some(), run.copied().flatten())
 }
 
 /// A moment as clocks where the job's schedule is say it, or else in UTC.
@@ -706,7 +701,10 @@ pub fn due(data: &Path, now: u64) -> Result<(Vec<String>, Vec<String>), String> 
         let folder = data.join("jobs").join(&name);
         let plan = plan_of(&folder);
         if plan.kept {
-            let running = RUNNING.lock().unwrap_or_else(PoisonError::into_inner).contains(&folder);
+            let running = RUNNING
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .contains_key(&folder);
             if !running && last_started(&folder).is_none_or(|started| started + KEPT_PAUSE <= now) {
                 due.push(name);
             }
@@ -801,8 +799,10 @@ pub struct Ran {
 }
 
 /// The jobs running now. A job is not run twice at once: its user is how
-/// what it leaves behind is found.
-static RUNNING: Mutex<BTreeSet<PathBuf>> = Mutex::new(BTreeSet::new());
+/// what it leaves behind is found. Each has when its run started, from when
+/// that is written down until the run is in the history: the history alone
+/// cannot tell two runs of one second apart.
+static RUNNING: Mutex<BTreeMap<PathBuf, Option<u64>>> = Mutex::new(BTreeMap::new());
 
 /// A job that is running now and that a restart would cut off, if there is
 /// one. A job that is kept running is not one: it is started again when the
@@ -811,8 +811,8 @@ pub fn running() -> Option<String> {
     held_by(&RUNNING.lock().unwrap_or_else(PoisonError::into_inner))
 }
 
-fn held_by(running: &BTreeSet<PathBuf>) -> Option<String> {
-    let name = running.iter().find(|folder| !plan_of(folder).kept)?.file_name()?;
+fn held_by(running: &BTreeMap<PathBuf, Option<u64>>) -> Option<String> {
+    let name = running.keys().find(|folder| !plan_of(folder).kept)?.file_name()?;
     Some(name.to_string_lossy().into_owned())
 }
 
@@ -821,7 +821,24 @@ struct Running(PathBuf);
 impl Running {
     fn begin(folder: &Path) -> Option<Self> {
         let mut running = RUNNING.lock().unwrap_or_else(PoisonError::into_inner);
-        running.insert(folder.into()).then(|| Running(folder.into()))
+        if running.contains_key(folder) {
+            return None;
+        }
+        running.insert(folder.into(), None);
+        Some(Running(folder.into()))
+    }
+
+    fn started(&self, at: u64) {
+        let mut running = RUNNING.lock().unwrap_or_else(PoisonError::into_inner);
+        running.insert(self.0.clone(), Some(at));
+    }
+
+    /// Puts the run in the job's history, and in the same step stops showing
+    /// it as going on: it is never seen twice, nor missing.
+    fn ended(&self, working: &Working, name: &str, line: &str) -> Result<(), String> {
+        let mut running = RUNNING.lock().unwrap_or_else(PoisonError::into_inner);
+        running.insert(self.0.clone(), None);
+        working.add_to_history(name, line)
     }
 }
 
@@ -852,7 +869,7 @@ pub fn run(
     if !folder.is_dir() {
         return Err(format!("there is no job {name}"));
     }
-    let Some(_running) = Running::begin(&folder) else {
+    let Some(running) = Running::begin(&folder) else {
         return Err(format!("the job {name} is already running"));
     };
     // only now: until here the job could be removed, and another made
@@ -882,6 +899,7 @@ pub fn run(
         egress_test.clone(),
     )?;
     let started_at = write_started(&folder).map_err(|e| format!("the job {name} was not started: {e}"))?;
+    running.started(started_at);
     // Another user with no groups of root's, which the standard library
     // sees to, and no way back: setpriv makes a set-uid program powerless.
     let tools = crate::tools::bin(data);
@@ -993,7 +1011,7 @@ pub fn run(
         started: started_at,
     };
     let line = serde_json::to_string(&line).unwrap_or_default();
-    if let Err(why) = working.add_to_history(name, &line) {
+    if let Err(why) = running.ended(working, name, &line) {
         eprintln!("pipeosd: {why}");
     }
     if ended.is_err() {
@@ -1159,18 +1177,27 @@ mod tests {
     }
 
     #[test]
-    fn a_run_going_on_is_shown_once_its_start_is_written_down() {
+    fn a_run_going_on_is_told_from_one_that_ended_in_the_same_second() {
         let dir = std::env::temp_dir().join(format!("pipeosd-current-{}", std::process::id()));
         let working = Working::new(&dir.join("memory"), &dir.join("stick"));
         fs::create_dir_all(dir.join("stick/history")).unwrap();
-        let current = |started| current_run(started, &working, "report", None, 190);
-        // a job that has never run, in its first moment and then
-        assert_eq!(current(None), None);
-        assert_eq!(current(Some(100)).map(|run| run.seconds), Some(90));
-        // what is written down is still the run before this one
-        let line = r#"{"code":0,"problem":null,"seconds":3,"started":100}"#;
-        working.add_to_history("report", line).unwrap();
-        assert_eq!(current(Some(100)), None);
+        let folder = dir.join("jobs/report");
+        let seen = || {
+            let (lines, running, started) = runs_of(&folder, &working, "report");
+            (lines.len(), running, started)
+        };
+        let line = r#"{"code":0,"problem":null,"seconds":0,"started":100}"#;
+        // a job that has never run
+        assert_eq!(seen(), (0, false, None));
+        for before in 0..2 {
+            let run = Running::begin(&folder).unwrap();
+            assert_eq!(seen(), (before, true, None));
+            run.started(100);
+            assert_eq!(seen(), (before, true, Some(100)));
+            run.ended(&working, "report", line).unwrap();
+            assert_eq!(seen(), (before + 1, true, None));
+        }
+        assert_eq!(seen(), (2, false, None));
         fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -1195,9 +1222,9 @@ mod tests {
             ..Plan::default()
         };
         fs::write(kept.join("plan"), serde_json::to_vec(&plan).unwrap()).unwrap();
-        let mut running = BTreeSet::from([kept]);
+        let mut running = BTreeMap::from([(kept, None)]);
         assert_eq!(held_by(&running), None);
-        running.insert(other);
+        running.insert(other, None);
         assert_eq!(held_by(&running), Some("report".into()));
         fs::remove_dir_all(&dir).unwrap();
     }
