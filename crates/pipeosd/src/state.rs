@@ -491,7 +491,8 @@ pub fn check_name(name: &str) -> Result<(), String> {
 
 /// Whether `name` can be a box's name: 1 to 63 of a to z, 0 to 9 and `-`,
 /// not beginning or ending with `-`. That is what a name on a network
-/// may be.
+/// may be, and so each part of a site's name between its dots is held to
+/// it too.
 pub fn is_a_box_name(name: &str) -> bool {
     (1..=63).contains(&name.len())
         && name

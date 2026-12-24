@@ -831,7 +831,7 @@ pub fn check_host(host: &str, allow_lan: bool) -> Result<String, String> {
         return Err(format!("'{host}': '*' may appear only at the beginning as '*.'"));
     }
     let labels: Vec<&str> = rest.split('.').collect();
-    if labels.iter().any(|label| !is_dns_label(label)) {
+    if labels.iter().any(|label| !crate::state::is_a_box_name(label)) {
         return Err(format!("'{host}' is not a valid site name"));
     }
     if wildcard && labels.len() < 2 {
@@ -886,15 +886,6 @@ pub fn host_matches(pattern: &str, target_host: &str) -> bool {
         }
     }
     false
-}
-
-fn is_dns_label(label: &str) -> bool {
-    (1..=63).contains(&label.len())
-        && label
-            .bytes()
-            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
-        && !label.starts_with('-')
-        && !label.ends_with('-')
 }
 
 fn host_is_allowlisted(host: &str, policy: &EgressPolicy) -> bool {
