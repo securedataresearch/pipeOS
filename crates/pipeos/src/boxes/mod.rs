@@ -22,11 +22,11 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use cluster::{Authority, EVERY, Member, Members, Name, QUIET};
 use crypto::password;
 use crypto::tls::{Identity, KnownBy, Link, Timed};
-use door::{HeardJobs, Request, Response, Verdict};
+use door::{Account, HeardJobs, Person, Request, Response, Role, Verdict};
 
 use crate::announce;
 use crate::asks::{Asks, NOT_AN_ANSWER};
-use crate::work::{self, Work};
+use crate::work::{self, Named, Work};
 use around::{Around, Word};
 pub use count::{Measured, SHORT, STANDARD, Share};
 pub use limit::Limit;
@@ -92,6 +92,19 @@ pub struct Waiting {
     known_by: KnownBy,
     began: Instant,
     seen: Instant,
+}
+
+/// What one box shows a person.
+#[derive(Debug, Clone)]
+pub enum Theirs<T> {
+    Shown(T),
+    /// They have no account there.
+    NoAccount,
+    /// Their role there does not open it.
+    Closed,
+    /// It did not say: it does not answer, or runs a version that does not
+    /// know the question.
+    Silent,
 }
 
 /// What a page says about a box in the cluster.
@@ -347,46 +360,111 @@ impl Boxes {
         state.members.now().into_iter().map(show).collect()
     }
 
-    /// The jobs, reviews and notices of each box that says them, asked for
-    /// now, all at once. A box that does not is there with none.
-    pub fn work(&self) -> Vec<(Shown, Option<Work>)> {
+    /// Who has this account on this box, as the other boxes know them.
+    pub fn person(&self, account: &Account) -> Person {
+        work::person(account, &self.id)
+    }
+
+    /// The jobs, reviews and notices of each box, as much of them as this
+    /// person's role there lets them see.
+    pub fn work(&self, who: &Account) -> Vec<(Shown, Theirs<Work>)> {
+        let person = self.person(who);
+        self.of_each(self.members(), |one, at| {
+            if one.is_this {
+                return work::of(&self.door).map_or(Theirs::Silent, |work| Theirs::Shown(work.for_role(who.role)));
+            }
+            match self.ask_box(&one.id, at, &Ask::WorkFor(person.clone())) {
+                Some(Told::Work(work)) => Theirs::Shown(work),
+                Some(Told::NoAccount {}) => Theirs::NoAccount,
+                _ => Theirs::Silent,
+            }
+        })
+    }
+
+    /// The names and sizes of the files of each other box, for whoever's role
+    /// there opens them.
+    pub fn files_elsewhere(&self, who: &Account) -> Vec<(Shown, Theirs<Vec<Named>>)> {
+        let person = self.person(who);
+        let others = self.members().into_iter().filter(|one| !one.is_this).collect();
+        self.of_each(others, |one, at| {
+            match self.ask_box(&one.id, at, &Ask::FilesFor(person.clone())) {
+                Some(Told::Files { files }) => Theirs::Shown(files),
+                Some(Told::NoAccount {}) => Theirs::NoAccount,
+                Some(Told::Closed {}) => Theirs::Closed,
+                _ => Theirs::Silent,
+            }
+        })
+    }
+
+    /// Does the same for each of these boxes, all at once, with where it is
+    /// if it answers.
+    fn of_each<T: Send>(
+        &self,
+        boxes: Vec<Shown>,
+        of: impl Fn(&Shown, Option<Ipv4Addr>) -> T + Sync,
+    ) -> Vec<(Shown, T)> {
         let at: BTreeMap<String, Ipv4Addr> = self
             .others()
             .into_iter()
             .filter_map(|(id, _, at)| Some((id, at?)))
             .collect();
-        let of = |one: &Shown| {
-            if one.is_this {
-                return work::of(&self.door).ok();
-            }
-            self.work_of(&one.id, *at.get(&one.id)?).ok()
-        };
+        let (at, of) = (&at, &of);
         thread::scope(|scope| {
-            let asked: Vec<_> = self
-                .members()
+            let asked: Vec<_> = boxes
                 .into_iter()
-                .map(|one| scope.spawn(|| (of(&one), one)))
+                .map(|one| scope.spawn(move || (of(&one, at.get(&one.id).copied()), one)))
                 .collect();
             asked
                 .into_iter()
                 .filter_map(|asked| asked.join().ok())
-                .map(|(work, one)| (one, work))
+                .map(|(said, one)| (one, said))
                 .collect()
         })
     }
 
-    /// Asks another box for its work, and keeps the jobs it says.
-    fn work_of(&self, id: &str, at: Ipv4Addr) -> Result<Work, String> {
+    /// One question to another member, if it answers.
+    fn ask_box(&self, id: &str, at: Option<Ipv4Addr>, ask: &Ask) -> Option<Told> {
         let known = |who: &KnownBy| who.id() == id;
-        let Told::Work(work) = self.open(at, known)?.ask(&Ask::Work {})? else {
+        self.open(at?, known).ok()?.ask(ask).ok()
+    }
+
+    /// Asks another box for its jobs and who may be told of them, and keeps
+    /// both for while it is down.
+    fn keep_jobs(&self, id: &str, at: Ipv4Addr) -> Result<(), String> {
+        let known = |who: &KnownBy| who.id() == id;
+        let mut talk = self.open(at, known)?;
+        let Told::Work(work) = talk.ask(&Ask::Work {})? else {
             return Err(NOT_AN_ANSWER.into());
+        };
+        // a box that does not know the question has nobody to tell
+        let owners = match talk.ask(&Ask::Owners {}) {
+            Ok(Told::Owners { people }) => people,
+            _ => Vec::new(),
         };
         let said = HeardJobs {
             at: now(),
-            jobs: work.jobs.iter().take(MOST_JOBS).cloned().collect(),
+            jobs: work.jobs.into_iter().take(MOST_JOBS).collect(),
+            owners,
         };
         held(&self.state).jobs.insert(id.into(), said);
-        Ok(work)
+        Ok(())
+    }
+
+    /// This box's accounts.
+    fn accounts(&self) -> Result<Vec<Account>, String> {
+        match self.door.ask(&Request::Accounts {})? {
+            Response::Accounts { accounts, .. } => Ok(accounts),
+            _ => Err(NOT_AN_ANSWER.into()),
+        }
+    }
+
+    /// The role a person has on this box, if they have an account here.
+    fn role_of(&self, person: &Person) -> Result<Option<Role>, String> {
+        let accounts = self.accounts()?;
+        let theirs = accounts
+            .iter()
+            .find(|account| work::same_person(&self.person(account), person));
+        Ok(theirs.map(|account| account.role))
     }
 
     /// The jobs a box last said it has, if it ever did.
@@ -686,7 +764,7 @@ impl Boxes {
                 due
             };
             if due {
-                let _ = self.on_a_thread(move |boxes| boxes.work_of(&id, at).map(drop));
+                let _ = self.on_a_thread(move |boxes| boxes.keep_jobs(&id, at));
             }
         }
         // a member whose address is not known, or is not its own any more
@@ -1059,8 +1137,25 @@ impl Boxes {
             })),
             Ask::Authority {} if member => Ok(Told::Authority(self.authority_for(&id)?)),
             Ask::Work {} if member => Ok(Told::Work(work::of(&self.door)?)),
-            Ask::Files {} if member => Ok(Told::Files {
-                files: work::files(&self.door)?,
+            Ask::WorkFor(person) if member => Ok(match self.role_of(&person)? {
+                Some(role) => Told::Work(work::of(&self.door)?.for_role(role)),
+                None => Told::NoAccount {},
+            }),
+            Ask::FilesFor(person) if member => Ok(match self.role_of(&person)? {
+                // as on this box's own Files page
+                Some(Role::Viewer) => Told::Closed {},
+                Some(_) => Told::Files {
+                    files: work::files(&self.door)?,
+                },
+                None => Told::NoAccount {},
+            }),
+            Ask::Owners {} if member => Ok(Told::Owners {
+                people: self
+                    .accounts()?
+                    .iter()
+                    .filter(|account| account.role == Role::Owner)
+                    .map(|account| self.person(account))
+                    .collect(),
             }),
             // whether it is a member still, pipeosd looks at again
             Ask::TakeAccount(account) if member => {

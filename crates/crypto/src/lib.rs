@@ -304,6 +304,16 @@ impl Default for Sha512 {
 ///
 /// Which step did not work, in words.
 pub fn works() -> Result<(), String> {
+    works_with(verify)
+}
+
+/// [`works`], with the signatures checked by `verify`: a test hands it one
+/// that is broken, to see that this is noticed.
+///
+/// # Errors
+///
+/// Which step did not work, in words.
+pub fn works_with(verify: fn(Algorithm, &[u8], &[u8], &[u8]) -> bool) -> Result<(), String> {
     const MESSAGE: &[u8] = b"pipeos checks its cryptography\n";
     for algorithm in Algorithm::BOTH {
         let key = SigningKey::from_seed(algorithm, &[0x5a; SEED_LEN]).map_err(|e| format!("{algorithm}: {e}"))?;

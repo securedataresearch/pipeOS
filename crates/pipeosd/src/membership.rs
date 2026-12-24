@@ -273,7 +273,9 @@ impl Cluster {
                 let quiet = seen
                     .get(id)
                     .is_some_and(|at| now.saturating_sub(*at) >= QUIET.as_secs());
-                said.jobs != written.jobs || said.at > written.at + if quiet { 0 } else { SEEN_EVERY }
+                said.jobs != written.jobs
+                    || said.owners != written.owners
+                    || said.at > written.at + if quiet { 0 } else { SEEN_EVERY }
             })
         };
         if held.iter().any(due) || written.keys().any(|id| !held.contains_key(id)) {

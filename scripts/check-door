@@ -85,6 +85,16 @@ health
 [ "$rc" = 1 ] && [ "$out" = "fail: $check: the saved name is damaged" ] && r=ok || r=no
 row "health: with a part of the saved state damaged, the verdict is fail" "$r"
 rm "$t/data/state/name"
+# it passes, the volume turns read-only under it, and it passes again when
+# that is put right
+health; before=$rc
+mounted ro
+health; during=$rc$out
+mounted rw
+health
+[ "$before" = 0 ] && [ "$during" = "1fail: $check: the data volume at $t/data cannot be written: it is mounted read-only" ] \
+    && [ "$rc" = 0 ] && r=ok || { r=no; echo "$before / $during / $rc$out"; }
+row "health: with the data volume turned read-only, the verdict is fail, and pass again when it can be written" "$r"
 stop
 
 # the saved state (#379): the box's name

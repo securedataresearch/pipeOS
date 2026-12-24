@@ -241,6 +241,18 @@ pub struct ListedJob {
     pub running: bool,
 }
 
+/// Who somebody is across the boxes of a cluster: a copied account has the
+/// same name on each, and was made on the same box. Two accounts made apart
+/// with one name are two people.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Person {
+    /// Their name, as that box has it.
+    pub name: String,
+    /// The id of the box their account was made on.
+    pub made_on: String,
+}
+
 /// The jobs a box last said it has.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -249,6 +261,9 @@ pub struct HeardJobs {
     pub at: u64,
     /// Them.
     pub jobs: Vec<ListedJob>,
+    /// Who was an Owner there then, and so may be told of them.
+    #[serde(default)]
+    pub owners: Vec<Person>,
 }
 
 /// A job, and how it is getting on.
@@ -476,6 +491,9 @@ pub enum Decided {
     /// The sites the job may reach were set: [`Decision::sites`].
     #[serde(rename = "sites")]
     Sites,
+    /// Old published results of the job were cleared.
+    #[serde(rename = "cleared")]
+    Cleared,
 }
 
 /// One run of a job.
@@ -734,6 +752,16 @@ pub enum Request {
         /// Whether to publish it.
         approve: bool,
         /// Who decided.
+        by: String,
+    },
+    /// Erase what a job published from runs that started before a time.
+    /// What waits for approval stays.
+    ClearResults {
+        /// The job.
+        job: String,
+        /// In seconds since 1970.
+        before: u64,
+        /// Who said so.
         by: String,
     },
     /// Write the working set, which is kept in memory, to the stick now.

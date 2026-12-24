@@ -83,6 +83,11 @@ pub struct Places {
 
 /// The checks this version makes, in the order they are reported.
 pub fn checks(places: &Places) -> Vec<Check> {
+    checks_with(places, crypto::verify)
+}
+
+/// [`checks`], with the signatures checked by `verify`, which a test breaks.
+fn checks_with(places: &Places, verify: fn(crypto::Algorithm, &[u8], &[u8], &[u8]) -> bool) -> Vec<Check> {
     let (door, state, slot) = (places.clone(), places.clone(), places.wrong_slot.clone());
     let locked = places.volume == Some(door::VolumeState::Locked);
     vec![
@@ -113,7 +118,7 @@ pub fn checks(places: &Places) -> Vec<Check> {
         // update, so it is not kept
         Check {
             name: "signatures can be made and checked on this machine",
-            run: Box::new(crypto::works),
+            run: Box::new(move || crypto::works_with(verify)),
         },
     ]
 }
@@ -245,6 +250,34 @@ mod tests {
                 reason: "it stopped without an answer".into()
             }
         );
+    }
+
+    #[test]
+    fn a_machine_that_cannot_check_signatures_is_a_fail() {
+        const NAME: &str = "signatures can be made and checked on this machine";
+        let places = Places {
+            socket: PathBuf::new(),
+            data_volume: PathBuf::new(),
+            mounts: PathBuf::new(),
+            state_dir: PathBuf::new(),
+            wrong_slot: None,
+            volume: None,
+        };
+        // that check alone, from the list the box makes: the others need a box
+        let said = |verify| {
+            let mut all = checks_with(&places, verify);
+            all.retain(|check| check.name == NAME);
+            assert_eq!(all.len(), 1);
+            verdict(all, LONG)
+        };
+        assert_eq!(said(crypto::verify), Verdict::Pass {});
+        // one that takes nothing, and one that takes anything
+        for broken in [
+            |_, _: &[u8], _: &[u8], _: &[u8]| false,
+            |_, _: &[u8], _: &[u8], _: &[u8]| true,
+        ] {
+            assert!(matches!(said(broken), Verdict::Fail { check, .. } if check == NAME));
+        }
     }
 
     #[test]

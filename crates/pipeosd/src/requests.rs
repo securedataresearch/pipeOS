@@ -273,6 +273,10 @@ fn carried_out(request: &Request, settings: &Settings) -> Result<Response, Strin
             let now = clock::look(&settings.state_dir).now;
             results::decide(data, job, *run, *approve, by, now)
         })?,
+        Request::ClearResults { job, before, by } => saved(job, settings, |data| {
+            let now = clock::look(&settings.state_dir).now;
+            results::clear(data, job, *before, by, now)
+        })?,
         Request::RemoveJob { job } => saved(job, settings, |data| jobs::remove(data, job, &settings.working))?,
         Request::Certificates {} => {
             let made = mounted().and_then(|()| certificates::all(&state::State::at(&settings.state_dir)));
