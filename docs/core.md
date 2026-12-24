@@ -183,7 +183,8 @@ replace, is settled part by part.
 
 **The toolbox.** A named, published list of tools every box has, for people
 in the terminal and for job scripts alike. Every release runs each tool once.
-A tool is added by a pull request that adds it to this list and to that test.
+A tool is added by a pull request that adds it to this list and to that test:
+`image/toolbox`, which `scripts/check-image` runs inside the built image.
 
 | Group | Tools |
 |---|---|
