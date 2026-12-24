@@ -88,6 +88,26 @@ Built in, and off until the owner turns it on:
 | Assistant (chat) | dropped |
 | Streaming, Network | add-ons, later |
 
+### Tasks that still need a terminal (#422)
+
+The routine tasks that have no button today, and where each goes in the
+dashboard. **Proposed; a person has not agreed to this list yet.** Each help
+page of the manual (`crates/pipeos/src/web/help.rs`) is written without them.
+
+| Task | Command today | Where it goes |
+|---|---|---|
+| Make a pipeOS stick, for a new box or a replacement | `pipeos sticks`, `pipeos make-stick` | **Cluster**: "Make a stick", with the drives to choose from, shown on a box by itself too |
+| Rename a box that is by itself | `pipeos name NEW` | A new **Box** part at the foot of **Home** (in a cluster: **Cluster**, as today) |
+| Restart or switch off the box | the power button only | The same part of **Home**: "Restart" and "Switch off" |
+| Read what the machine is (model, serial number, security chip) | `pipeos hardware` | The same part of **Home** |
+| Send what the box wrote down to whoever helps | `pipeos log` | The same part of **Home**: "Get the report" |
+| Update a box with no internet, from a file | `pipeos update FILE`, `pipeos updates LIST` | **Updates**: "Install from a file" |
+
+Not on the list: what the dashboard does already (jobs, schedules, people,
+keys, ssh, the clock, updates, going back, the assistant, the board, the build
+tools), and what is for whoever develops pipeOS (fetching from another
+address, `egress`, `write-out`).
+
 ## 4. Commands
 
 Every command goes through the same rules as the dashboard (#386); none is a

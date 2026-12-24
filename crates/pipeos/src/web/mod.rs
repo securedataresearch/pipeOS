@@ -9,6 +9,7 @@ mod backup;
 mod boxes;
 mod files;
 mod guard;
+mod help;
 mod html;
 mod http;
 mod jobs;
@@ -443,6 +444,10 @@ impl Web {
         let token = asked.cookie(COOKIE).unwrap_or_default();
         let who = held(&self.sessions).whose(token, &accounts.people);
         let claimed = !accounts.people.is_empty();
+        // what a warning of setup leads to
+        if !claimed && let Some(answer) = help::without_signing_in(asked) {
+            return answer;
+        }
         // but for restoring a box onto it, which takes a backup and its code
         if !claimed && self.boxes.in_a_cluster() && asked.path != "/setup/back" {
             return self.nobody_here();

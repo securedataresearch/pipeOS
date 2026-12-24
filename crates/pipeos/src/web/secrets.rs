@@ -4,6 +4,7 @@
 use door::{Account, Program, Request, Response, Secret};
 
 use super::Web;
+use super::help::Warning;
 use super::html::{esc, group, icon, problem, row};
 use super::http::{Answer, Asked};
 use crate::asks::NOT_AN_ANSWER;
@@ -18,7 +19,7 @@ impl Web {
 
     pub(super) fn secrets(&self, who: &Account, why: &str) -> Result<Answer, String> {
         let held = self.keys_held(&Request::Keys {})?;
-        let mut body = problem(why);
+        let mut body = problem(why, Warning::KeyRefused);
         let ask = |request: &Request, limit| self.door.ask_within(request, limit);
         let press = |to: &str, more: &str, button: &str| {
             format!(r#"<form method="post" action="{to}"{more}><button class="btn main">{button}</button></form>"#)

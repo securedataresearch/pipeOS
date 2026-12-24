@@ -3,7 +3,8 @@
 
 use door::{Account, Request, Response, Role, Secret};
 
-use super::html::{Holder, On, alone, esc, field, group, icon, is_owner, page, picture, problem, row};
+use super::help::{self, Warning};
+use super::html::{Holder, On, alone, esc, field, group, icon, is_owner, page, picture, problem, row, warning_row};
 use super::http::{Answer, Asked};
 use super::{Accounts, Web, held, notices};
 use crate::asks::NOT_AN_ANSWER;
@@ -11,6 +12,7 @@ use crate::asks::NOT_AN_ANSWER;
 /// A page that says why there is no other.
 pub fn sorry(status: u16, why: &str) -> Answer {
     let body = hero("", "That did not work", why)
+        + &help::line(Warning::Refused)
         + r#"<div class="go"><a class="btn" href="/">Back to the first page</a></div>"#;
     Answer::page(status, alone("That did not work", None, &body))
 }
@@ -86,6 +88,8 @@ impl Web {
             ("GET", "/recover", _) => Ok(recover_page("", "")),
             ("POST", "/recover", _) => Ok(self.recover(asked)),
             ("GET", "/", Some(who)) => Ok(self.home(who, accounts, "")),
+            ("GET", "/help", Some(who)) => Ok(self.help(who)),
+            ("GET", "/help/one", _) => Ok(self.help_page(asked, who)),
             ("POST", "/team/ask", Some(who)) => {
                 let ask = Request::AskTeam {
                     text: asked.typed("text").into(),
@@ -297,7 +301,7 @@ impl Web {
             r#"autocapitalize="none" spellcheck="false" maxlength="63" autofocus"#,
         );
         let hint = "Small letters, numbers and dashes. A box named desk is at desk.local";
-        let inside = problem(why) + &group("", &name, hint);
+        let inside = problem(why, Warning::SetupRefused) + &group("", &name, hint);
         let body = hero(
             &icon("box", "big"),
             "Name this box",
@@ -366,7 +370,8 @@ impl Web {
             + &group("What it does", &does, &format!("Its address is {name}.local"))
             + &group("What it never does", &never, "")
             + &leaves
-            + r#"<div class="go"><a class="btn main pill" href="/">Open the first screen</a></div>"#;
+            + r#"<div class="go"><a class="btn main pill" href="/">Open the first screen</a></div>"#
+            + r#"<p class="hint"><a href="/help">Help with the box</a></p>"#;
         Ok(Answer::page(200, alone("Set up this box", Some((STEPS, STEPS)), &body)))
     }
 
@@ -389,7 +394,11 @@ impl Web {
             self.other_boxes()
         };
         let body = hero(&icon("box", "big"), &self.name_or_default(), text)
-            + &form("/sign-in", &(problem(why) + &group("", &fields, "")), "Sign in")
+            + &form(
+                "/sign-in",
+                &(problem(why, Warning::SignInRefused) + &group("", &fields, "")),
+                "Sign in",
+            )
             + &elsewhere
             + r#"<div class="go"><a class="btn flat" href="/recover">Use the recovery code</a></div>"#
             + super::trust::LINK;
@@ -517,7 +526,7 @@ impl Web {
         let mut needs = String::new();
         let mut checks = match &well {
             Ok(()) => row(&icon("yes", "ok"), "Health", "Every check passed", ""),
-            Err(why) => row(&icon("no", "bad"), "Health", why, ""),
+            Err(why) => warning_row(&icon("no", "bad"), "Health", why, "", Warning::BoxNeedsYou),
         };
         if let Ok(Response::Clock { now, wrong, .. }) = self.ask(&Request::Clock {}) {
             let time = moment(now);
@@ -526,7 +535,13 @@ impl Web {
                 Some(why) => {
                     let end = r#"<a class="btn" href="/updates">Set it</a>"#;
                     let end = if is_owner(who) { end } else { "" };
-                    needs += &row(&icon("clock", ""), "The clock is wrong", &format!("{time}: {why}"), end);
+                    needs += &warning_row(
+                        &icon("clock", ""),
+                        "The clock is wrong",
+                        &format!("{time}: {why}"),
+                        end,
+                        Warning::ClockWrong,
+                    );
                 }
             }
         }
@@ -537,19 +552,21 @@ impl Web {
         if is_owner(who)
             && let Some(last) = accounts.recovered.last()
         {
-            needs += &row(
+            needs += &warning_row(
                 &icon("key", ""),
                 "The recovery code was used",
                 &format!("Last on {}", moment(*last)),
                 r#"<a class="btn" href="/users">See users</a>"#,
+                Warning::CodeUsed,
             );
         }
         if is_owner(who) && !accounts.code_kept {
-            needs += &row(
+            needs += &warning_row(
                 &icon("key", ""),
                 "Nobody has confirmed the recovery code",
                 "This is still open. A code is never shown twice: make a new one, and write it down",
                 r#"<form method="post" action="/users/recovery-code"><input type="hidden" name="then" value="setup"><button class="btn">Make a new code</button></form>"#,
+                Warning::CodeNotConfirmed,
             );
         }
         let mut no_backup = false;
@@ -567,11 +584,12 @@ impl Web {
             } else {
                 ""
             };
-            needs += &row(
+            needs += &warning_row(
                 &icon("down", ""),
                 "The last backup did not work",
                 &format!("{}: {why}", moment(at)),
                 end,
+                Warning::BackupFailed,
             );
         }
         let jobs = self.the_jobs();
@@ -593,22 +611,24 @@ impl Web {
             && let Ok(taken) = self.boxes.taken_out()
         {
             for gone in taken {
-                needs += &row(
+                needs += &warning_row(
                     &icon("key", ""),
                     &format!("{} was taken out", gone.name),
                     "See which accounts and keys it had, and say when that is seen to",
                     r#"<a class="btn" href="/cluster/removed">See them</a>"#,
+                    Warning::BoxTakenOut,
                 );
             }
         }
         needs += &self.taken_out(who);
         if self.boxes.has_listened() {
             for gone in self.boxes.members().iter().filter(|one| !one.up) {
-                needs += &row(
+                needs += &warning_row(
                     &icon("boxes", ""),
                     &format!("{} is not answering", gone.name),
                     "Is it switched on, and is its cable in?",
                     r#"<a class="btn" href="/cluster">See the cluster</a>"#,
+                    Warning::BoxSilent,
                 );
             }
         }
@@ -618,7 +638,7 @@ impl Web {
             Ok(()) => ("This box is working", ""),
             Err(why) => ("This box needs you", why.as_str()),
         };
-        let mut body = problem(why)
+        let mut body = problem(why, Warning::Refused)
             + &verdict(&picture(well.is_ok() && !no_backup), title, text)
             + &self.answered(who)
             + &self.team(who);
@@ -643,11 +663,12 @@ impl Web {
         } else {
             ""
         };
-        row(
+        warning_row(
             &icon("boxes", "bad"),
             "This box was taken out of its cluster",
             "It is by itself now. If another box was restored from its backup, switch this one off: both would run the same jobs.",
             end,
+            Warning::WasTakenOut,
         )
     }
 
@@ -659,7 +680,7 @@ impl Web {
             "",
             r#"autocomplete="current-password""#,
         ) + &field("New password", "password", "password", "", NEW_PASSWORD);
-        let inside = problem(why) + &group("Change your password", &fields, PASSWORD_HINT);
+        let inside = problem(why, Warning::SignInRefused) + &group("Change your password", &fields, PASSWORD_HINT);
         let body = group("", &row(&icon("person", ""), &who.name, role_name(who.role), ""), "")
             + &form("/me/password", &inside, "Change it")
             + r#"<form method="post" action="/sign-out" class="go"><button class="btn">Sign out</button></form>"#;
@@ -775,7 +796,7 @@ impl Web {
         } else {
             String::new()
         };
-        let body = problem(why)
+        let body = problem(why, Warning::UsersRefused)
             + &group(
                 "People",
                 &people,
@@ -868,7 +889,7 @@ fn setup_you(name: &str, why: &str) -> Answer {
         "You are this box’s Owner. Add a second Owner later, so it does not depend on one person.",
     ) + &form(
         "/setup/you",
-        &(problem(why) + &group("", &fields, PASSWORD_HINT)),
+        &(problem(why, Warning::SetupRefused) + &group("", &fields, PASSWORD_HINT)),
         "Continue",
     );
     Answer::page(200, alone("Set up this box", Some((2, STEPS)), &body))
@@ -889,7 +910,8 @@ fn code_page(code: &Secret, then: &str, step: Option<(usize, usize)>) -> Answer 
         "Keep this code",
         "The only way in if every Owner forgets their password. Nobody else has it, including us. Print this page, or write the 24 words down in their order.",
     ) + &format!(r#"<div class="list"><ol class="code">{words}</ol></div>"#)
-        + &form("/recovery-code/kept", &inside, "I have written it down");
+        + &form("/recovery-code/kept", &inside, "I have written it down")
+        + r#"<p class="hint"><a href="/help/one?page=recovery-code">What the code is for</a></p>"#;
     Answer::page(200, alone("Keep this code", step, &body))
 }
 
@@ -914,7 +936,7 @@ fn recover_page(name: &str, why: &str) -> Answer {
         "It gives an Owner a new password. Every Owner sees that it was used.",
     ) + &form(
         "/recover",
-        &(problem(why) + &group("", &fields, PASSWORD_HINT)),
+        &(problem(why, Warning::SignInRefused) + &group("", &fields, PASSWORD_HINT)),
         "Change my password",
     );
     Answer::page(200, alone("Use the recovery code", None, &body))

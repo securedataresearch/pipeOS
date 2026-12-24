@@ -7,7 +7,8 @@ use std::net::IpAddr;
 
 use door::{Account, Request, Response, Secret, VolumeState};
 
-use super::html::{alone, group, icon, is_owner, problem, row};
+use super::help::{self, Warning};
+use super::html::{alone, group, icon, is_owner, problem, row, warning_row};
 use super::http::{Answer, Asked};
 use super::pages::{code_field, form, hero, sorry};
 use super::{Web, held};
@@ -33,6 +34,11 @@ impl Web {
                 Err(_) => return None,
             },
         };
+        let without = !matches!(state?, VolumeState::Encrypted | VolumeState::Plain);
+        // what the warning on the locked page leads to
+        if without && let Some(answer) = help::without_signing_in(asked) {
+            return Some(answer);
+        }
         match state? {
             VolumeState::Encrypted | VolumeState::Plain => None,
             VolumeState::NoChip => Some(no_chip()),
@@ -58,11 +64,12 @@ impl Web {
                 let needs = if code || !is_owner(who) {
                     String::new()
                 } else {
-                    row(
+                    warning_row(
                         &icon("key", ""),
                         "No recovery code opens this box's files",
                         "If this machine breaks, they are lost with it. Make a new code, and keep it on paper",
                         r#"<a class="btn" href="/users">See users</a>"#,
+                        Warning::NoCodeForFiles,
                     )
                 };
                 (
@@ -72,11 +79,12 @@ impl Web {
             }
             Ok((Some(VolumeState::Plain), _)) => (
                 String::new(),
-                row(
+                warning_row(
                     &icon("key", ""),
                     "Files on the stick",
                     "Not encrypted: whoever takes the stick can read them. A box started from a new stick encrypts them",
                     "",
+                    Warning::NotEncrypted,
                 ),
             ),
             _ => Default::default(),
@@ -91,14 +99,14 @@ fn locked(why: &str) -> Answer {
         "Its stick is from another machine, or this machine's security chip was cleared. Its files are there, and encrypted.",
     ) + &form(
         "/volume/open",
-        &(problem(why)
+        &(problem(why, Warning::Locked)
             + &group(
                 "",
                 &code_field("autofocus required"),
                 "The 24 words on paper, in their order. After this the box opens by itself on this machine, and no longer on the one it came from.",
             )),
         "Open",
-    );
+    ) + &help::line(Warning::Locked);
     Answer::page(200, alone("This box is locked", None, &body))
 }
 

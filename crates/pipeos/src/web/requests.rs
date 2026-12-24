@@ -6,6 +6,7 @@
 use door::{Account, JobRequest, Request, Response, Role};
 
 use super::Web;
+use super::help::Warning;
 use super::html::{esc, field, group, icon, is_owner, problem, row};
 use super::http::{Answer, Asked};
 use super::jobs::JobDraft;
@@ -27,7 +28,7 @@ impl Web {
     pub(super) fn requests(&self, who: &Account, why: &str) -> Result<Answer, String> {
         let mut all = self.job_requests()?;
         all.reverse();
-        let mut body = problem(why);
+        let mut body = problem(why, Warning::RequestRefused);
         if is_owner(who) {
             let (waiting, answered): (Vec<_>, Vec<_>) = all.iter().partition(|one| one.answer.is_none());
             for one in &waiting {
