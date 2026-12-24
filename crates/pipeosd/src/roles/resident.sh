@@ -84,6 +84,8 @@ answer() {
     seen=$(cat "$HOME/threads/$id.seen" 2>/dev/null || echo 0)
     [ "$count" -gt "$seen" ] || return 0
     new=$(printf '%s\n' "$all" | tail -n "$((count - seen))" | while read -r one; do printf '%s' "$one" | base64 -d; printf '\n\n'; done)
+    # what is asked can take most of an hour, and is lost if it is cut off
+    time_for_a_piece
     subject=$(printf '%s\n' "$detail" | jq -r .thread.subject)
     say "thread $id: $subject"
     mkdir -p "$HOME/work" && cd "$HOME/work" || return

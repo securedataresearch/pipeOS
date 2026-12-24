@@ -47,27 +47,40 @@ for other in 'Say when we close [77-0 1/1]' 'Say nothing [78-0 1/1]'; do
     printf 'repository: acme/tools\nbranch: next\nmerges: a person\nasked by: Sam\n\nAdd it to hours.html\n' | board post -s "$other" -F -
 done
 echo "dropped: we do not want it" | board reply 4 -F -
+# one without a mark is taken up by nobody, and the builder says so
+printf 'repository: acme/tools\nbranch: next\n\nSay more\n' | board post -s 'Say more' -F -
 third=$t/board/3.json
 ask role builder; within 90 grep -q '"text": "offered ' "$third" || true
 d="$(replies 1 | grep -o '"text": "[a-z-]*' | tail -n 1)|$(replies 2)|$(replies 4 | grep -c '"nick"')"
 # a person merges it
 $tools update-ref refs/heads/next refs/heads/piece-1 && echo merged >> "$t/prs/piece-1"
+# and the third thread's too, before the tester looked at it
+$tools update-ref refs/heads/next "$($tools -c user.name=Sam -c user.email=sam@localhost commit-tree -p next -p piece-3 -m merged 'piece-1^{tree}')"
+# one that names another box to try it is left to that one
+printf 'repository: acme/tools\nbranch: next\nmerges: a person\ntester: box-9\n\nSay less\n' | board post -s 'Say less [79-0 1/1]' -F -
+echo "offered https://github.com/acme/tools/pull/9" | PIPE_RELAY_TOKEN=board-key ROLE=builder "$t/pipe" cohorts board 7 reply 6 -F -
 ask role tester; within 90 grep -q '"text": "merged ' "$one" || true
+within 90 grep -q '"text": "merged ' "$third" || true
+# (it comes after the third in the same round, and has no branch to try)
+sleep 3; e=$(grep -c 'piece-6' "$t/data/jobs/team/output" || true)
 # a reply of the builder's that was on its way comes after that: the piece
 # stays done, or the one after it would never be offered below
 echo "offered https://github.com/acme/tools/pull/1" | PIPE_RELAY_TOKEN=board-key ROLE=builder "$t/pipe" cohorts board 7 reply 1 -F -
-# the runner has nothing to open in it, and says so where its Owner reads it
-ask role runner; within 90 grep -q 'not put out: acme/tools' "$t/data/jobs/team/output" || true
+# the runner has nothing to open in it, and says so where its Owner reads it,
+# once for each of the two that are merged
+twice_said() { [ "$(grep -c 'not put out: acme/tools' "$t/data/jobs/team/output")" = 2 ]; }
+ask role runner; within 90 twice_said || true
 c=$(grep -c 'not put out: acme/tools' "$t/data/jobs/team/output" || true)
 ask role builder; within 90 grep -q '"text": "offered ' "$two" || true
 grep -q '"text": "repository: acme/tools\\nbranch: next\\nmerges: a person\\nasked by: Sam\\n' "$one" \
     && [ "$a$again" = 11 ] && $tools merge-base --is-ancestor "$was" piece-1 && [ "$($tools show piece-1:hours.html | grep -c 'Nine to five')" = 1 ] \
     && replies 1 | grep -q 'could-not: it is written.*sent-back: the key can write now.*offered .*It was written before, and is sent now' && [ "$b" = "$was next " ] \
     && replies 1 | grep -q '"nick": "tester", "text": "passed https://github.com/acme/tools/pull/[0-9]*\\n\\nI opened the page.*"nick": "tester", "text": "merged https://github.com/acme/tools/pull/[0-9]*\\n\\nA person merged it' \
-    && [ "$c" = 1 ] && ! replies 1 | grep -q '"text": "running' \
+    && [ "$c" = 2 ] && ! replies 1 | grep -q '"text": "running' \
     && replies 2 | grep -q '"nick": "builder", "text": "offered ' \
-    && replies 3 | grep -q '"nick": "builder", "text": "offered ' && [ "$d" = '"text": "passed|"replies": []}|1' ] && r=ok \
-    || { r=no; echo "$a$again|$b|$was|$c|$d"; cat "$one" "$two" "$third" "$t/prs/piece-1" || true; cat "$t/data/jobs/team/output" 2>/dev/null; tail -4 "$t/run/log"; }
-row "a request that names a branch and says a person merges: the builder offers against that branch, the tester passes it and merges nothing, and the team goes on once a person merged; while it waits the builder writes another request's piece, and none that a person dropped; what is no website the runner leaves alone" "$r"
+    && replies 3 | grep -q '"nick": "builder", "text": "offered .*"nick": "tester", "text": "merged .*It is in already' \
+    && [ "$(replies 5 | grep -o 'could-not: the subject does not end in a mark' | wc -l)" = 1 ] && [ "$d$e" = '"text": "passed|"replies": []}|10' ] && r=ok \
+    || { r=no; echo "$a$again|$b|$was|$c|$d|$e"; cat "$one" "$two" "$third" "$t/prs/piece-1" || true; cat "$t/data/jobs/team/output" 2>/dev/null; tail -4 "$t/run/log"; }
+row "a request that names a branch and says a person merges: the builder offers against that branch, the tester passes it and merges nothing, and the team goes on once a person merged; while it waits the builder writes another request's piece, and none that a person dropped; what was merged before it was tried, or names another box to try it, is not tried, and a piece without a mark is told so; what is no website the runner leaves alone" "$r"
 
 ended

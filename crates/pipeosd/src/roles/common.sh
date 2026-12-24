@@ -60,6 +60,15 @@ reply() { pipe cohorts board "$board" reply "$1" -F - >/dev/null; }
 pieces() {
     threads | jq -r '[.threads[]? | select(.subject | test("\\[[0-9]+-[0-9]+ [0-9]+/[0-9]+\\]$")) | .id] | sort | .[]'
 }
+# Says so in a thread of the owner's that is written as a piece of work and
+# has no mark, which no role would ever take up: once, as nobody has replied
+# there yet.
+say_what_has_no_mark() {
+    for id in $(threads | jq -r --arg owner "$owner" '.threads[]? | select(.nick == $owner and .reply_count == 0 and ((.text // "") | startswith("repository: ")))
+            | select(.subject | test("\\[[0-9]+-[0-9]+ [0-9]+/[0-9]+\\]$") | not) | .id'); do
+        printf 'could-not: the subject does not end in a mark such as [1-0 1/1], so no box takes this up. Post it again with one.\n' | reply "$id" && say "no mark: thread $id"
+    done
+}
 # state_of THREAD, as `thread` gives it: the first word of the last reply
 # that says what was done with the piece, or new. A person can write such a
 # reply too, and the team goes by it: `dropped` is a person's alone, and
@@ -97,6 +106,10 @@ repository_of() {
 branch_named() {
     printf '%s\n' "$1" | jq -r .thread.text | sed -n '/^$/q;s/^branch: //p' | head -n 1
 }
+# The box a piece is to be tried by, if its thread names one.
+tester_named() {
+    printf '%s\n' "$1" | jq -r .thread.text | sed -n '/^$/q;s/^tester: //p' | head -n 1
+}
 # is_a_branch NAME, in a repository's folder after a fetch: whether GitHub
 # has that branch.
 is_a_branch() {
@@ -119,6 +132,14 @@ needs_the_assistant() {
     # away: Claude Code would take that one first
     if [ -n "${CLAUDE_CODE_OAUTH_TOKEN:-}" ]; then unset ANTHROPIC_API_KEY; fi
     [ -n "${ANTHROPIC_API_KEY:-}${CLAUDE_CODE_OAUTH_TOKEN:-}" ] || waiting "this box has no Claude key. An Owner types it in, on the Secrets page"
+}
+
+# Before a piece is begun, which can take most of an hour: one that is cut
+# off when the run's time is over is lost, and done again from the start.
+# Later than a quarter of an hour into a run it is left to a new one, which
+# the box starts at once.
+time_for_a_piece() {
+    [ "$(($(date +%s) + 2100))" -lt "$ends" ] || exit 0
 }
 
 # ask SPENT ARGS...: `claude -p ARGS...`. It prints what that prints and

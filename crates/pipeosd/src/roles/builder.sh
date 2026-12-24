@@ -149,15 +149,14 @@ Write the code and tests for it, and run them. Do not push, and do not open a pu
 }
 
 pass() {
+    say_what_has_no_mark
     open=$(open_pieces) || return 0
     # one that is offered, passed and waiting for a person to merge it, or
     # that could not be done, holds the rest of its own request and no other
     next=$(printf '%s\n' "$open" | sed -n 's/ sent-back$//p' | head -n 1)
     [ -n "$next" ] || next=$(printf '%s\n' "$open" | sed -n 's/ new$//p' | head -n 1)
     [ -n "$next" ] || return 0
-    # a piece can take most of the hour a run has, and one that is cut off is
-    # lost: later than a quarter of an hour into it, a new run begins it
-    [ "$(($(date +%s) + 2100))" -lt "$ends" ] || exit 0
+    time_for_a_piece
     detail=$(thread "$next") || return 0
     build "$next" "$detail" "$(state_of "$detail")"
     cd "$HOME" || exit 1
