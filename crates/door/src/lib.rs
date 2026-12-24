@@ -234,6 +234,10 @@ pub struct Job {
     /// The keys it is handed when it starts, by their names in [`KEYS`].
     #[serde(default)]
     pub keys: Vec<String>,
+    /// The keys it waits for, as a person says them: it is handed each, and
+    /// the box holds none. It is what the box holds now, not what a run met.
+    #[serde(default)]
+    pub waits: Vec<String>,
 }
 
 /// Something a person asked the team for (#578).
