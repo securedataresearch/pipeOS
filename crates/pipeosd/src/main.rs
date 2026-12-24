@@ -525,7 +525,7 @@ fn make_stick(id: &str, settings: &Settings) -> Result<(), String> {
 /// The key backups are sealed with comes from the recovery code, and can
 /// only be worked out while the code is here (#243). Without it the box
 /// works, and says that it cannot be backed up.
-fn keep_backup_key(settings: &Settings, code: &door::Secret) {
+pub(crate) fn keep_backup_key(settings: &Settings, code: &door::Secret) {
     if let Err(why) = backup::keep_key(&settings.data_volume, code.text(), None) {
         eprintln!("pipeosd: {why}");
     }
@@ -557,7 +557,7 @@ fn backup_drive(id: &str, settings: &Settings) -> Result<std::fs::File, String> 
         .map_err(|e| format!("the drive {id} cannot be opened: {e}"))
 }
 
-fn back_up(drive: &str, settings: &Settings) -> Result<(), String> {
+pub(crate) fn back_up(drive: &str, settings: &Settings) -> Result<(), String> {
     // what is kept in memory goes to the stick first, and so into the backup
     write_out(settings)?;
     let mut drive = backup_drive(drive, settings)?;
@@ -580,7 +580,7 @@ fn back_up(drive: &str, settings: &Settings) -> Result<(), String> {
 /// knows by its own mark on it. It begins once an Owner has made the first by
 /// hand, which is what chooses the drive. A backup that is due with no such
 /// drive plugged in has failed, and one that failed is tried again every hour.
-fn back_up_when_due(settings: &Settings) {
+pub(crate) fn back_up_when_due(settings: &Settings) {
     let Some(last) = backup::last(&settings.data_volume) else {
         return;
     };
@@ -607,7 +607,7 @@ fn back_up_when_due(settings: &Settings) {
 
 /// The box a backup on a drive is of, for the Owner to see before it is
 /// brought back.
-fn look_at_backup(drive: &str, code: &str, settings: &Settings) -> Result<Response, String> {
+pub(crate) fn look_at_backup(drive: &str, code: &str, settings: &Settings) -> Result<Response, String> {
     let mut drive = backup_drive(drive, settings)?;
     let (head, parts) = backup::look(&mut drive, &accounts::as_made(code)?)?;
     let was = parts
@@ -633,7 +633,12 @@ fn look_at_backup(drive: &str, code: &str, settings: &Settings) -> Result<Respon
 /// and files of the box the backup is of. It never takes that box's keys for
 /// speaking to others. One that is in a cluster already has taken the dead
 /// box's place in it when this returns (#433).
-fn bring_back(drive: &str, code: &str, copies: &[door::Copied], settings: &Settings) -> Result<Response, String> {
+pub(crate) fn bring_back(
+    drive: &str,
+    code: &str,
+    copies: &[door::Copied],
+    settings: &Settings,
+) -> Result<Response, String> {
     health::data_volume_is_mounted(&places(settings))?;
     let _one = membership::one_at_a_time();
     let state = || state::State::at(&settings.state_dir);
@@ -756,7 +761,7 @@ fn the_clock(settings: &Settings) -> Response {
 
 /// Runs each job when its time comes, for as long as the box is on. Not by
 /// a clock that cannot be right.
-fn run_jobs_on_time(settings: &Arc<Settings>) {
+pub(crate) fn run_jobs_on_time(settings: &Arc<Settings>) {
     /// How long a job that could not be started is left alone.
     const AGAIN: Duration = Duration::from_secs(10 * 60);
     let mut said = String::new();
