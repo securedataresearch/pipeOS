@@ -38,7 +38,15 @@ row "a box that holds the token of a Claude subscription has its assistant use t
 # ---- no browser (#440): whoever manages the box presses the pages' buttons
 # with a command. That is the user the Owner's ssh key logs in as, and the
 # box's resident once an Owner let it; before that, the resident is refused
-press() { user=$1; shift; out=$(as "$user" "$t/pipeos" --socket "$t/run/door.sock" "$@" 2>&1) && rc=0 || rc=$?; }
+# A new key ends the resident's run, and with it every process of its user,
+# this command too if it runs just then (GitHub, 2026-12-24): then once more
+press() {
+    user=$1; shift; rc=137; tries=0
+    while [ "$rc" = 137 ] && [ "$tries" -lt 100 ]; do
+        out=$(as "$user" "$t/pipeos" --socket "$t/run/door.sock" "$@" 2>&1) && rc=0 || rc=$?
+        tries=$((tries + 1)); [ "$rc" != 137 ] || sleep 0.1
+    done
+}
 echo "typed-nowhere" > "$t/typed"; press 802 press /secrets/keep name=GH_TOKEN value=- < "$t/typed"; a="$rc $out"
 press 802 show /secrets; b=$out
 press 802 press /users/add name=eve "password=four more plain words" role=owner; c="$rc $out"
