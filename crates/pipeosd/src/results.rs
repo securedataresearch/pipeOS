@@ -5,6 +5,7 @@
 //!   held/JOB/RUN/        waits for somebody to approve it
 //!   published/JOB/RUN/   approved, or from a job an Owner trusts
 //!   decisions            who decided what, and when
+//!   requests             what people asked for (`job_requests.rs`)
 //! ```
 //!
 //! A job writes to a folder of its own. When it has ended, and everything it

@@ -370,6 +370,10 @@ Sam, by answering questions.
      files and 20 MB; 20 runs of a job may wait, and one file a job writes
      is at most 64 MB. Nothing clears what was published yet, and nothing
      limits how much a job writes in all.
+   - A Reviewer asks for a job in words; an Owner answers yes or no, and
+     may open a new job with the request's name in it and no script. Nothing
+     a request says is run, so it is not on the list a team is handed
+     (`crates/pipeosd/src/job_requests.rs`, #389).
    - A job can be one the box keeps running: started again each time it
      ends, fifteen seconds after it last started at the soonest, and
      stopped after an hour if it has not ended. That is what a box's role

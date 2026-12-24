@@ -50,15 +50,15 @@ struct Left {
     files: Vec<String>,
 }
 
-struct JobDraft<'a> {
-    job: Option<&'a Job>,
+pub(super) struct JobDraft<'a> {
+    pub(super) job: Option<&'a Job>,
     /// It is being made, and must not take the place of one that is there.
-    new: bool,
-    name: &'a str,
-    script: &'a str,
-    when: Option<&'a When>,
+    pub(super) new: bool,
+    pub(super) name: &'a str,
+    pub(super) script: &'a str,
+    pub(super) when: Option<&'a When>,
     /// The end of what its last run printed.
-    printed: &'a str,
+    pub(super) printed: &'a str,
 }
 
 impl Web {
@@ -130,7 +130,12 @@ impl Web {
         Ok(self.job_form(who, &draft, why))
     }
 
-    fn job_form(&self, who: &Account, draft: &JobDraft<'_>, why: &str) -> Answer {
+    pub(super) fn job_form(&self, who: &Account, draft: &JobDraft<'_>, why: &str) -> Answer {
+        self.job_form_after(who, draft, &problem(why))
+    }
+
+    /// The form, under `above`.
+    pub(super) fn job_form_after(&self, who: &Account, draft: &JobDraft<'_>, above: &str) -> Answer {
         let (job, name, script, when) = (draft.job, draft.name, draft.script, draft.when);
         let fixed = if job.is_some() { "readonly" } else { "autofocus" };
         let more = format!(r#"autocapitalize="none" spellcheck="false" maxlength="63" {fixed}"#);
@@ -167,7 +172,7 @@ impl Web {
         if draft.new {
             what += r#"<input type="hidden" name="new" value="yes">"#;
         }
-        let mut body = problem(why)
+        let mut body = above.to_string()
             + &format!(
                 r#"<form method="post" action="/jobs/save" class="form"{new}>{}{}{}<div class="go"><button class="btn main pill">Save</button></div></form>"#,
                 group(

@@ -9,9 +9,9 @@ use door::{Request, Response};
 
 use crate::{
     Settings, accounts, back_up, backup, bring_back, certificates, clock, close_directories, fetched, hardware, health,
-    installer, jobs, keep_backup_key, make_stick, membership, name, offers, places, remote, resident, restart, results,
-    run_dir, screen, state, team, the_chip, the_clock, the_offer, tools, updating, volume, with_code_for_volume,
-    write_out,
+    installer, job_requests, jobs, keep_backup_key, make_stick, membership, name, offers, places, remote, resident,
+    restart, results, run_dir, screen, state, team, the_chip, the_clock, the_offer, tools, updating, volume,
+    with_code_for_volume, write_out,
 };
 
 /// The whole of what `pipeosd` can do. One arm per request on the list.
@@ -142,6 +142,20 @@ fn carried_out(request: &Request, settings: &Settings) -> Result<Response, Strin
             };
             team::ask(data, text, &how, by)?;
             the_team(data)
+        }
+        Request::JobRequests {} => {
+            close_directories(settings)?;
+            the_job_requests(data)?
+        }
+        Request::AskForJob { name, words, by } => {
+            close_directories(settings)?;
+            job_requests::ask(data, name, words, by, clock::now())?;
+            the_job_requests(data)?
+        }
+        Request::AnswerRequest { id, yes, words, by } => {
+            close_directories(settings)?;
+            job_requests::answer(data, *id, *yes, words, by, clock::now())?;
+            the_job_requests(data)?
         }
         Request::Fetched { program } => {
             close_directories(settings)?;
@@ -467,4 +481,10 @@ fn with_jobs<T>(job: &str, settings: &Settings, work: impl FnOnce(&Path) -> Resu
     }
     close_directories(settings)?;
     work(&settings.data_volume)
+}
+
+fn the_job_requests(data: &Path) -> Result<Response, String> {
+    Ok(Response::JobRequests {
+        requests: job_requests::all(data)?,
+    })
 }

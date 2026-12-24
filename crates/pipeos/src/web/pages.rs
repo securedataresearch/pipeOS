@@ -124,7 +124,10 @@ impl Web {
                 Ok(self.cluster_changed(who, Ok(())))
             }
             ("GET", "/jobs", Some(who)) => self.jobs(who, ""),
-            ("GET", "/jobs/one", Some(who)) => self.one_job(who, asked.typed("job"), ""),
+            ("GET", "/jobs/one", Some(who)) => match asked.typed("request") {
+                "" => self.one_job(who, asked.typed("job"), ""),
+                id => self.job_from_request(who, id),
+            },
             ("POST", "/jobs/save", Some(who)) => self.save_job(who, asked),
             ("POST", "/jobs/run", Some(who)) => self.run_job(who, asked.typed("job")),
             ("POST", "/jobs/trust", Some(who)) => self.trust_job(who, asked),
@@ -132,6 +135,9 @@ impl Web {
             ("POST", "/jobs/not-now", Some(_)) => Ok(self.not_now(asked)),
             ("POST", "/jobs/forget", Some(who)) => self.forget_site(who, asked),
             ("POST", "/jobs/remove", Some(who)) => self.remove_job(who, asked.typed("job")),
+            ("GET", "/requests", Some(who)) => self.requests(who, ""),
+            ("POST", "/requests/ask", Some(who)) => self.ask_for_job(who, asked),
+            ("POST", "/requests/answer", Some(who)) => self.answer_request(who, asked),
             ("GET", "/results", Some(who)) => self.results(who, ""),
             ("GET", "/results/file", Some(who)) => self.result_file(who, "published", asked),
             ("GET", "/results/waiting", Some(who)) => self.result_file(who, "held", asked),
@@ -529,6 +535,9 @@ impl Web {
             needs += &self.asks_of(jobs, "/");
             needs += &notices::waiting_jobs(jobs);
         }
+        if is_owner(who) {
+            needs += &self.waiting_requests();
+        }
         if let Ok((jobs, results)) = &jobs {
             needs += &notices::failed_jobs(who, jobs);
             needs += &notices::full_disk(who, results);
@@ -550,7 +559,10 @@ impl Web {
             Ok(()) => ("This box is working", ""),
             Err(why) => ("This box needs you", why.as_str()),
         };
-        let mut body = problem(why) + &verdict(&picture(well.is_ok() && !no_backup), title, text) + &self.team(who);
+        let mut body = problem(why)
+            + &verdict(&picture(well.is_ok() && !no_backup), title, text)
+            + &self.answered(who)
+            + &self.team(who);
         if !needs.is_empty() {
             body += &group("Needs you", &needs, "");
         }

@@ -16,6 +16,7 @@ mod fetched;
 mod hardware;
 mod health;
 mod installer;
+mod job_requests;
 mod jobs;
 mod membership;
 mod offers;
