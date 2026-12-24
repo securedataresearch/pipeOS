@@ -240,3 +240,45 @@ fn run(program: &str, arguments: &[&str], input: &str) -> Result<(), String> {
     }
     Err(format!("{program}: {}", String::from_utf8_lossy(&said.stderr).trim()))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crypto::{Algorithm, SigningKey};
+
+    /// One image in a slot, as `scripts/make-stick` leaves it: filled up to
+    /// 4096, with its signature file after it.
+    #[test]
+    fn an_image_that_the_release_keys_did_not_sign_is_not_put_on_a_stick() {
+        let signing = [
+            SigningKey::from_seed(Algorithm::Ed25519, &[1; 32]).unwrap(),
+            SigningKey::from_seed(Algorithm::MlDsa87, &[2; 32]).unwrap(),
+        ];
+        let keys = Keys {
+            ed25519: signing[0].public_key(),
+            ml_dsa_87: signing[1].public_key(),
+        };
+        let mut image = vec![7; 8192];
+        image[..slots::IMAGE_BEGINS.len()].copy_from_slice(slots::IMAGE_BEGINS);
+        image[40..48].copy_from_slice(&8192_u64.to_le_bytes());
+        let (size, sha512) = signature::measure(&image[..]).unwrap();
+        let signed = signature::write(Purpose::Image, size, &sha512, &signing).unwrap();
+
+        let slot = std::env::temp_dir().join(format!("installer-{}", std::process::id()));
+        let read = |image: &[u8], after: &str| {
+            fs::write(&slot, [image, after.as_bytes()].concat()).unwrap();
+            signed_image(&slot, &keys)
+        };
+        assert_eq!(read(&image, &signed), Ok((8192, signed.clone().into_bytes())));
+        // one byte is another, and no signature at all
+        let mut other = image.clone();
+        other[5000] ^= 1;
+        assert!(
+            read(&other, &signed)
+                .unwrap_err()
+                .contains("cannot be copied to a stick")
+        );
+        assert!(read(&image, "\n").is_err());
+        fs::remove_file(&slot).unwrap();
+    }
+}

@@ -25,7 +25,7 @@ research and the file's own description, not on a full read of every file.
 |---|---|---|---|
 | 1 | Jobs and schedule | A job is a command or an assistant-built script, run on days and times in local time, with history (#386, #388) | carry the schedule and job rules; rebuild the runner |
 | 2 | Review and requests | Results wait for a Reviewer; staff ask for jobs (#389, #390) | new |
-| 3 | Storage share | Inputs read from the office's server, read-only; approved results on the box's own share (#393) | carry |
+| 3 | Storage share | Inputs read from the office's server, read-only; approved results on the box's own share. After W27 (#551); until then the Files page | later |
 | 4 | Users, roles and sign-in | Owner, Reviewer, Viewer; two Owners at most per box; a recovery code (#391) | rebuild |
 | 5 | Secrets vault | Secrets for jobs, kept encrypted; the key is sealed to the machine's TPM (#439) | carry, change how it is sealed |
 | 6 | Usage and spending caps | What the assistant has cost, and a cap for the month and the day that never stops a script job | carry |
@@ -34,7 +34,7 @@ research and the file's own description, not on a full read of every file.
 | 9 | Updates | Ask first; whole versions; two slots; return by itself; go back (#376, #377) | rebuild |
 | 10 | Health check | One verdict, with reasons (#394) | rebuild |
 | 11 | Notices | Every notice in the dashboard, kept and acknowledged; a daily summary (#396) | new |
-| 12 | Setup | The first hour, from a phone or a laptop (#398) | rebuild |
+| 12 | Setup | The first hour, from a laptop (#398) | rebuild |
 | 13 | Clustering | Equal boxes, one address, add a box from the dashboard (#400) | carry the primitive; rebuild what sits on it |
 | 14 | Owner manual | One screen per routine task, on the box (#422) | new |
 | 15 | What leaves this box | One page listing every service that sends data (#397) | new |
@@ -57,7 +57,7 @@ Built in, and off until the owner turns it on:
 | `pipeos-look` | core, new | Once a day, fetches the signed version list from GitHub. Installs nothing (#456). |
 | `pipeos-clock` | core, new | Sets the clock from a public time server and keeps it right. `pipeosd` sets it when the Owner asks, and says when it cannot be right (#525). |
 | `pipeos-vault` | core, carry and change | Sealed to the TPM, not to values read from the hardware (#439). |
-| `pipeos-nas` | core, carry | The storage share; runs when the share is on. |
+| `pipeos-nas` | after W27 (#551) | The storage share. |
 | `pipeos-workspace` | core, carry | Mounts the data volume. |
 | `watchdog` | core, change | The machine's own timer. The start-up image starts it, and `pipeosd` holds it off only while it answers at its door, so a freeze ends in a restart within three minutes (#529). |
 | `pipeos-selfcheck` | replaced | By the health check, which ends in a verdict within a time limit. |
@@ -69,7 +69,7 @@ Built in, and off until the owner turns it on:
 | `pipeos-hot` | core, rebuild | The in-memory working set stays because boxes still run from a stick. Rebuilt with #413 fixed. |
 | `pipeos-assistant` | drop | The assistant chat is not in the core. |
 | `pipebox-listener` | drop | An agent answering pipe messages is a lab tool. |
-| `pipeos-stream` | add-on, later | |
+| `pipeos-stream` | dropped, 2026-12-24 | |
 
 ## 3. Pages
 
@@ -86,7 +86,7 @@ Built in, and off until the owner turns it on:
 | Services | folded into settings; the core has no list of services to toggle |
 | Pipe | a section of settings |
 | Assistant (chat) | dropped |
-| Streaming, Network | add-ons, later |
+| Streaming, Network | streaming dropped (2026-12-24); network an add-on, later |
 
 ### Tasks that still need a terminal (#422)
 
@@ -141,7 +141,7 @@ On-box scripts (`overlay/usr/local/bin`, 8,807 lines):
 | `pipebox-cohort-watch`, `pipebox-listener` | | rebuilt as the resident assistant (2026-12-22, #440): a job the box keeps running, which answers what is written to the box on its group's board, `crates/pipeosd/src/resident.rs`. Dropping these, as this row first said, left a box that could only receive work done elsewhere |
 | `pipebox-gh-notify`, `pipebox-claude-trust`, `pipeos-claude-attach` | | drop; lab agent tools |
 | `pipeos-assistant-run`, `pipeos-assistant-claude` | 126 | drop with the chat |
-| `pipeos-stream-run` | 261 | add-on, later |
+| `pipeos-stream-run` | 261 | dropped, 2026-12-24 |
 | `dev-push`, `extra-add`, `cargo` | 239 | being rebuilt (#440). Built 2026-12-23: build tools an Owner turns on (section 6). To come: a box that tries an image it built with `pipeos update FILE`. A box develops, as the old ones did |
 | `pipeos-term-run`, `pipeos-serial-getty`, `pipeos-reboot-firmware` | 74 | carry |
 
@@ -312,7 +312,7 @@ Sam, by answering questions.
 2. **Hardware.** The M920q is the only machine pipeOS is shipped on and
    tested on in the first release (#404). Anything else is best effort.
 3. **The assistant is optional in fact** (#405). Script jobs, schedules,
-   review and the share all work on a box with no assistant chosen. Setup
+   review and the Files page all work on a box with no assistant chosen. Setup
    does not ask for one.
 4. **Security in the first release** (#361, #438, #439, #360, #359): secrets encrypted at
    rest, the assistant and jobs not running as root, signed releases, and
