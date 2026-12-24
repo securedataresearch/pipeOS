@@ -2,6 +2,7 @@
 //! what became of those that were tried, the way back, and the clock, which
 //! is what makes the version list look out of date when it is wrong.
 
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -23,6 +24,13 @@ pub enum Installing {
     Not,
     /// Asked for; what is fetched is not known yet.
     Begun,
+    /// It waits for other boxes (#432): which `turn` of asking this is, what
+    /// for, and whether an Owner said to go on all the same.
+    Waiting {
+        turn: u64,
+        why: String,
+        anyway: bool,
+    },
     Fetching(Offered),
     /// Written, and the box restarts into it.
     Restarting(String),
@@ -96,9 +104,69 @@ fn bring(boxes: &Boxes, id: &str, version: &str) -> Result<(), String> {
     }
 }
 
+/// How often a box that waits for the others asks them again, and how often
+/// it looks whether an Owner said something.
+const ASKS_AGAIN: Duration = Duration::from_secs(5);
+const LOOKS_AGAIN: Duration = Duration::from_millis(500);
+
+/// Waits until no other box is updating or unwell, or an Owner says not to
+/// wait; true when the update may begin, and then this box is one that
+/// updates. One that another box asked for (`asked`) does not wait: why not
+/// is what that box is told.
+fn its_turn(boxes: &Boxes, state: &Mutex<Installing>, asked: bool) -> bool {
+    static TURNS: AtomicU64 = AtomicU64::new(0);
+    let turn = TURNS.fetch_add(1, Ordering::SeqCst);
+    // pages that have only just started have not heard who is there
+    while boxes.in_a_cluster() && !boxes.has_listened() {
+        thread::sleep(LOOKS_AGAIN);
+    }
+    let mut waits = false;
+    loop {
+        // said before the others are asked: of two that begin at the same
+        // moment neither goes on unseen
+        boxes.set_updating(true);
+        let held_by = boxes.held_back();
+        {
+            let mut now = held(state);
+            let anyway = match &*now {
+                Installing::Begun if !waits => false,
+                Installing::Waiting { turn: its, anyway, .. } if *its == turn => *anyway,
+                // called off
+                _ => {
+                    boxes.set_updating(false);
+                    return false;
+                }
+            };
+            if anyway || held_by.is_empty() {
+                *now = Installing::Begun;
+                return true;
+            }
+            boxes.set_updating(false);
+            let why = held_by.join(", and for ");
+            if asked {
+                *now = Installing::Failed(format!("it waits for {why}"));
+                return false;
+            }
+            *now = Installing::Waiting {
+                turn,
+                why,
+                anyway: false,
+            };
+            waits = true;
+        }
+        let until = Instant::now() + ASKS_AGAIN;
+        while Instant::now() < until {
+            thread::sleep(LOOKS_AGAIN);
+            if !matches!(&*held(state), Installing::Waiting { turn: its, anyway: false, .. } if *its == turn) {
+                break;
+            }
+        }
+    }
+}
+
 /// Begins installing the newest version this box is offered, on a thread.
-/// False when one is being installed already.
-fn begin(door: &Asks, state: &Arc<Mutex<Installing>>) -> bool {
+/// False when one is being installed already, or waits to be.
+fn begin(door: &Asks, boxes: &Arc<Boxes>, state: &Arc<Mutex<Installing>>, asked: bool) -> bool {
     {
         let mut now = held(state);
         if !matches!(*now, Installing::Not | Installing::Failed(_)) {
@@ -106,15 +174,21 @@ fn begin(door: &Asks, state: &Arc<Mutex<Installing>>) -> bool {
         }
         *now = Installing::Begun;
     }
-    let (door, state, failed) = (door.clone(), state.clone(), state.clone());
+    let (door, boxes, state, failed) = (door.clone(), boxes.clone(), state.clone(), state.clone());
     let began = thread::Builder::new().spawn(move || {
+        if !its_turn(&boxes, &state, asked) {
+            return;
+        }
         let ask = |request: &Request, limit| door.ask_within(request, limit);
         let done = crate::update::once(&ask, None, |offered| {
             *held(&state) = Installing::Fetching(offered.clone());
         });
         *held(&state) = match done {
             Ok(version) => Installing::Restarting(version),
-            Err(why) => Installing::Failed(why),
+            Err(why) => {
+                boxes.set_updating(false);
+                Installing::Failed(why)
+            }
         };
     });
     if began.is_err() {
@@ -130,7 +204,24 @@ impl Web {
     /// and written by `pipeosd`, and the box restarts into it. It goes on
     /// when the page is closed.
     pub(super) fn install(&self) -> Answer {
-        begin(&self.door, &self.installing);
+        begin(&self.door, &self.boxes, &self.installing, false);
+        Answer::go_to("/updates")
+    }
+
+    /// An Owner was told what the box waits for, and updates it all the same.
+    pub(super) fn install_anyway(&self) -> Answer {
+        if let Installing::Waiting { anyway, .. } = &mut *held(&self.installing) {
+            *anyway = true;
+        }
+        Answer::go_to("/updates")
+    }
+
+    /// An Owner calls off an update that waits.
+    pub(super) fn do_not_install(&self) -> Answer {
+        let mut now = held(&self.installing);
+        if matches!(*now, Installing::Waiting { .. }) {
+            *now = Installing::Not;
+        }
         Answer::go_to("/updates")
     }
 
@@ -159,6 +250,12 @@ impl Web {
         let began = thread::Builder::new().spawn(move || {
             let others = boxes.members().into_iter().filter(|one| !one.is_this);
             for one in others.filter(|one| one.version != version) {
+                // one that is switched off when its turn comes is left out:
+                // it would hold back every box after it
+                let off = boxes.members().iter().any(|now| now.id == one.id && !now.up);
+                if off && boxes.has_listened() {
+                    continue;
+                }
                 *held(&state) = Everywhere::Now(one.name.clone(), version.clone());
                 if let Err(why) = bring(&boxes, &one.id, &version) {
                     let why = format!("{}: {why}. The boxes after it were left as they are", one.name);
@@ -169,7 +266,7 @@ impl Web {
             }
             *held(&state) = Everywhere::Not;
             if version != release::Version::built_as_text() {
-                begin(&door, &installing);
+                begin(&door, &boxes, &installing, false);
             }
         });
         if began.is_err() {
@@ -190,24 +287,27 @@ impl Web {
                     *now = Installing::Not;
                 }
             }
-            let (door, installing) = (self.door.clone(), self.installing.clone());
+            let (door, boxes, installing) = (self.door.clone(), self.boxes.clone(), self.installing.clone());
             let began = thread::Builder::new().spawn(move || {
                 // an old list is still a list: what it offers is installed
                 let _ = crate::look::fetched(None).and_then(|list| door.ask(&list));
-                begin(&door, &installing);
+                begin(&door, &boxes, &installing, true);
             });
             if began.is_err() {
                 self.boxes.update_failed("the box is busy");
             }
         }
-        if let Installing::Failed(why) = &*held(&self.installing) {
-            self.boxes.update_failed(why);
+        match &*held(&self.installing) {
+            Installing::Failed(why) => self.boxes.update_failed(why),
+            // an Owner here pressed the button, and it waits
+            Installing::Waiting { why, .. } => self.boxes.update_failed(&format!("it waits for {why}")),
+            _ => {}
         }
     }
 
     /// What the page says while a version is being installed, which it asks
     /// for again every two seconds.
-    pub(super) fn installing_now(&self) -> Option<String> {
+    pub(super) fn installing_now(&self, owner: bool) -> Option<String> {
         let (title, text) = match held(&self.installing).clone() {
             Installing::Not => match held(&self.everywhere).clone() {
                 Everywhere::Now(name, version) if name.is_empty() => {
@@ -217,6 +317,17 @@ impl Web {
                 _ => return None,
             },
             Installing::Begun => ("Getting ready".to_string(), INSTALLS.to_string()),
+            Installing::Waiting { why, .. } => {
+                let text = format!(
+                    "This box waits for {why}. It updates by itself when that is over. A box that is switched off is not waited for."
+                );
+                let buttons = if owner {
+                    r#"<form method="post" action="/updates/anyway" class="form"><div class="go"><button class="btn">Update this box anyway</button></div></form><form method="post" action="/updates/not-now" class="form"><div class="go"><button class="btn">Do not update now</button></div></form>"#
+                } else {
+                    ""
+                };
+                return Some(verdict(&picture(true), "Waiting to update", &text) + buttons);
+            }
             Installing::Fetching(offered) => {
                 let have = std::fs::metadata(&offered.file).map_or(0, |about| about.len());
                 if have < offered.size {
@@ -299,7 +410,7 @@ impl Web {
             }
         };
         let why = failed.as_deref().or(stopped.as_deref()).unwrap_or(why);
-        if let Some(now) = self.installing_now() {
+        if let Some(now) = self.installing_now(is_owner(who)) {
             let body = format!(
                 r#"<div data-restarts><div class="live" data-live="/updates/now" aria-live="polite">{now}</div></div>"#
             );
@@ -462,6 +573,8 @@ impl Web {
         }
         match self.door.ask_within(&Request::GoBack {}, door::UPDATE_LIMIT) {
             Ok(Response::GoingBack { version, .. }) => {
+                // the others wait for it, as for an update
+                self.boxes.set_updating(true);
                 let body = hero(
                     &picture(true),
                     &format!("Going back to {version}"),
