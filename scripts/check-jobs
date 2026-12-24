@@ -196,8 +196,7 @@ row "a key an Owner typed in once reaches the job it is handed to, unchanged, an
 
 # ---- what a job's page says of its runs (#386): one that never ran, one that
 # worked, one that failed and one that is still going
-# No day is ticked, so the job has no schedule, whatever the time and zone
-# posted: its starts are said in UTC, marked so, and with no weekday.
+# shellcheck disable=SC2086  # the second is options, or nothing
 save() { web sam /jobs/save ${2:-} -d job=recent --data-urlencode "script=#!/bin/sh
 $1" -d time=06:00 -d zone=UTC >/dev/null; }
 page() { web sam '/jobs/one?job=recent'; }

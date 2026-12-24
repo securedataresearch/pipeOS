@@ -17,7 +17,7 @@ use std::net::{IpAddr, Ipv4Addr, SocketAddr, TcpListener, TcpStream};
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use cluster::{Authority, EVERY, Member, Members, Name, QUIET};
 use crypto::password;
@@ -26,6 +26,7 @@ use door::{Request, Response, Verdict};
 
 use crate::announce;
 use crate::asks::{Asks, NOT_AN_ANSWER};
+use crate::work::{self, Work};
 use around::{Around, Word};
 pub use count::{Measured, SHORT, STANDARD, Share};
 pub use limit::Limit;
@@ -67,6 +68,10 @@ const MOST_ASKERS: usize = 8;
 /// How long a box that waits listens before it answers for `pipeos.local`.
 const LISTEN_FIRST: Duration = Duration::from_secs(5);
 
+/// How often, at the most, the time a box that answers was heard is kept: the
+/// stick is not written for each.
+const SEEN_EVERY: u64 = 60 * 60;
+
 /// How often the box looks at its own health for the others to see.
 const HEALTH_EVERY: Duration = Duration::from_secs(60);
 
@@ -93,8 +98,8 @@ pub struct Shown {
     pub name: String,
     pub is_this: bool,
     pub up: bool,
-    /// How long ago it was last heard, if it ever was.
-    pub heard: Option<Duration>,
+    /// When it was last heard, in seconds since 1970, if it ever was.
+    pub seen: Option<u64>,
     pub has_name: bool,
     pub version: String,
     pub well: Option<bool>,
@@ -130,6 +135,10 @@ struct State {
     /// Each time digits were begun, and for which address.
     compares: Vec<(Ipv4Addr, Instant)>,
     well: Option<bool>,
+    /// When other members were last heard, as `pipeosd` keeps it.
+    seen: BTreeMap<String, u64>,
+    /// Whether it was asked for that yet.
+    seen_read: bool,
 }
 
 #[derive(Debug)]
@@ -221,6 +230,8 @@ impl Boxes {
                 askers: Vec::new(),
                 compares: Vec::new(),
                 well: None,
+                seen: BTreeMap::new(),
+                seen_read: false,
             }),
             links: Mutex::new((Limit::new(STRANGER_LINKS), BTreeMap::new())),
             asking: Mutex::default(),
@@ -300,7 +311,9 @@ impl Boxes {
                 name: member.name.clone(),
                 is_this,
                 up,
-                heard: peer.map(|peer| peer.heard.elapsed()),
+                seen: peer
+                    .map(|peer| now().saturating_sub(peer.heard.elapsed().as_secs()))
+                    .or_else(|| state.seen.get(id).copied()),
                 has_name: if is_this {
                     state.has_name
                 } else {
@@ -320,6 +333,38 @@ impl Boxes {
             }
         };
         state.members.now().into_iter().map(show).collect()
+    }
+
+    /// The jobs, reviews and notices of each box that says them, asked for
+    /// now, all at once. A box that does not is there with none.
+    pub fn work(&self) -> Vec<(Shown, Option<Work>)> {
+        let at: BTreeMap<String, Ipv4Addr> = self
+            .others()
+            .into_iter()
+            .filter_map(|(id, _, at)| Some((id, at?)))
+            .collect();
+        let of = |one: &Shown| {
+            if one.is_this {
+                return work::of(&self.door).ok();
+            }
+            let known = |who: &KnownBy| who.id() == one.id;
+            match self.open(*at.get(&one.id)?, known).ok()?.ask(&Ask::Work {}) {
+                Ok(Told::Work(work)) => Some(work),
+                _ => None,
+            }
+        };
+        thread::scope(|scope| {
+            let asked: Vec<_> = self
+                .members()
+                .into_iter()
+                .map(|one| scope.spawn(|| (of(&one), one)))
+                .collect();
+            asked
+                .into_iter()
+                .filter_map(|asked| asked.join().ok())
+                .map(|(work, one)| (one, work))
+                .collect()
+        })
     }
 
     /// Whether this box has listened long enough to say who is not there.
@@ -578,6 +623,9 @@ impl Boxes {
             eprintln!("pipeos: how the cluster is, is not known: {why}");
             return;
         }
+        if let Err(why) = self.keep_seen() {
+            eprintln!("pipeos: when the other boxes were last seen is not kept: {why}");
+        }
         self.decide();
         self.call_to_count();
         let around = self.around.now();
@@ -638,6 +686,33 @@ impl Boxes {
         state.claimed = !accounts.is_empty();
         state.box_name = name;
         state.known = true;
+        Ok(())
+    }
+
+    /// Has `pipeosd` keep when the others were last heard: as soon as one is
+    /// quiet, and else once in [`SEEN_EVERY`].
+    fn keep_seen(&self) -> Result<(), String> {
+        let (seen, read) = {
+            let state = held(&self.state);
+            let due = |(id, peer): (&String, &Peer)| {
+                let ago = peer.heard.elapsed();
+                let at = now().saturating_sub(ago.as_secs());
+                let later = if ago < QUIET { SEEN_EVERY } else { QUIET.as_secs() };
+                let kept = state.seen.get(id);
+                kept.is_none_or(|kept| at > kept + later).then(|| (id.clone(), at))
+            };
+            let seen: BTreeMap<String, u64> = state.peers.iter().filter_map(due).collect();
+            (seen, state.seen_read)
+        };
+        if read && seen.is_empty() {
+            return Ok(());
+        }
+        let Response::Seen { seen } = self.door.ask(&Request::Seen { seen })? else {
+            return Err(NOT_AN_ANSWER.into());
+        };
+        let mut state = held(&self.state);
+        state.seen = seen;
+        state.seen_read = true;
         Ok(())
     }
 
@@ -931,6 +1006,10 @@ impl Boxes {
                 well: None,
             })),
             Ask::Authority {} if member => Ok(Told::Authority(self.authority_for(&id)?)),
+            Ask::Work {} if member => Ok(Told::Work(work::of(&self.door)?)),
+            Ask::Files {} if member => Ok(Told::Files {
+                files: work::files(&self.door)?,
+            }),
             // whether it is a member still, pipeosd looks at again
             Ask::TakeAccount(account) if member => {
                 self.door.ask(&Request::TakeAccount { from: id, account })?;
@@ -1036,6 +1115,11 @@ impl Boxes {
     }
 }
 
+/// The clock, in seconds since 1970.
+fn now() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs())
+}
+
 fn identity(door: &Asks) -> Result<Identity, String> {
     let Response::Identity { ed25519, ml_dsa_87 } = door.ask(&Request::Identity {})? else {
         return Err(NOT_AN_ANSWER.into());
@@ -1073,6 +1157,28 @@ fn older<'a>(mine: &str, boxes: impl Iterator<Item = (&'a str, &'a str)>) -> Opt
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
+    /// `scripts/check-cluster` runs this as one of its boxes, whose door is
+    /// PIPEOS_ASK_DOOR: it sends the line PIPEOS_ASK to the member at
+    /// PIPEOS_ASK_AT as a box does, and prints the answer. A box that asks
+    /// what is not on the list cannot be made with the program itself.
+    #[test]
+    #[ignore = "run by scripts/check-cluster, which has the boxes"]
+    fn ask_a_member() {
+        let given = |name| std::env::var(name).unwrap();
+        let door = Asks::at(std::path::Path::new(&given("PIPEOS_ASK_DOOR")));
+        let me = identity(&door).unwrap();
+        let at: Ipv4Addr = given("PIPEOS_ASK_AT").parse().unwrap();
+        let stream = TcpStream::connect_timeout(&SocketAddr::from((at, PORT)), TO_CONNECT).unwrap();
+        let stream = Timed::new(stream, Instant::now() + TO_ANSWER);
+        let mut talk = Talk::over(Link::open(&me, stream, |_| true).unwrap());
+        let ask: serde_json::Value = serde_json::from_str(&given("PIPEOS_ASK")).unwrap();
+        talk.say(&ask).unwrap();
+        let told: serde_json::Value = talk.hear().unwrap();
+        println!("answered {told}");
+    }
+
     #[test]
     fn a_team_is_not_made_while_a_box_runs_an_older_version() {
         let boxes = [("desk", "2026.12.3"), ("back", "2026.12.2"), ("new", "")];

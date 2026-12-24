@@ -13,6 +13,7 @@ mod html;
 mod http;
 mod jobs;
 mod leaving;
+mod notices;
 mod pages;
 mod pressed;
 mod routes;
@@ -100,7 +101,7 @@ struct Web {
     open: Mutex<BTreeMap<IpAddr, usize>>,
     /// How many passwords are being looked at.
     looking: Mutex<usize>,
-    health: Mutex<Option<(Instant, Result<(), String>)>>,
+    health: Mutex<Option<(Instant, Result<Verdict, String>)>>,
     /// Held by each result file that is on its way to a browser.
     sending: Arc<()>,
     sending_each: Mutex<BTreeMap<String, Arc<()>>>,
@@ -410,7 +411,7 @@ impl Web {
             return pages::sorry(429, "That was a lot at once. Wait a minute and try again.");
         }
         if asked.method == "GET" && asked.path == starting::READY {
-            return starting::short(None);
+            return starting::ready(&self.verdict());
         }
         // before there is anyone to sign in: a new box is warned about too
         if let Some(answer) = self.ours(host).and_then(|host| self.trust(asked, &host)) {
@@ -466,9 +467,9 @@ impl Web {
         })
     }
 
-    /// Whether the box is well. Everyone who asks within a few seconds gets
-    /// one verdict.
-    fn health(&self) -> Result<(), String> {
+    /// The health verdict, from `pipeosd`. Everyone who asks within a few
+    /// seconds gets the same one: the pages and `/ready` alike.
+    fn verdict(&self) -> Result<Verdict, String> {
         let mut last = held(&self.health);
         if let Some((at, verdict)) = &*last
             && at.elapsed() < HEALTH_HOLDS
@@ -477,17 +478,21 @@ impl Web {
         }
         let limit = door::HEALTH_LIMIT + door::TIMEOUT;
         let verdict = match self.door.ask_within(&Request::Health {}, limit) {
-            Ok(Response::Health {
-                verdict: Verdict::Pass {},
-            }) => Ok(()),
-            Ok(Response::Health {
-                verdict: Verdict::Fail { check, reason },
-            }) => Err(format!("{check}: {reason}")),
+            Ok(Response::Health { verdict }) => Ok(verdict),
             Ok(_) => Err(NOT_AN_ANSWER.into()),
             Err(why) => Err(why),
         };
         *last = Some((Instant::now(), verdict.clone()));
         verdict
+    }
+
+    /// Whether the box is well, and if not why, in the words `pipeos health`
+    /// uses.
+    fn health(&self) -> Result<(), String> {
+        match self.verdict()? {
+            Verdict::Pass {} => Ok(()),
+            Verdict::Fail { check, reason } => Err(format!("{check}: {reason}")),
+        }
     }
 
     /// The answer for someone who begins a session with it.

@@ -11,7 +11,7 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use crypto::tls::Timed;
-use door::{Request, Response};
+use door::{Request, Response, Verdict};
 
 use super::held;
 use super::html::{alone, esc, icon};
@@ -20,7 +20,7 @@ use super::pages::{self, hero};
 use crate::asks::Asks;
 
 /// The short answer for a program: whether the pages are served, why not,
-/// and the version.
+/// the version, and once they are served the health verdict.
 pub const READY: &str = "/ready";
 
 /// How long someone has to ask while the box waits, and how soon the page
@@ -61,7 +61,7 @@ impl Starting {
         };
         let why = held(&self.why).clone();
         let answer = if asked.path == READY {
-            short(Some(&why))
+            not_ready(&why)
         } else if let Some(file) = pages::file(&asked.path) {
             file
         } else {
@@ -87,13 +87,25 @@ pub fn which(serial: Option<&str>) -> String {
     })
 }
 
-/// `why` is what the box waits for, or nothing if its pages are served.
-pub fn short(why: Option<&str>) -> Answer {
+/// What `/ready` says once the pages are served. Anyone may ask, so a fail
+/// names the check and not why: a reason can name files and disks.
+pub fn ready(verdict: &Result<Verdict, String>) -> Answer {
     let version = release::Version::built_as_text();
-    let text = match why {
-        None => format!("ready\nversion {version}\n"),
-        Some(why) => format!("not ready\nwaits for {why}\nversion {version}\n"),
+    let health = match verdict {
+        Ok(Verdict::Pass {}) => "pass".to_string(),
+        Ok(Verdict::Fail { check, .. }) => format!("fail: {check}"),
+        Err(_) => "fail: the health check could not be made".to_string(),
     };
+    plain(format!("ready\nversion {version}\nhealth {health}\n"))
+}
+
+/// What it says while the box waits for `why`.
+fn not_ready(why: &str) -> Answer {
+    let version = release::Version::built_as_text();
+    plain(format!("not ready\nwaits for {why}\nversion {version}\n"))
+}
+
+fn plain(text: String) -> Answer {
     Answer::file("text/plain; charset=utf-8", text.into_bytes())
 }
 
@@ -122,7 +134,7 @@ mod tests {
         );
         assert!(page.contains("It waits for its certificates: the data volume is not mounted at /data."));
         assert!(page.contains("serial number: MJ0&lt;7"));
-        let short = String::from_utf8(short(Some("its keys: no")).body).unwrap();
+        let short = String::from_utf8(not_ready("its keys: no").body).unwrap();
         assert!(short.starts_with("not ready\nwaits for its keys: no\n"), "{short}");
     }
 }

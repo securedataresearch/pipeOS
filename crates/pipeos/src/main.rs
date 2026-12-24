@@ -12,6 +12,7 @@ mod measure;
 mod pipe_key;
 mod update;
 mod wanted;
+mod work;
 
 use std::path::PathBuf;
 use std::process::ExitCode;

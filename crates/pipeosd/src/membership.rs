@@ -4,6 +4,7 @@
 //! Every record is checked before it is kept: a box's id is worked out from
 //! its two keys, so a record that names somebody else's keys is not one.
 
+use std::collections::BTreeMap;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use cluster::{Authority, HIGHEST, Members};
@@ -14,7 +15,7 @@ use door::{Request, Response, Secret, SharedAuthority};
 use serde::{Deserialize, Serialize};
 
 use crate::certificates;
-use crate::state::{self, CLUSTER, NAME, State};
+use crate::state::{self, CLUSTER, NAME, SEEN, State};
 
 /// The most records a list may have: many times the boxes promised, with
 /// those that were removed.
@@ -98,6 +99,7 @@ pub fn answer(request: &Request, state: State) -> Result<Response, String> {
             cluster.change(|_, members| members.make_team().map_err(|e| e.to_string()))?;
         }
         Request::MergeMembers { from, members } => merge(&cluster, from, members)?,
+        Request::Seen { seen } => return cluster.seen(seen).map(|seen| Response::Seen { seen }),
         Request::TakeAuthority { from, authority } => {
             if cluster.change(|_, _| Ok(()))?.members.get(from).is_none() {
                 return Err(NOT_ANY_MORE.into());
@@ -187,6 +189,32 @@ impl Cluster {
             Err(e) => Err(e.to_string()),
         })?;
         Ok(())
+    }
+
+    /// Keeps the later time for each other member, and forgets those of
+    /// boxes that are none. It writes only when something is different. What
+    /// is kept is for show: a damaged one is begun again.
+    fn seen(&self, told: &BTreeMap<String, u64>) -> Result<BTreeMap<String, u64>, String> {
+        let saved = self.change(|_, _| Ok(()))?;
+        let me = identity(&saved)?.known_by().id();
+        let before: BTreeMap<String, u64> = match self.0.read(&SEEN) {
+            Ok(content) => content
+                .and_then(|content| serde_json::from_value(content).ok())
+                .unwrap_or_default(),
+            Err(state::StateError::Damaged(_)) => BTreeMap::new(),
+            Err(e) => return Err(e.to_string()),
+        };
+        let mut seen = before.clone();
+        for (id, at) in told {
+            let kept = seen.entry(id.clone()).or_insert(*at);
+            *kept = (*kept).max(*at);
+        }
+        seen.retain(|id, _| *id != me && saved.members.get(id).is_some());
+        if seen != before {
+            let content = serde_json::to_value(&seen).map_err(|e| e.to_string())?;
+            self.0.write(&SEEN, content).map_err(|e| e.to_string())?;
+        }
+        Ok(seen)
     }
 
     fn now(&self) -> Result<Response, String> {

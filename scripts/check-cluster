@@ -13,6 +13,10 @@ if [ "${1:-}" != inside ]; then
     . scripts/door-stand-ins
     # a pipeosd that is some version: one that is none is offered no other
     as_version 2027.03
+    # the unit tests of pipeos, built to be run: one of them asks a box what
+    # the program itself never would
+    CARGO_NET_OFFLINE=true cargo test --locked --release --target "$target" -p pipeos --no-run 2>"$t/asking" || { cat "$t/asking"; exit 1; }
+    cp "$(sed -n 's/.*Executable unittests src\/main\.rs (\(.*\))$/\1/p' "$t/asking")" "$t/ask-a-member"
     # processes of its own too, so that nothing it starts outlives it
     scripts/as-root "$t" unshare --net --pid --fork --kill-child --mount-proc sh "$0" inside "$t" "$bin"; exit
 fi
@@ -128,7 +132,7 @@ row "one click accepts all three, and every box has the same list ($(($(date +%s
 
 # they joined in the order of their ids, which differs each time
 joined_as() { for number in 2 3 4; do if grep -q "\"box-$1\"" "$t/box$number/data/state/name"; then echo "$number"; fi; done; }
-second=$(joined_as 2) fourth=$(joined_as 4)
+second=$(joined_as 2) third=$(joined_as 3) fourth=$(joined_as 4)
 
 grep -aq 'pipeos 1 who' "$t/wire1" && ! cat "$t"/wire? | grep -aqE 'four ordinary|PRIVATE KEY|ed25519' && r=ok || r=no
 row "nothing readable crosses between the boxes while they join: no password, no key, no list" "$r"
@@ -167,6 +171,50 @@ row "the holder's cable is pulled and the name moves; put back, one box has it a
 
 get 1 /sign-in -X POST -d 'name=Sam&password=four+ordinary+words' >/dev/null
 within 20 page_has 1 /cluster 'Working\|Here' 4 || true
+# one list (#429): a result that waits and a job that failed on one box, a
+# job on another, and one here
+third=$(joined_as 3)
+# shellcheck disable=SC2016  # for the job's own shell
+printf '#!/bin/sh\necho 42 > "$RESULTS/week.txt"\n' > "$t/report"
+printf '#!/bin/sh\necho why-it-broke; exit 1\n' > "$t/broken"
+printf '#!/bin/sh\n' > "$t/tidy"
+job_on() { number=$1; shift; "$bin/pipeos" --socket "$t/box$number/door.sock" "$@" >>"$t/jobs-made" 2>&1; }
+r=ok
+job_on "$second" set-job report "$t/report" && job_on "$second" set-job broken "$t/broken" \
+    && job_on "$third" set-job tidy "$t/tidy" && job_on 1 set-job mine "$t/tidy" || r=no
+job_on "$second" run-job report || r=no
+job_on "$second" run-job broken || true
+listed() {
+    get 1 /cluster >/dev/null
+    [ "$(grep -o '<h2>On every box</h2>' "$t/page" | wc -l)" = 1 ] \
+        && grep -q '<b>report waits for approval</b><small>On box-2, run on [^<]*</small></span><a class="btn" href="https://box-2.local/results"' "$t/page" \
+        && grep -q '<b>The job broken did not work</b><small>On box-2</small>' "$t/page" \
+        && grep -q '<b>tidy</b><small>On box-3</small>' "$t/page" && grep -q '<b>mine</b><small>On desk</small>' "$t/page"
+}
+within 20 listed || r=no
+[ "$r" = ok ] || { cat "$t/jobs-made"; sed 's/<[^>]*>/ /g' "$t/page" | tr -s ' \n' ' ' | cut -c1-1500; }
+row "jobs, waiting reviews and notices from every box appear in one list, each marked with its box" "$r"
+
+# what a member is told of a file, and that there is no asking for what is in it
+mkdir -p "$d/box$second/files"
+echo 'the early shift is Kim' > "$d/box$second/files/rota.txt"
+# ask_member LINE: the first box sends it to box-2, as a box does
+ask_member() {
+    in_box 1 env PIPEOS_ASK_DOOR="$t/box1/door.sock" PIPEOS_ASK_AT="10.9.0.1$second" PIPEOS_ASK="$1" \
+        "$t/ask-a-member" --exact boxes::tests::ask_a_member --ignored --nocapture 2>&1 | grep -o 'answered .*'
+}
+refused='answered {"no":{"why":"that is not something one box may ask another"}}'
+names=$(ask_member '{"files":{}}') || true
+of_work=$(ask_member '{"work":{}}') || true
+a=$(ask_member '{"file":{"name":"rota.txt"}}') || true
+b=$(ask_member '{"files":{"name":"rota.txt"}}') || true
+[ "$names" = 'answered {"files":{"files":[{"bytes":23,"name":"rota.txt"}]}}' ] && [ "$a" = "$refused" ] && [ "$b" = "$refused" ] \
+    && echo "$of_work" | grep -q '"report"' && ! echo "$of_work" | grep -q 'why-it-broke\|week\.txt\|RESULTS' && r=ok \
+    || { r=no; printf '%s\n' "$names" "$of_work" "$a" "$b"; }
+row "one box gives another only names and sizes, never contents: a member asked for a file's contents refuses" "$r"
+for one in "$second report" "$second broken" "$third tidy" "1 mine"; do job_on "${one% *}" remove-job "${one#* }" || true; done
+rm "$d/box$second/files/rota.txt"
+
 # a team (#578): one press gives the first four boxes the four roles, and
 # every box says which box has which. Then the last box is made the tester.
 team() { for number in 1 2 3 4; do page_has "$number" /cluster '<small>\(Coordinator\|Builder\|Tester\|Runs the app\), ' 4 || return 1; done; }
@@ -210,13 +258,42 @@ for number in 2 3 4; do get "$number" /updates >/dev/null; ! grep -q 'role="aler
 [ "$r" = ok ] || { echo "$a $tried"; cat "$t/offered"; get 1 /updates >/dev/null; sed 's/<[^>]*>/ /g' "$t/page" | tr -s ' \n' ' ' | cut -c1-900; }
 row "one press on one box updates every box, one at a time and that box last; a box that cannot stops it there, and no box after it is touched" "$r"
 
+# a box that went back by itself (#432). No box here really restarts into
+# another version, so the first one asked is made to look as such a box does
+# from outside: it takes the question, is still fetching, goes away, and is
+# back on the version it had. Its pages' curl is a stand-in that never ends
+# the fetching of an image.
+mkdir "$t/slow"
+printf '#!/bin/sh\nfor last; do :; done\ncase $last in *.squashfs*) : > "%s/fetching"; exec sleep 600 ;; esac\nexit 1\n' "$t" > "$t/slow/curl"
+chmod 0755 "$t/slow/curl"
+switch_off "$second"
+usual=$PATH; PATH=$t/slow:$PATH; switch_on "$second"; PATH=$usual
+serves() { [ "$(get "$second" /sign-in)" = 200 ]; }
+within 20 serves && r=ok || r=no
+# until it has been heard again
+sleep 5
+within 40 page_has 1 / 'is not answering' 0 || r=no
+a=$(get 1 /updates/everywhere -X POST)
+within 60 [ -e "$t/fetching" ] || r=no
+switch_off "$second"
+within 40 page_has 1 / 'is not answering' 1 || r=no
+# long enough for the box that was pressed on to have looked at it, away
+sleep 6
+switch_on "$second"
+went_back() { get 1 /updates >/dev/null; grep -q 'role="alert">box-2: it tried 2099.01 and is back on [^<]*The boxes after it were left as they are' "$t/page"; }
+within 60 went_back || r=no
+for number in $third $fourth; do get "$number" /updates >/dev/null; ! grep -q 'role="alert">[^<]*could not be fetched' "$t/page" || r=no; done
+[ "$a" = 303 ] && [ ! -e "$t/restarts" ] || r=no
+[ "$r" = ok ] || { echo "$a"; get 1 /updates >/dev/null; sed 's/<[^>]*>/ /g' "$t/page" | tr -s ' \n' ' ' | cut -c1-900; }
+row "if a box returns to its previous version by itself, the remaining boxes are not updated, and the Owner is told why" "$r"
+sign_in "$second"
+
 # the four boxes build something (#578). What is not ours stands in
 # (scripts/team-stand-ins); the boxes, their jobs and the pages are real.
 # Every pipeosd here is in one set of processes and gives its first job the
 # same user, so a job that ends takes the other boxes' with it for a moment.
 s=$d/team
 . scripts/team-stand-ins
-third=$(joined_as 3)
 runner=$(get 1 /cluster >/dev/null; sed -n 's/.*<option value="\([0-9a-f]*\)">box-3<.*/\1/p' "$t/page" | head -1)
 get 1 /cluster/role -X POST -d "id=$runner" -d role=runner >/dev/null
 for key in PIPE_RELAY_TOKEN=board-key ANTHROPIC_API_KEY=claude-key GH_TOKEN=gh-key; do
@@ -262,6 +339,8 @@ within 240 halfway && r=ok || r=no
 row "every box that is up takes a share of a measurement, and the page shows each box's share as it runs" "$a"
 nice=$(ps -eLo ni,pcpu,comm | awk '$3 == "pipeos" && $2 > 5 { print $1 }' | sort -u)
 [ "$nice" = 19 ] || { r=no; echo "priorities: $nice"; }
+get 1 /cluster >/dev/null; grep -q '<h2>The cluster is working</h2>' "$t/page" && whole=ok || whole=no
+gone=$(date +%s)
 switch_off "$fourth"
 within 240 measured && grep -q '4,118,054,813 primes and 40 record gaps' "$t/page" && grep -q 'stopped answering' "$t/page" || { r=no; get 1 /cluster; }
 row "a box is switched off in the middle of a measurement, which is still right, and goes after everything else" "$r"
@@ -274,6 +353,34 @@ for number in 1 2 3 4; do
     within 40 page_has "$number" / 'is not answering' 1 || { r=no; echo "box $number says nothing of it"; }
 done
 row "every box that is still up says on its first page that a box is not answering" "$r"
+
+# the box asked is started again, its pages alone: what it saw is kept
+kill -KILL "$web1"; wait "$web1" 2>/dev/null || true
+nsenter -t "$holder1" -n "$bin/pipeos" --socket "$t/box1/door.sock" dashboard 2>>"$t/box1/web.log" &
+web1=$!; programs="$programs $!"
+serves() { [ "$(get 1 /sign-in)" = 200 ]; }
+within 30 serves || true
+sign_in 1
+seen() { sed -n 's/.*<b>box-4<\/b><small>[^<]*Not answering, last seen \([0-9-]* [0-9:]*\) UTC.*/\1/p' "$t/page" | head -n 1; }
+last_seen() { get 1 /cluster >/dev/null; [ -n "$(seen)" ]; }
+within 30 last_seen && at=$(date -u -d "$(seen)" +%s) && [ "$at" -le "$gone" ] && [ "$at" -ge $((gone - 120)) ] && r=ok || r=no
+[ "$(grep -o '<b>\(desk\|box-[234]\)</b><small>' "$t/page" | wc -l)" = 4 ] || r=no
+[ "$r" = ok ] || { echo "switched off at $(date -u -d "@$gone")"; grep -o '<b>[a-z0-9-]*</b><small>[^<]*' "$t/page"; }
+row "the page lists every member, with a box that is not answering shown as such, with when it was last seen" "$r"
+
+verdicts() {
+    get 1 /cluster >/dev/null
+    grep -q '<h2>The cluster needs somebody</h2><p class="quiet">box-4 is not answering\.</p>' "$t/page" \
+        && [ "$(grep -o '<b>\(desk\|box-[23]\)</b><small>[^<]*Working' "$t/page" | wc -l)" = 3 ] \
+        && grep -q '<b>box-4</b><small>[^<]*Not answering' "$t/page"
+}
+within 80 verdicts && [ "$whole" = ok ] && r=ok || { r=no; echo "with all up: $whole"; grep -o '<h2>[^<]*</h2>\|<b>[a-z0-9-]*</b><small>[^<]*' "$t/page"; }
+for number in 1 2 3 4; do
+    [ "$number" != "$fourth" ] || continue
+    get "$number" /ready >/dev/null; grep -qx 'health pass' "$t/page" && page_has "$number" / '<h2>This box is working</h2>' 1 \
+        || { r=no; echo "box $number is not well by itself"; }
+done
+row "it gives one verdict for the cluster and one for each box: another box being down never makes this box unhealthy, and is said for the cluster" "$r"
 
 # taken out while it was off: it hears of it when it is back
 rest=$(echo 1 2 3 4 | sed "s/ $fourth//")

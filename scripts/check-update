@@ -1,20 +1,17 @@
 #!/bin/sh
-# inputs: @programs scripts/door-stand-ins scripts/next-version-list image/trial-keys/
+# inputs: @programs scripts/door-stand-ins scripts/next-version-list scripts/as-root image/trial-keys/
 #
 # An update, a version being tried, and going back, on a stand-in box: the
 # things a virtual machine cannot show cheaply, such as that no other
 # partition is written, what is refused, and what each kind of start does.
 # That a box really updates, keeps a good version and rejects a bad one is
 # in scripts/check-start, in a virtual machine. (#374, #375, #377)
+# The last rows have a job, which has a user of its own: they need root or a
+# user namespace with users to spare (scripts/as-root).
 set -eu
 cd "$(dirname "$0")/.."
-. scripts/door-stand-ins
 
-# an update from a file (#374): the image goes to the slot the box did not
-# start from, and the one it did start from is not written. The stick here
-# is a stand-in: what the kernel says about a disk's partitions, and a file
-# for each partition.
-stand_in() { # stand_in DISK ID: a disk with four partitions of 2 MB
+stand_in() { # stand_in DISK ID: a disk with four partitions of 2 MB, in $t
     for number in 1 2 3 4; do
         mkdir -p "$t/sys/devices/$1/$1$number" "$t/sys/class/block" "$t/dev"
         echo "$number" > "$t/sys/devices/$1/$1$number/partition"
@@ -23,6 +20,89 @@ stand_in() { # stand_in DISK ID: a disk with four partitions of 2 MB
         head -c 2097152 /dev/urandom > "$t/dev/$1$number"
     done
 }
+
+# the rows with a job, run again by the end of this file as root. DIR has the
+# image with its signature file, and two versions of pipeosd
+if [ "${1:-}" = as-root ]; then
+    t=$2 bin=$3 n=$4 fail=0 pid=''
+    trap 'kill -KILL $pid 2>/dev/null || true; rm -rf "$t"' EXIT
+    ip link set lo up
+    row() { n=$((n + 1)); if [ "$2" = ok ]; then echo "PASS $n $1"; else echo "FAIL $n $1"; fail=1; fi; }
+    ask() { out=$("$bin/pipeos" --socket "$t/door.sock" "$@" 2>&1) && rc=0 || rc=$?; }
+    stop() { kill "$pid" 2>/dev/null || true; wait "$pid" 2>/dev/null || true; pid=; }
+    made=crates/release/tests/grubenv
+    stand_in sda 1111aaaa; stand_in sdb 2222bbbb
+    mkdir -p "$t/bin" "$t/data" "$t/boot/EFI/pipeos"
+    printf '#!/bin/sh\nfor last; do :; done\nmkdir -p "$last/etc" && echo "${MOUNT_SAYS:-2027.04}" > "$last/etc/pipeos-release"\n' > "$t/bin/mount"
+    printf '#!/bin/sh\nexit 0\n' > "$t/bin/umount"
+    printf '#!/bin/sh\necho restarted >> "%s/restarts"\n' "$t" > "$t/bin/reboot"
+    chmod 0755 "$t/bin/mount" "$t/bin/umount" "$t/bin/reboot"
+    echo "/dev/sda4 $t/data ext4 rw,nosuid,nodev,noatime 0 0" > "$t/mounts"
+    on_slot() { # on_slot a|b PIPEOSD
+        echo "console=ttyS0 pipeos.disk=2222BBBB-01 pipeos.slot=$1 panic=10" > "$t/cmdline"
+        PATH="$t/bin:$PATH" "$2" --allow-uid 0 --socket "$t/door.sock" --sys-root "$t/sys" --data-volume "$t/data" \
+            --mounts "$t/mounts" --dev-root "$t/dev" --command-line "$t/cmdline" --boot-dir "$t/boot" \
+            --release-keys "$PWD/image/trial-keys" 2>>"$t/daemon.log" &
+        pid=$!
+        i=0
+        until "$bin/pipeos" --socket "$t/door.sock" version 2>&1 | tr '\n' ' ' | grep -q 'pipeosd [0-9u]'; do
+            i=$((i + 1)); [ "$i" -lt 200 ] || { echo "pipeosd did not start"; cat "$t/daemon.log"; exit 1; }
+            sleep 0.05
+        done
+    }
+
+    cp "$made/good-a" "$t/boot/EFI/pipeos/grubenv"
+    on_slot a "$bin/pipeosd"
+    printf '#!/bin/sh\necho on > started\nsleep 10\n' > "$t/long"
+    ask set-job long "$t/long"
+    "$bin/pipeos" --socket "$t/door.sock" run-job long > "$t/ran" 2>&1 & running=$!
+    i=0; until [ -e "$t/data/jobs/long/files/started" ]; do i=$((i + 1)); [ "$i" -lt 100 ] || break; sleep 0.05; done
+    before=$(sha256sum "$t"/dev/sd*)
+    ask update "$t/image"; said=$rc$out
+    [ "$said" = '1pipeos: refused: the job long is running; wait for it to finish' ] \
+        && [ "$(sha256sum "$t"/dev/sd*)" = "$before" ] && [ ! -e "$t/restarts" ] && r=ok || r=no
+    wait "$running" || true
+    ask update "$t/image"
+    [ "$rc" = 0 ] || r=no
+    [ "$r" = ok ] || { echo "$said / $rc$out"; cat "$t/ran" "$t/daemon.log"; }
+    row "an install never starts while a job is running; the owner is told why it is waiting" "$r"
+    stop
+
+    # going back: this box was on 2027.03, then on 2027.04 in slot b
+    export MOUNT_SAYS=2027.03
+    rm -rf "$t/data/state" "$t/data/system" "$t/restarts"
+    cp "$made/good-a" "$t/boot/EFI/pipeos/grubenv"
+    on_slot a "$t/pipeosd-2027.03"; ask name desk; stop
+    mkdir -p "$t/data/system" "$t/data/files"
+    echo '{"format":1,"good":"b","trying":null,"repairs":0,"previous":{"slot":"a","version":"2027.03"}}' > "$t/data/system/slots"
+    cp "$made/good-b-try-cleared" "$t/boot/EFI/pipeos/grubenv"
+    on_slot b "$t/pipeosd-2027.04"
+    # since the update: a job, a user, a file of the office, and a name
+    # saved in a format the older version cannot read
+    ask set-job since "$t/long"
+    echo '{"format":2,"content":{"since":"the update"}}' > "$t/data/state/accounts"
+    echo hours > "$t/data/files/hours"
+    echo '{"format":2,"content":{"name":"renamed"}}' > "$t/data/state/name"
+    kept() { cat "$t/data/jobs/since/run" "$t/data/jobs/long/files/started" "$t/data/state/accounts" "$t/data/files/hours" | sha256sum; }
+    before=$(kept)
+    ask go-back; plan=$out
+    ask go-back --yes; went=$rc
+    stop
+    cp "$made/good-b-try-cleared" "$t/boot/EFI/pipeos/grubenv"
+    on_slot a "$t/pipeosd-2027.03"
+    ask name
+    echo "$plan" | grep -qx 'the name would be as it was before the update: changes to it since would be lost' \
+        && [ "$went" = 0 ] && [ "$rc$out" = 0desk ] && [ "$(kept)" = "$before" ] && r=ok || { r=no; echo "$plan / $went / $out"; cat "$t/daemon.log"; }
+    row "jobs, users and data survive going back; anything that cannot survive is named before the owner confirms" "$r"
+    stop
+    exit "$fail"
+fi
+. scripts/door-stand-ins
+
+# an update from a file (#374): the image goes to the slot the box did not
+# start from, and the one it did start from is not written. The stick here
+# is a stand-in: what the kernel says about a disk's partitions, and a file
+# for each partition (stand_in, above).
 stand_in sda 1111aaaa; stand_in sdb 2222bbbb
 { printf hsqs; head -c 1000000 /dev/urandom; } > "$t/image"
 # a box takes only an image both release keys signed (#360). The stand-in
@@ -228,6 +308,22 @@ ask upgrade "file://$t/releases"
     && [ -z "$(ls "$t/data/updates/incoming")" ] && r=ok || { r=no; echo "$out"; }
 row "upgrade: the version the list offers is fetched and written to the other slot, and the box restarts to try it; an image the list does not name is refused and nothing is written" "$r"
 stop
+
+# nothing but a press installs (#376): the daily look takes the list that
+# offers 2027.04, whose image is there to be fetched, and the box is started
+# again and asked how it is
+pipeosd=$t/pipeosd-2027.03 fresh a
+before=$(sums none)
+look
+stop
+pipeosd=$t/pipeosd-2027.03 on_slot a
+ask updates; offered=$(echo "$out" | tail -n 1)
+health
+sleep 2
+[ "$offered" = "updates   2027.04 is newer, by the list of $today" ] && [ "$(sums none)" = "$before" ] && [ ! -e "$t/restarts" ] \
+    && [ -z "$(ls "$t/data/updates/incoming")" ] && grep -q '"trying":null' "$t/data/system/slots" && r=ok || { r=no; echo "$offered"; }
+row "no update installs without the owner's action" "$r"
+stop
 unset pipeosd
 
 # the new version has started (#375): the copy says slot b is being tried,
@@ -327,6 +423,15 @@ stop
 [ "$(wc -l < "$t/restarts")" = 1 ] && [ "$rc" = 1 ] \
     && echo "$out" | grep -q '^fail: the box started from the slot it should: it started from slot a and should start from slot b' && r=ok || r=no
 row "if that did not help, it does not restart again, and the health verdict is fail and says why" "$r"
+
+# the rows with a job (above), as root
+as_version 2027.03; as_version 2027.04
+d=$(mktemp -d /tmp/check-update.XXXXXX)
+chmod 0755 "$d"
+cp "$t/image" "$t/image.sig" "$t/pipeosd-2027.03" "$t/pipeosd-2027.04" "$d/"
+scripts/as-root "$d" unshare --net --pid --fork --kill-child --mount-proc sh scripts/check-update as-root "$d" "$bin" "$n" || fail=1
+rm -rf "$d"
+n=$((n + 2))
 
 echo "$n rows run"
 exit "$fail"
