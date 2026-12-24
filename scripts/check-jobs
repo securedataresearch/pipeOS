@@ -49,7 +49,7 @@ tls() { openssl req -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 2 "
 tls -x509 -subj /CN=stand-in-authority -keyout "$t/ca.key" -out "$t/roots"
 tls -subj /CN=stand-in -keyout "$t/site.key" -out "$t/site.csr"
 echo "subjectAltName=DNS:github.com,DNS:api.github.com,DNS:api.anthropic.com,DNS:pipe.online" > "$t/site.names"
-openssl x509 -req -in "$t/site.csr" -CA "$t/roots" -CAkey "$t/ca.key" -CAcreateserial -days 2 -extfile "$t/site.names" -out "$t/site.pem" 2>/dev/null
+openssl x509 -req -in "$t/site.csr" -CA "$t/roots" -CAkey "$t/ca.key" -CAserial "$t/ca.srl" -CAcreateserial -days 2 -extfile "$t/site.names" -out "$t/site.pem" 2>/dev/null
 cat > "$t/site.py" <<'SITE'
 import http.server, ssl, sys
 class Site(http.server.BaseHTTPRequestHandler):
