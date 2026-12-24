@@ -436,189 +436,153 @@ fn refuse(stream: &UnixStream, reason: &str) {
 
 /// The whole of what `pipeosd` can do. One arm per request on the list.
 fn carry_out(request: &Request, settings: &Settings) -> Response {
-    match request {
+    carried_out(request, settings).unwrap_or_else(|reason| Response::Refused { reason })
+}
+
+/// What was asked, done; or in words why it was not. Each request has an arm
+/// of its own, and none is "anything else": one that is new is a mistake the
+/// compiler finds, and not a job removed.
+fn carried_out(request: &Request, settings: &Settings) -> Result<Response, String> {
+    let data = &settings.data_volume;
+    let members = || membership::Cluster::of(state::State::at(&settings.state_dir));
+    let mounted = || health::data_volume_is_mounted(&places(settings));
+    Ok(match request {
         Request::Version {} => Response::Version {
             version: release::Version::built_as_text(),
         },
         Request::HardwareFacts {} => hardware::facts(&settings.sys_root),
-        Request::Update { file } => match updating::update(Path::new(file), settings) {
-            Ok((slot, version)) => Response::Written {
-                slot: slot.letter().into(),
-                version,
-            },
-            Err(reason) => Response::Refused { reason },
-        },
-        Request::Install {} => match updating::install(settings) {
-            Ok((slot, version)) => Response::Written {
-                slot: slot.letter().into(),
-                version,
-            },
-            Err(reason) => Response::Refused { reason },
-        },
-        Request::GoBackPlan {} => match updating::go_back_plan(settings) {
-            Ok((slot, version, lost)) => Response::GoBackPlan {
+        Request::Update { file } => written(updating::update(Path::new(file), settings)?),
+        Request::Install {} => written(updating::install(settings)?),
+        Request::GoBackPlan {} => {
+            let (slot, version, lost) = updating::go_back_plan(settings)?;
+            Response::GoBackPlan {
                 slot: slot.letter().into(),
                 version,
                 lost,
-            },
-            Err(reason) => Response::Refused { reason },
-        },
-        Request::GoBack {} => match updating::go_back(settings) {
-            Ok((slot, version)) => Response::GoingBack {
+            }
+        }
+        Request::GoBack {} => {
+            let (slot, version) = updating::go_back(settings)?;
+            Response::GoingBack {
                 slot: slot.letter().into(),
                 version,
-            },
-            Err(reason) => Response::Refused { reason },
-        },
+            }
+        }
         Request::Versions {} => updating::versions(settings),
-        Request::Page { path, form } => match resident::page(&settings.socket, path, form.as_deref()) {
-            Ok(said) => Response::Page { said },
-            Err(reason) => Response::Refused { reason },
+        Request::Page { path, form } => Response::Page {
+            said: resident::page(&settings.socket, path, form.as_deref())?,
         },
         Request::ResidentManages {} => Response::ResidentManages {
             on: resident::manages(&settings.state_dir),
         },
         Request::SetResidentManages { on } => {
-            let set = health::data_volume_is_mounted(&places(settings))
-                .and_then(|()| resident::set_manages(&settings.state_dir, *on));
-            match set {
-                Ok(on) => Response::ResidentManages { on },
-                Err(reason) => Response::Refused { reason },
+            mounted()?;
+            Response::ResidentManages {
+                on: resident::set_manages(&settings.state_dir, *on)?,
             }
         }
         Request::Remote {} => Response::Remote {
             key: remote::key(&settings.state_dir),
         },
         Request::SetRemote { key } => {
-            let set = health::data_volume_is_mounted(&places(settings))
-                .and_then(|()| remote::set(&settings.state_dir, key.as_deref()));
-            match set {
-                Ok(key) => Response::Remote { key },
-                Err(reason) => Response::Refused { reason },
+            mounted()?;
+            Response::Remote {
+                key: remote::set(&settings.state_dir, key.as_deref())?,
             }
         }
         Request::Name {} => name(settings),
         Request::SetName { name: new } => {
-            match membership::Cluster::of(state::State::at(&settings.state_dir)).name_this_box(new) {
-                Ok(()) => name(settings),
-                Err(reason) => Response::Refused { reason },
-            }
+            members().name_this_box(new)?;
+            name(settings)
         }
         Request::WriteOut {} => {
             clock::look(&settings.state_dir);
-            match write_out(settings) {
-                Ok(()) => Response::WrittenOut {},
-                Err(reason) => Response::Refused { reason },
-            }
+            write_out(settings)?;
+            Response::WrittenOut {}
         }
-        Request::Sticks {} => {
-            match updating::own_stick(settings).and_then(|own| installer::sticks(&own, &settings.mounts)) {
-                Ok(sticks) => Response::Sticks { sticks },
-                Err(reason) => Response::Refused { reason },
-            }
-        }
-        Request::MakeStick { stick } => match make_stick(stick, settings) {
-            Ok(()) => Response::StickMade {},
-            Err(reason) => Response::Refused { reason },
+        Request::Sticks {} => Response::Sticks {
+            sticks: installer::sticks(&updating::own_stick(settings)?, &settings.mounts)?,
         },
-        Request::Keys {} | Request::SetKey { .. } | Request::RemoveKey { .. } | Request::TakeKey { .. } => {
-            let done = close_directories(settings).and_then(|()| match request {
-                Request::SetKey { name, value } => jobs::set_key(&settings.data_volume, name, Some(value.text()))
-                    .map(|()| jobs::stop_kept_handed(&settings.data_volume, name)),
-                Request::RemoveKey { name } => jobs::set_key(&settings.data_volume, name, None)
-                    .map(|()| jobs::stop_kept_handed(&settings.data_volume, name)),
-                Request::TakeKey { from, name, value } => {
-                    // not while that box is being removed
-                    let _one = membership::one_at_a_time();
-                    if !membership::Cluster::of(state::State::at(&settings.state_dir)).has_other(from)? {
-                        return Err("that box is not in the cluster".into());
-                    }
-                    // the key for ssh comes the same way, and is not a job's
-                    if name == door::REMOTE_SHARED_AS {
-                        let key = value.as_ref().map(door::Secret::text);
-                        return remote::set(&settings.state_dir, key).map(drop);
-                    }
-                    jobs::set_key(&settings.data_volume, name, value.as_ref().map(door::Secret::text))?;
-                    jobs::stop_kept_handed(&settings.data_volume, name);
-                    let what = if value.is_some() {
-                        "kept here for"
-                    } else {
-                        "forgotten for"
-                    };
-                    eprintln!("pipeosd: the key {name} was {what} the box {from}");
-                    Ok(())
-                }
-                _ => Ok(()),
-            });
-            match done {
-                Ok(()) => Response::Keys {
-                    held: jobs::keys(&settings.data_volume),
-                },
-                Err(reason) => Response::Refused { reason },
-            }
+        Request::MakeStick { stick } => {
+            make_stick(stick, settings)?;
+            Response::StickMade {}
         }
-        Request::Team {} | Request::AskTeam { .. } => {
-            let done = close_directories(settings).and_then(|()| match request {
-                Request::AskTeam {
-                    text,
-                    repository,
-                    branch,
-                    person_merges,
-                    by,
-                } => {
-                    let how = team::How {
-                        repository,
-                        branch,
-                        person_merges: *person_merges,
-                    };
-                    team::ask(&settings.data_volume, text, &how, by)
-                }
-                _ => Ok(()),
-            });
-            let role = jobs::role_of(&settings.data_volume, team::JOB).flatten();
-            match done {
-                Ok(()) => Response::Team {
-                    role: role.and_then(|role| cluster::Role::named(&role)),
-                    asked: team::asked(&settings.data_volume),
-                },
-                Err(reason) => Response::Refused { reason },
-            }
+        Request::Keys {} => {
+            close_directories(settings)?;
+            the_keys(data)
         }
-        Request::Fetched { program } | Request::KeepFetched { program, .. } | Request::RemoveFetched { program } => {
-            let done = close_directories(settings).and_then(|()| match request {
-                Request::KeepFetched { version, checksum, .. } => {
-                    fetched::keep(&settings.data_volume, *program, version, checksum)
-                }
-                Request::RemoveFetched { .. } => fetched::remove(&settings.data_volume, *program),
-                _ => Ok(()),
-            });
-            match done {
-                Ok(()) => Response::Fetched {
-                    version: fetched::version(&settings.data_volume, *program),
-                    incoming: fetched::incoming(&settings.data_volume, *program).display().to_string(),
-                },
-                Err(reason) => Response::Refused { reason },
-            }
+        Request::SetKey { name, value } => {
+            close_directories(settings)?;
+            jobs::set_key(data, name, Some(value.text()))?;
+            jobs::stop_kept_handed(data, name);
+            the_keys(data)
         }
-        Request::BuildTools {} | Request::KeepBuildTools {} | Request::RemoveBuildTools {} => {
-            let data = &settings.data_volume;
-            let done = close_directories(settings).and_then(|()| match request {
-                Request::KeepBuildTools {} => tools::keep(data, &settings.build_tools),
-                Request::RemoveBuildTools {} => tools::remove(data),
-                _ => Ok(()),
-            });
-            match done.and_then(|()| tools::listed(&settings.build_tools)) {
-                Ok(listed) => Response::BuildTools {
-                    on: tools::bin(data).is_some(),
-                    incoming: tools::incoming(data).display().to_string(),
-                    from: listed.into_iter().map(|one| one.from).collect(),
-                },
-                Err(reason) => Response::Refused { reason },
-            }
+        Request::RemoveKey { name } => {
+            close_directories(settings)?;
+            jobs::set_key(data, name, None)?;
+            jobs::stop_kept_handed(data, name);
+            the_keys(data)
+        }
+        Request::TakeKey { from, name, value } => {
+            close_directories(settings)?;
+            take_key(from, name, value.as_ref().map(door::Secret::text), settings)?;
+            the_keys(data)
+        }
+        Request::Team {} => {
+            close_directories(settings)?;
+            the_team(data)
+        }
+        Request::AskTeam {
+            text,
+            repository,
+            branch,
+            person_merges,
+            by,
+        } => {
+            close_directories(settings)?;
+            let how = team::How {
+                repository,
+                branch,
+                person_merges: *person_merges,
+            };
+            team::ask(data, text, &how, by)?;
+            the_team(data)
+        }
+        Request::Fetched { program } => {
+            close_directories(settings)?;
+            the_program(data, *program)
+        }
+        Request::KeepFetched {
+            program,
+            version,
+            checksum,
+        } => {
+            close_directories(settings)?;
+            fetched::keep(data, *program, version, checksum)?;
+            the_program(data, *program)
+        }
+        Request::RemoveFetched { program } => {
+            close_directories(settings)?;
+            fetched::remove(data, *program)?;
+            the_program(data, *program)
+        }
+        Request::BuildTools {} => {
+            close_directories(settings)?;
+            the_build_tools(settings)?
+        }
+        Request::KeepBuildTools {} => {
+            close_directories(settings)?;
+            tools::keep(data, &settings.build_tools)?;
+            the_build_tools(settings)?
+        }
+        Request::RemoveBuildTools {} => {
+            close_directories(settings)?;
+            tools::remove(data)?;
+            the_build_tools(settings)?
         }
         Request::Backup {} => Response::Backup {
-            ready: backup::has_key(&settings.data_volume),
-            last: backup::last(&settings.data_volume).map(|last| door::BackupRun {
+            ready: backup::has_key(data),
+            last: backup::last(data).map(|last| door::BackupRun {
                 at: last.at,
                 problem: last.problem,
                 good: last.good,
@@ -629,104 +593,82 @@ fn carry_out(request: &Request, settings: &Settings) -> Response {
                 .unwrap_or_default(),
         },
         Request::BackUp { drive } => {
+            // written down also when it failed
             let done = back_up(drive, settings);
-            backup::note(&settings.data_volume, clock::now(), &done);
-            match done {
-                Ok(()) => Response::BackedUp {},
-                Err(reason) => Response::Refused { reason },
-            }
+            backup::note(data, clock::now(), &done);
+            done?;
+            Response::BackedUp {}
         }
-        Request::BringBack { drive, code } => match bring_back(drive, code.text(), settings) {
-            Ok(name) => {
-                // what this pipeosd holds in memory is the box that was here
-                thread::spawn(|| {
-                    thread::sleep(Duration::from_secs(2));
-                    restart("a backup was brought back");
-                });
-                Response::BroughtBack { name }
-            }
-            Err(reason) => Response::Refused { reason },
-        },
+        Request::BringBack { drive, code } => {
+            let name = bring_back(drive, code.text(), settings)?;
+            // what this pipeosd holds in memory is the box that was here
+            thread::spawn(|| {
+                thread::sleep(Duration::from_secs(2));
+                restart("a backup was brought back");
+            });
+            Response::BroughtBack { name }
+        }
         Request::Offer {} => the_offer(settings),
         Request::AcceptList { list, signature } => {
-            let accepted = release::signature::Keys::read(&settings.release_keys)
-                .map_err(|e| format!("this version's release keys cannot be read: {e}"))
-                .and_then(|keys| {
-                    health::data_volume_is_mounted(&places(settings))?;
-                    offers::accept(&settings.state_dir, &keys, list, signature)
-                });
-            match accepted {
-                Ok(()) => the_offer(settings),
-                Err(reason) => Response::Refused { reason },
-            }
+            let keys = release::signature::Keys::read(&settings.release_keys)
+                .map_err(|e| format!("this version's release keys cannot be read: {e}"))?;
+            mounted()?;
+            offers::accept(&settings.state_dir, &keys, list, signature)?;
+            the_offer(settings)
         }
         Request::Clock {} => the_clock(settings),
-        Request::SetClock { seconds } => match clock::set(&settings.state_dir, *seconds) {
-            Ok(()) => the_clock(settings),
-            Err(reason) => Response::Refused { reason },
-        },
-        Request::SetJob { job, script } => match with_jobs(job, settings, |data| jobs::set(data, job, script)) {
-            Ok(()) => Response::JobSaved { job: job.clone() },
-            Err(reason) => Response::Refused { reason },
-        },
+        Request::SetClock { seconds } => {
+            clock::set(&settings.state_dir, *seconds)?;
+            the_clock(settings)
+        }
         Request::Jobs {} => {
-            match close_directories(settings).and_then(|()| jobs::list(&settings.data_volume, &settings.working)) {
-                Ok(jobs) => Response::Jobs {
-                    jobs,
-                    results: results::folder(&settings.data_volume).display().to_string(),
-                },
-                Err(reason) => Response::Refused { reason },
+            close_directories(settings)?;
+            Response::Jobs {
+                jobs: jobs::list(data, &settings.working)?,
+                results: results::folder(data).display().to_string(),
             }
         }
-        Request::Script { job } => match with_jobs(job, settings, |data| jobs::script(data, job)) {
-            Ok(script) => Response::Script {
-                script,
-                printed: jobs::printed(&settings.data_volume, job),
-            },
-            Err(reason) => Response::Refused { reason },
+        Request::Script { job } => Response::Script {
+            script: with_jobs(job, settings, |data| jobs::script(data, job))?,
+            printed: jobs::printed(data, job),
         },
-        Request::SetSchedule { job, .. }
-        | Request::SetTrusted { job, .. }
-        | Request::SetKept { job, .. }
-        | Request::SetEgress { job, .. }
-        | Request::SetJobLan { job, .. }
-        | Request::SetJobTls12 { job, .. }
-        | Request::RemoveJob { job }
-        | Request::Decide { job, .. } => {
-            let done = with_jobs(job, settings, |data| match request {
-                Request::SetSchedule { when, .. } => jobs::set_schedule(data, job, when.as_ref()),
-                Request::SetTrusted { trusted, by, .. } => jobs::set_trusted(data, job, *trusted, by),
-                Request::SetKept { kept, keys, by, .. } => jobs::set_kept(data, job, *kept, keys, by),
-                Request::SetEgress {
-                    hosts, max_bytes, by, ..
-                } => jobs::set_egress(data, job, hosts, *max_bytes, by),
-                Request::SetJobLan { allow_lan, by, .. } => jobs::set_allow_lan(data, job, *allow_lan, by),
-                Request::SetJobTls12 { allow_tls12, by, .. } => jobs::set_allow_tls12(data, job, *allow_tls12, by),
-                Request::Decide { run, approve, by, .. } => {
-                    let now = clock::look(&settings.state_dir).now;
-                    results::decide(data, job, *run, *approve, by, now)
-                }
-                _ => jobs::remove(data, job, &settings.working),
-            });
-            match done {
-                Ok(()) => Response::JobSaved { job: job.clone() },
-                Err(reason) => Response::Refused { reason },
-            }
+        Request::RunJob { job } => {
+            let jobs::Ran { code, output } = with_jobs(job, settings, |data| {
+                jobs::run(data, job, door::JOB_LIMIT, &settings.working, &settings.egress_test)
+            })?;
+            Response::JobRan { code, output }
         }
-        Request::RunJob { job } => match with_jobs(job, settings, |data| {
-            jobs::run(data, job, door::JOB_LIMIT, &settings.working, &settings.egress_test)
-        }) {
-            Ok(jobs::Ran { code, output }) => Response::JobRan { code, output },
-            Err(reason) => Response::Refused { reason },
-        },
+        Request::SetJob { job, script } => saved(job, settings, |data| jobs::set(data, job, script))?,
+        Request::SetSchedule { job, when } => {
+            saved(job, settings, |data| jobs::set_schedule(data, job, when.as_ref()))?
+        }
+        Request::SetTrusted { job, trusted, by } => {
+            saved(job, settings, |data| jobs::set_trusted(data, job, *trusted, by))?
+        }
+        Request::SetKept { job, kept, keys, by } => {
+            saved(job, settings, |data| jobs::set_kept(data, job, *kept, keys, by))?
+        }
+        Request::SetEgress {
+            job,
+            hosts,
+            max_bytes,
+            by,
+        } => saved(job, settings, |data| jobs::set_egress(data, job, hosts, *max_bytes, by))?,
+        Request::SetJobLan { job, allow_lan, by } => {
+            saved(job, settings, |data| jobs::set_allow_lan(data, job, *allow_lan, by))?
+        }
+        Request::SetJobTls12 { job, allow_tls12, by } => {
+            saved(job, settings, |data| jobs::set_allow_tls12(data, job, *allow_tls12, by))?
+        }
+        Request::Decide { job, run, approve, by } => saved(job, settings, |data| {
+            let now = clock::look(&settings.state_dir).now;
+            results::decide(data, job, *run, *approve, by, now)
+        })?,
+        Request::RemoveJob { job } => saved(job, settings, |data| jobs::remove(data, job, &settings.working))?,
         Request::Certificates {} => {
-            let made = health::data_volume_is_mounted(&places(settings))
-                .and_then(|()| certificates::all(&state::State::at(&settings.state_dir)));
+            let made = mounted().and_then(|()| certificates::all(&state::State::at(&settings.state_dir)));
             screen::say(made.as_ref().err().map(String::as_str));
-            match made {
-                Ok(certificates) => Response::Certificates { certificates },
-                Err(reason) => Response::Refused { reason },
-            }
+            Response::Certificates { certificates: made? }
         }
         Request::Identity {}
         | Request::Cluster {}
@@ -739,11 +681,11 @@ fn carry_out(request: &Request, settings: &Settings) -> Response {
         | Request::Seen { .. }
         | Request::SharedAuthority { .. }
         | Request::TakeAuthority { .. }
-        | Request::Join { .. } => health::data_volume_is_mounted(&places(settings))
+        | Request::Join { .. } => {
             // the dashboard asks for its keys first, and waits here too
-            .inspect_err(|why| screen::say(Some(why)))
-            .and_then(|()| membership::answer(request, state::State::at(&settings.state_dir)))
-            .unwrap_or_else(|reason| Response::Refused { reason }),
+            mounted().inspect_err(|why| screen::say(Some(why)))?;
+            membership::answer(request, state::State::at(&settings.state_dir))?
+        }
         Request::ShowDigits { digits } => {
             let digits = digits % 1_000_000;
             eprintln!(
@@ -766,13 +708,75 @@ fn carry_out(request: &Request, settings: &Settings) -> Response {
         | Request::CopyOfAccount { .. }
         | Request::SetCopies { .. }
         | Request::TakeAccount { .. }
-        | Request::DropAccount { .. } => {
-            about_accounts(request, settings).unwrap_or_else(|reason| Response::Refused { reason })
-        }
+        | Request::DropAccount { .. } => about_accounts(request, settings)?,
         Request::Health {} => Response::Health {
             verdict: health::verdict(health::checks(&places(settings)), settings.health_limit),
         },
+    })
+}
+
+fn written((slot, version): (release::grubenv::Slot, String)) -> Response {
+    Response::Written {
+        slot: slot.letter().into(),
+        version,
     }
+}
+
+/// Changes one job, and says that it is saved.
+fn saved(job: &str, settings: &Settings, change: impl FnOnce(&Path) -> Result<(), String>) -> Result<Response, String> {
+    with_jobs(job, settings, change)?;
+    Ok(Response::JobSaved { job: job.into() })
+}
+
+/// Keeps a key another box of the cluster sent, or forgets it as that box did.
+fn take_key(from: &str, name: &str, value: Option<&str>, settings: &Settings) -> Result<(), String> {
+    // not while that box is being removed
+    let _one = membership::one_at_a_time();
+    if !membership::Cluster::of(state::State::at(&settings.state_dir)).has_other(from)? {
+        return Err("that box is not in the cluster".into());
+    }
+    // the key for ssh comes the same way, and is not a job's
+    if name == door::REMOTE_SHARED_AS {
+        return remote::set(&settings.state_dir, value).map(drop);
+    }
+    jobs::set_key(&settings.data_volume, name, value)?;
+    jobs::stop_kept_handed(&settings.data_volume, name);
+    let what = if value.is_some() {
+        "kept here for"
+    } else {
+        "forgotten for"
+    };
+    eprintln!("pipeosd: the key {name} was {what} the box {from}");
+    Ok(())
+}
+
+fn the_keys(data: &Path) -> Response {
+    Response::Keys { held: jobs::keys(data) }
+}
+
+fn the_team(data: &Path) -> Response {
+    let role = jobs::role_of(data, team::JOB).flatten();
+    Response::Team {
+        role: role.and_then(|role| cluster::Role::named(&role)),
+        asked: team::asked(data),
+    }
+}
+
+fn the_program(data: &Path, program: door::Program) -> Response {
+    Response::Fetched {
+        version: fetched::version(data, program),
+        incoming: fetched::incoming(data, program).display().to_string(),
+    }
+}
+
+fn the_build_tools(settings: &Settings) -> Result<Response, String> {
+    let data = &settings.data_volume;
+    let listed = tools::listed(&settings.build_tools)?;
+    Ok(Response::BuildTools {
+        on: tools::bin(data).is_some(),
+        incoming: tools::incoming(data).display().to_string(),
+        from: listed.into_iter().map(|one| one.from).collect(),
+    })
 }
 
 /// The requests about accounts. Without its data volume a box cannot see who
