@@ -42,8 +42,14 @@ pub const UPDATE_LIMIT: Duration = Duration::from_secs(30 * 60);
 /// How long a job may run. Then it is stopped.
 pub const JOB_LIMIT: Duration = Duration::from_secs(10 * 60);
 
-/// Default outbound data limit for one job run, in bytes (50 MB).
+/// How much one run of a job may send and fetch together, in bytes, unless an
+/// Owner set another limit (50 MB).
 pub const DEFAULT_EGRESS_MAX_BYTES: u64 = 50 * 1024 * 1024;
+
+/// The same for a job that is kept running, whose run lasts for up to
+/// [`KEPT_LIMIT`]. A box's assistant used up 50 MB by fetching a repository,
+/// and could then reach nothing until its run ended (2026-12-24).
+pub const KEPT_EGRESS_MAX_BYTES: u64 = 500 * 1024 * 1024;
 
 /// What follows a site's name among a run's refusals when the site would
 /// protect what is sent only in the older way (TLS 1.2), which the job is not

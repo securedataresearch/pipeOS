@@ -579,7 +579,8 @@ Sam, by answering questions.
      `pipeosd`, also a job with no site allowed: that is where its asking is
      heard and refused.
    - What it does not stop: an allowed site that keeps what it is sent is a
-     way out, for as much as a run may send (50 MB unless the Owner sets
+     way out, for as much as a run may send (50 MB together with what
+     it fetches, 500 MB for a job that is kept running, unless the Owner sets
      another limit). Allowing a site is trusting it with what the job can
      read.
    - Still as it was: the assistant is given only the files of the job it is

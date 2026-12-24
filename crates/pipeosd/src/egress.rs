@@ -213,22 +213,7 @@ impl Drop for Place<'_> {
 
 impl Shared {
     fn take_bytes(&self, amount: u64) -> bool {
-        let mut cur = self.used_bytes.load(Ordering::Relaxed);
-        loop {
-            let Some(next) = cur.checked_add(amount) else {
-                return false;
-            };
-            if next > self.max_bytes {
-                return false;
-            }
-            match self
-                .used_bytes
-                .compare_exchange_weak(cur, next, Ordering::Relaxed, Ordering::Relaxed)
-            {
-                Ok(_) => return true,
-                Err(actual) => cur = actual,
-            }
-        }
+        atomic_take(&self.used_bytes, self.max_bytes, amount)
     }
 
     fn record_blocked(&self, what: impl Into<String>) {
@@ -545,6 +530,11 @@ fn handle_connect(mut job: TcpStream, head: ParsedHead, shared: &Shared, open: &
     }
     // it has the run's word: from here it counts among the run's own
     drop(asking);
+    if shared.used_bytes.load(Ordering::Relaxed) >= shared.max_bytes {
+        let used_up = "this run has sent and fetched as much as it may";
+        let _ = write_http_error(&job, 403, "Forbidden", used_up);
+        return;
+    }
     let Some(_tunnel) = Place::take(&shared.tunnels, MOST_TUNNELS) else {
         let _ = write_http_error(&job, 503, "Service Unavailable", "too many sites at once");
         return;
@@ -977,20 +967,15 @@ pub fn is_tls13_server_hello(record: &[u8]) -> bool {
     record[cipher_at] == 0x13
 }
 
+/// Takes `amount` of what a run may send and fetch. The first that does not
+/// fit takes all that is left, so that what asks next is told why.
 fn atomic_take(used: &AtomicU64, limit: u64, amount: u64) -> bool {
-    let mut cur = used.load(Ordering::Relaxed);
-    loop {
-        let Some(next) = cur.checked_add(amount) else {
-            return false;
-        };
-        if next > limit {
-            return false;
-        }
-        match used.compare_exchange_weak(cur, next, Ordering::Relaxed, Ordering::Relaxed) {
-            Ok(_) => return true,
-            Err(actual) => cur = actual,
-        }
+    let fits = |cur: u64| cur.checked_add(amount).filter(|next| *next <= limit);
+    let took = used.try_update(Ordering::Relaxed, Ordering::Relaxed, fits).is_ok();
+    if !took {
+        used.store(limit, Ordering::Relaxed);
     }
+    took
 }
 
 fn write_http_error(stream: &TcpStream, status: u16, reason: &str, message: &str) -> io::Result<()> {
@@ -1051,6 +1036,14 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn what_does_not_fit_in_a_runs_limit_uses_it_up() {
+        let used = AtomicU64::new(0);
+        assert!(atomic_take(&used, 100, 60));
+        assert!(!atomic_take(&used, 100, 60));
+        assert_eq!(used.load(Ordering::Relaxed), 100);
+    }
 
     /// A client hello as a record, naming `site` or no site.
     fn hello_for(site: Option<&str>) -> Vec<u8> {
