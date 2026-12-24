@@ -770,7 +770,7 @@ impl Web {
         let mut code = row(
             &icon("key", ""),
             "Recovery code",
-            "A new one ends the old one",
+            "A new one ends the old one here. Backups already made open with the old one",
             &new_code,
         );
         for at in accounts.recovered.iter().rev() {
@@ -803,7 +803,15 @@ impl Web {
                 },
             )
             + &chosen
-            + &small_form("/users/add", &group("Add someone", &add, PASSWORD_HINT), "Add")
+            + &small_form(
+                "/users/add",
+                &group(
+                    "Add someone",
+                    &add,
+                    "A password has 12 characters or more. Four ordinary words work well.",
+                ),
+                "Add",
+            )
             + &small_form(
                 "/users/role",
                 &group("Change a role", &change, "It holds at once, and they are signed out."),
