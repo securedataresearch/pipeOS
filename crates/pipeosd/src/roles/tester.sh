@@ -112,7 +112,10 @@ pass() {
         # as it is now: trying the one before may have taken a while
         detail=$(thread "${one%:*}") || return 0
         case "$(state_of "$detail")" in
-        offered) try_it "${one%:*}" "$detail" ;;
+        offered)
+            time_for_a_piece
+            try_it "${one%:*}" "$detail"
+            ;;
         passed) is_it_in "${one%:*}" "$detail" ;;
         esac
         cd "$HOME" || exit 1

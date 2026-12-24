@@ -121,6 +121,14 @@ needs_the_assistant() {
     [ -n "${ANTHROPIC_API_KEY:-}${CLAUDE_CODE_OAUTH_TOKEN:-}" ] || waiting "this box has no Claude key. An Owner types it in, on the Secrets page"
 }
 
+# Before a piece is begun, which can take most of an hour: one that is cut
+# off when the run's time is over is lost, and done again from the start.
+# Later than a quarter of an hour into a run it is left to a new one, which
+# the box starts at once.
+time_for_a_piece() {
+    [ "$(($(date +%s) + 2100))" -lt "$ends" ] || exit 0
+}
+
 # Does the role's work, `pass`, again and again for most of an hour. Then
 # the box starts this script afresh.
 work() {

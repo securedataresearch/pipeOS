@@ -523,8 +523,10 @@ pub const PIPE_CLUSTER_SHARED_AS: &str = "PIPE_CLUSTER_KEY";
 pub const REMOTE_SHARED_AS: &str = "REMOTE_SSH_KEY";
 
 /// How long one run of a job that is kept running may take. Then it is
-/// stopped, and started again.
-pub const KEPT_LIMIT: Duration = Duration::from_secs(60 * 60);
+/// stopped, and started again. A role in a team ends its run by itself
+/// within the hour, unless a piece of work it began goes on for longer:
+/// what is stopped in the middle is lost.
+pub const KEPT_LIMIT: Duration = Duration::from_secs(2 * 60 * 60);
 
 /// How many office files there may be, with those in the bin.
 pub const OFFICE_FILES: usize = 500;

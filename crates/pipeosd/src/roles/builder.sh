@@ -155,9 +155,7 @@ pass() {
     next=$(printf '%s\n' "$open" | sed -n 's/ sent-back$//p' | head -n 1)
     [ -n "$next" ] || next=$(printf '%s\n' "$open" | sed -n 's/ new$//p' | head -n 1)
     [ -n "$next" ] || return 0
-    # a piece can take most of the hour a run has, and one that is cut off is
-    # lost: later than a quarter of an hour into it, a new run begins it
-    [ "$(($(date +%s) + 2100))" -lt "$ends" ] || exit 0
+    time_for_a_piece
     detail=$(thread "$next") || return 0
     build "$next" "$detail" "$(state_of "$detail")"
     cd "$HOME" || exit 1
