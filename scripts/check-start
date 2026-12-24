@@ -443,6 +443,39 @@ row "with GRUB's settings file filled with noise, GRUB starts slot a" "$r"
 # an update from a file, on a whole stick (#374, #375): the box writes the
 # other slot and sets it to be tried; GRUB starts it once; the new version
 # gives its own health verdict
+# what a box in use has (#381): two people, a job that ran, a file. FILLS
+# puts them on a new box, and SAYS shows that they are there: Ben signs in,
+# the job is listed with its last run, and the file is read
+# shellcheck disable=SC2016  # the commands are for the shell in the machine
+says='site=https://127.0.0.1
+ask() { path=$1; shift; curl -sk -b /run/jar -c /run/jar -H "Origin: $site" "$@" "$site$path"; }
+until_page() { i=0; until ask / -L | grep -q "$1" || [ "$i" -ge 60 ]; do i=$((i + 1)); sleep 1; done; }
+holds() {
+    rm -f /run/jar
+    until_page "Sign in"
+    echo "holds: Ben $(ask /sign-in -o /dev/null -w "%{http_code}" -d "name=Ben&password=seven other words here")"
+    su -s /bin/sh pipeos -c "pipeos jobs" | sed "s/^/holds: /"
+    echo "holds: $(cat /data/files/wages)"
+}
+'
+# shellcheck disable=SC2016
+fills="$says"'until_page "Name this box"; ask /setup/name -d name=desk >/dev/null
+ask /setup/you -d "name=Sam&password=four ordinary words" >/dev/null
+ask /users/add -d "name=Ben&password=seven other words here&role=viewer" >/dev/null
+echo "wages for May" > /data/files/wages
+printf "#!/bin/sh\necho made\n" > /tmp/report; chmod 644 /tmp/report
+su -s /bin/sh pipeos -c "pipeos set-job report /tmp/report && pipeos run-job report" >/dev/null
+holds
+'
+held() { # held LOG [REPORT]: all three were there, the job as REPORT says it
+    tr -d '\r' < "$1" > "$t/holds"
+    grep -q '^holds: Ben 303$' "$t/holds" && grep -q "^holds: report ${2:-.*: worked}" "$t/holds" && grep -q '^holds: wages for May$' "$t/holds" \
+        || { echo "$1:"; grep '^holds' "$t/holds"; return 1; }
+}
+# what a box does before it updates. Such a box is then left to restart by
+# itself, as it does: cut off at the answer, it loses what an orderly
+# restart writes out
+u_first=''
 update() { # update STICK FILE LOG [options]: on the stick, started from slot a, update to the image in FILE
     u_stick=$1 u_file=$2 u_log=$3; shift 3
     # signed with the secrets of the keys a trial image carries (#360), and
@@ -453,10 +486,10 @@ update() { # update STICK FILE LOG [options]: on the stick, started from slot a,
         "$trial/pipeos-sign" sign image "$t/signed" || return 1
     u_size=$(stat -c %s "$t/signed")
     cat "$t/signed.sig" >> "$t/signed"
-    vm --on "$u_stick" --decoy "$t/signed" "$@" --run 'for d in /dev/sd?; do [ "$(head -c 4 "$d")" = hsqs ] && from=$d; done
+    vm --on "$u_stick" --decoy "$t/signed" ${u_first:+--until-restart} "$@" --run "$u_first"'for d in /dev/sd?; do [ "$(head -c 4 "$d")" = hsqs ] && from=$d; done
 head -c '"$u_size"' "$from" > /run/new.img && chmod 0644 /run/new.img
 tail -c +'"$((u_size + 1))"' "$from" | head -c '"$(stat -c %s "$t/signed.sig")"' > /run/new.img.sig && chmod 0644 /run/new.img.sig
-su -s /bin/sh pipeos -c "pipeos health && pipeos update /run/new.img"' "$img" "$u_log" >/dev/null
+su -s /bin/sh pipeos -c "pipeos health && pipeos update /run/new.img"'"${u_first:+ && sleep 90}" "$img" "$u_log" >/dev/null
 }
 # the same from the web (#376): the box is given a version list that names
 # the image, and fetches the image itself from where releases are, here a
@@ -471,7 +504,7 @@ upgrade() { # upgrade STICK FILE LOG: as update, with nobody naming a file
         - "$trial/pipeos-sign" "$t/signed" "$here" "$t/list" >/dev/null || return 1
     u_size=$(stat -c %s "$t/signed")
     cat "$t/signed.sig" >> "$t/signed"
-    vm --on "$u_stick" --decoy "$t/signed" --run 'for d in /dev/sd?; do [ "$(head -c 4 "$d")" = hsqs ] && from=$d; done
+    vm --on "$u_stick" --decoy "$t/signed" ${u_first:+--until-restart} --run "$u_first"'for d in /dev/sd?; do [ "$(head -c 4 "$d")" = hsqs ] && from=$d; done
 there=/run/releases/v2027.04/pipeos-2027.04.squashfs
 mkdir -p /run/releases/v2027.04
 head -c '"$u_size"' "$from" > $there
@@ -479,10 +512,11 @@ tail -c +'"$((u_size + 1))"' "$from" | head -c '"$(stat -c %s "$t/signed.sig")"'
 echo '"$(base64 -w0 "$t/list/version-list")"' | base64 -d > /run/releases/version-list
 echo '"$(base64 -w0 "$t/list/version-list.sig")"' | base64 -d > /run/releases/version-list.sig
 chmod -R a+rX /run/releases
-su -s /bin/sh pipeos -c "pipeos health && pipeos look file:///run/releases/version-list && pipeos upgrade file:///run/releases"' "$img" "$u_log" >/dev/null
+su -s /bin/sh pipeos -c "pipeos health && pipeos look file:///run/releases/version-list && pipeos upgrade file:///run/releases"'"${u_first:+ && sleep 90}" "$img" "$u_log" >/dev/null
 }
-versions() { vm --on "$1" --run 'su -s /bin/sh pipeos -c "pipeos versions"' "$img" "$2" >/dev/null; }
+versions() { vm --on "$1" --run "${3:-}"'su -s /bin/sh pipeos -c "pipeos versions"' "$img" "$2" >/dev/null; }
 rm -f "$t/stick.firmware"
+u_first=$fills
 if id=$(stick --data 512 "$img" "$t/stick") && upgrade "$t/stick" "$next" "$t/u-write.log" \
     && boot "$t/stick" "$t/u-try.log" --until 'pipeosd: update: version 2027.04 passed its health check; slot b is now' \
     && by_grub "$t/u-try.log" "$id" b 2027.04 \
@@ -490,6 +524,7 @@ if id=$(stick --data 512 "$img" "$t/stick") && upgrade "$t/stick" "$next" "$t/u-
     && boot "$t/stick" "$t/u-after.log" --until 'pipeosd: slots: running slot b; Ordinary' \
     && [ "$(grep -ac '^pipeos-startup: disk ' "$t/u-after.log")" = 1 ]; then r=ok; else r=no; show "$t/u-write.log" "$t/u-try.log" "$t/u-after.log"; fi
 row "a box that fetches the version its list offers restarts into it; the new version passes its health check and is the one it starts from after" "$r"
+u_first=''
 
 # the same stick, whose slot b was written by an update and so has its
 # signature after it, makes another (#426): onto a blank one that is
@@ -550,20 +585,43 @@ row "a machine started from the bootable installer makes the stick a running box
 # changed, the owner goes back, and the older version has the change
 # asked for on the Updates page, as an Owner's browser does (#376)
 # shellcheck disable=SC2016  # the command is for the shell in the machine
-if vm --on "$t/stick" --slot b --run 'site=https://127.0.0.1
-        ask() { path=$1; shift; curl -sk -b /run/jar -c /run/jar -H "Origin: $site" "$@" "$site$path"; }
-        i=0; until ask /setup | grep -q "Name this box" || [ "$i" -ge 60 ]; do i=$((i + 1)); sleep 1; done
-        ask /setup/name -d name=desk-two; ask /setup/you -d "name=Sam&password=four ordinary words" | sed -n "s/.*role=\"alert\">\([^<]*\).*/refused: \1/p"
+if vm --on "$t/stick" --slot b --run "$says"'holds
+        su -s /bin/sh pipeos -c "pipeos name desk-two"; ask /sign-in -d "name=Sam&password=four ordinary words" >/dev/null
         echo "clock set: $(ask /updates/clock -o /dev/null -w "%{http_code}" -d "seconds=$(date +%s)")"
         i=0; until ask /updates | grep -q 2027.03 || [ "$i" -ge 30 ]; do i=$((i + 1)); sleep 2; done
         ask /updates | grep -q 2027.03 && ask /updates/back | grep "Go back to 2027.03?" && ask /updates/back -d version=2027.03 | grep "Going back to 2027.03"' "$next" "$t/b-ask.log" >/dev/null \
     && grep -aq 'Going back to 2027.03' "$t/b-ask.log" && grep -aq '^clock set: 303' "$t/b-ask.log" \
     && boot "$t/stick" "$t/b-try.log" --until 'pipeosd: update: version 2027.03 passed its health check; slot a is now' \
     && by_grub "$t/b-try.log" "$id" a 2027.03 \
-    && vm --on "$t/stick" --run 'su -s /bin/sh pipeos -c "pipeos name; pipeos health; pipeos versions"' "$img" "$t/b-after.log" >/dev/null \
+    && vm --on "$t/stick" --run "$says"'holds; su -s /bin/sh pipeos -c "pipeos name; pipeos health; pipeos versions"' "$img" "$t/b-after.log" >/dev/null \
     && grep -aq '^desk-two' "$t/b-after.log" && grep -aq '^pass' "$t/b-after.log" \
     && grep -aq '^running   2027.03 (slot a)' "$t/b-after.log" && grep -aq '^starts    slot a' "$t/b-after.log"; then r=ok; else r=no; show "$t/b-ask.log" "$t/b-try.log" "$t/b-after.log"; fi
 row "upgraded, given a new name, and sent back from the Updates page: the box is on the old version again, healthy, with the new name" "$r"
+held "$t/u-write.log" && held "$t/b-ask.log" && held "$t/b-after.log" && kept=yes || kept=no
+
+# that box is backed up to a USB drive, and brought back from it onto a blank
+# stick with the recovery code (#243): what it had is there under its name. When
+# a job last ran is not in a backup
+truncate -s 9000000000 "$t/usb"
+# shellcheck disable=SC2016
+drive='drive=$(ask "$at" | grep -o "name=\"drive\" value=\"[^\"]*\"" | head -n 1 | sed "s/.*value=\"//; s/\"//")
+'
+# shellcheck disable=SC2016
+if vm --on "$t/stick" --decoy "$t/usb" --run "$says"'until_page "Sign in"; ask /sign-in -d "name=Sam&password=four ordinary words" >/dev/null
+        echo "code: $(ask /users/recovery-code -d then=users | grep -o "<li>[a-z]*</li>" | sed "s/<[^>]*>//g" | tr "\n" " ")"
+        at=/backup; '"$drive"'ask /backup/now -d "drive=$drive" >/dev/null
+        i=0; until ask /backup | grep -q "The last backup worked" || [ "$i" -ge 120 ]; do i=$((i + 1)); sleep 1; done
+        ask /backup | grep -o "The last backup worked"; sync' "$img" "$t/d-write.log" >/dev/null \
+    && grep -aq '^The last backup worked' "$t/d-write.log" \
+    && code=$(tr -d '\r' < "$t/d-write.log" | sed -n 's/^code: //p' | head -n 1) && [ "$(echo "$code" | wc -w)" = 24 ] \
+    && stick --data 512 "$img" "$t/blank" >/dev/null \
+    && vm --on "$t/blank" --decoy "$t/usb" --until-restart --run "$says"'until_page "Name this box"
+        at=/setup/back; '"$drive"'ask /setup/back -d "drive=$drive&code='"$code"'&sure=yes" | grep -o "desk-two is back" && sleep 90' "$img" "$t/d-back.log" >/dev/null \
+    && grep -aq '^desk-two is back' "$t/d-back.log" \
+    && vm --on "$t/blank" --run "$says"'holds; su -s /bin/sh pipeos -c "pipeos name; pipeos health"' "$img" "$t/d-after.log" >/dev/null \
+    && held "$t/d-after.log" ".*" && grep -aq '^desk-two' "$t/d-after.log" && grep -aq '^pass' "$t/d-after.log"; then r=ok; else r=no; show "$t/d-write.log" "$t/d-back.log" "$t/d-after.log"; fi
+rm -rf "$t/usb" "$t/blank"*
+row "a backup restored onto a blank stick made by the installer comes up with the same name, users, jobs and files" "$r"
 
 rm -f "$t/stick.firmware"
 if id=$(stick "$img" "$t/stick") && update "$t/stick" "$t/broken.squashfs" "$t/r-write.log" \
@@ -597,15 +655,20 @@ row "a power cut while the new version is being written leaves the box starting 
 if "$here/scripts/make-broken-image" --unhealthy "$img" "$t/unhealthy.squashfs" 2027.04 2>"$t/unhealthy.log"; then
     why='the saved state can be read and written: the saved state cannot be used: '
     rm -f "$t/stick.firmware"
-    if id=$(stick "$img" "$t/stick") && update "$t/stick" "$t/unhealthy.squashfs" "$t/h-write.log" \
+    u_first=$fills
+    if id=$(stick --data 512 "$img" "$t/stick") && update "$t/stick" "$t/unhealthy.squashfs" "$t/h-write.log" \
         && boot "$t/stick" "$t/h-try.log" --until 'pipeosd: slots: running slot a; DidNotLast' \
         && by_grub "$t/h-try.log" "$id" b 2027.04 && ! grep -aq 'Kernel panic' "$t/h-try.log" \
         && grep -aq "^pipeosd: update: version 2027.04 failed its health check: $why" "$t/h-try.log" \
-        && versions "$t/stick" "$t/h-after.log" \
+        && versions "$t/stick" "$t/h-after.log" "$says"'holds
+' \
         && grep -aq "^tried     2027.04: rejected: $why" "$t/h-after.log" \
         && grep -aq '^starts    slot a' "$t/h-after.log"; then r=ok; else r=no; show "$t/h-write.log" "$t/h-try.log" "$t/h-after.log"; fi
 else r=no; show "$t/unhealthy.log"; fi
 row "a box updated to a version that starts and fails its health check is back on the old one by itself, and says which was rejected and why" "$r"
+u_first=''
+held "$t/h-write.log" && held "$t/h-after.log" || kept=no
+row "a box with people, a job that ran and a file has them all after an update, after going back, and after a version that was rejected, with nobody touching it" "$([ "$kept" = yes ] && echo ok || echo no)"
 
 # a version that starts and then does nothing (#529): its pipeosd never
 # answers, so it gives no verdict and nothing in it restarts the box. The
