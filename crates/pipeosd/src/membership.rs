@@ -99,7 +99,7 @@ pub fn answer(request: &Request, state: State) -> Result<Response, String> {
                 }
                 members.remove(id).map_err(|e| e.to_string())?;
                 let accounts = crate::accounts::Accounts::of(cluster.0.again());
-                keep_given(&cluster, &accounts, id)?;
+                keep_given(&cluster, &accounts, id);
                 accounts.forget_from(std::slice::from_ref(id))?;
                 // the box that is gone still has the old one's key. First the
                 // new one: if it fails, the box is still there to be removed
@@ -159,7 +159,7 @@ fn merge(cluster: &Cluster, from: &str, theirs: &Members) -> Result<(), String> 
             accounts.forget_copied()?;
         } else if !gone.is_empty() {
             for id in &gone {
-                keep_given(cluster, &accounts, id)?;
+                keep_given(cluster, &accounts, id);
             }
             accounts.forget_from(&gone)?;
         }
@@ -179,13 +179,17 @@ fn merge(cluster: &Cluster, from: &str, theirs: &Members) -> Result<(), String> 
 
 /// Before the accounts forget where they were copied: what a box that is
 /// taken out had is written down, also for copies made before that was done
-/// at each copy.
-fn keep_given(cluster: &Cluster, accounts: &crate::accounts::Accounts, gone: &str) -> Result<(), String> {
-    let there = accounts.copied_to(gone)?;
-    if there.is_empty() {
-        return Ok(());
+/// at each copy. A list that cannot be written keeps no box in the cluster.
+fn keep_given(cluster: &Cluster, accounts: &crate::accounts::Accounts, gone: &str) {
+    let kept = accounts.copied_to(gone).and_then(|there| {
+        if there.is_empty() {
+            return Ok(());
+        }
+        crate::given::add(&cluster.0, gone, &there, &[])
+    });
+    if let Err(why) = kept {
+        eprintln!("pipeosd: what a box that was taken out had is not written down: {why}");
     }
-    crate::given::add(&cluster.0, gone, &there, &[])
 }
 
 impl Cluster {

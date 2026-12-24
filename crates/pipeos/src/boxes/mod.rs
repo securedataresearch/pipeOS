@@ -558,12 +558,14 @@ impl Boxes {
         let at = held(&self.state).peers.get(id).map(|peer| peer.at);
         let name = self.members().into_iter().find(|one| one.id == id).map(|one| one.name);
         self.change(&Request::RemoveMember { id: id.into() })?;
-        // what it was given is listed for the Owner from now on
+        // what it was given is listed for the Owner from now on. The box is
+        // out already, and the others are to hear that whatever becomes of
+        // the list
         let note = Request::NoteTakenOut {
             id: id.into(),
             name: name.unwrap_or_default(),
         };
-        self.door.ask(&note)?;
+        let listed = self.door.ask(&note);
         // the others first, so that there is nobody left who would listen to it
         let others: Vec<Ipv4Addr> = {
             let state = held(&self.state);
@@ -582,7 +584,9 @@ impl Boxes {
                 let _ = talk.ask(&Ask::Here(here));
             }
         }
-        Ok(())
+        listed
+            .map(drop)
+            .map_err(|why| format!("the box is taken out, but what it was given could not be listed: {why}"))
     }
 
     /// Copies an account to the boxes `to`, or takes the copies away from
