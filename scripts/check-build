@@ -11,12 +11,11 @@
 # once and kept; the tests are built with this machine's.
 set -eu
 cd "$(dirname "$0")/.."
-t=$(mktemp -d)
 
 # an empty cargo home: nothing downloaded earlier can stand in for vendor/
 CARGO_HOME=$(mktemp -d)
 export CARGO_HOME
-trap 'rm -rf "$CARGO_HOME" "$t"' EXIT
+trap 'rm -rf "$CARGO_HOME"' EXIT
 export CARGO_NET_OFFLINE=true
 
 want=$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml)
@@ -27,9 +26,9 @@ cargo fmt --check
 cargo clippy --locked --all-targets -- -D warnings
 cargo test --locked
 target=x86_64-unknown-linux-musl
-scripts/c-compiler "$t/c-compiler"
-# shellcheck disable=SC1091  # written by the line above
-. "$t/c-compiler/env"
+compiler=$(scripts/c-compiler --kept)
+# shellcheck disable=SC1090  # written by the line above
+. "$compiler"
 cargo build --locked --release --target "$target"
 for bin in pipeos pipeosd; do
     f=target/$target/release/$bin
