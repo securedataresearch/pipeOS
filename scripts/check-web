@@ -65,6 +65,25 @@ d=$(get sam /)
     && ! grep -q Eve "$t/data/state/accounts" && r=ok || { r=no; echo "$a $b $c $d '$code'"; }
 row "a new box is named and claimed in the browser, once, and shows its first screen" "$r"
 
+# the code was shown and the browser closed before anything was pressed: the
+# new code from the first page is the one that is used below
+a=$(get sam /setup/done); grep -qi '^location: /[[:space:]]*$' "$t/head" || a="$a, not to Home"
+b=$(get sam /); grep -q 'Nobody has confirmed the recovery code' "$t/page" && ! grep -q '<li>[a-z]*</li>' "$t/page" || b=$b-unsaid
+c=$(post sam /users/recovery-code -d then=setup); grep -q '>I have written it down</button>' "$t/page" || c=$c-nobutton
+old=$code code=$(grep -o '<li>[a-z]*</li>' "$t/page" | sed 's/<[^>]*>//g' | tr '\n' ' ')
+d=$(post sam /recovery-code/kept -d then=setup); grep -qi '^location: /setup/done' "$t/head" || d=$d-elsewhere
+get sam / >/dev/null; ! grep -q 'Nobody has confirmed' "$t/page" || d=$d-still
+e=$(get sam /setup/done); cp "$t/page" "$t/done"
+[ "$a$b$c$d$e" = 303200200303200 ] && [ "$(echo "$code" | wc -w)" = 24 ] && [ "$code" != "$old" ] \
+    && grep -q 'desk is ready' "$t/done" && r=ok || { r=no; echo "$a $b $c $d $e"; }
+row "setup does not finish until the recovery code has been shown and the owner confirms they have it" "$r"
+get sam /leaving >/dev/null
+# each site with what is said of it
+sites() { grep -o '<b>[a-z0-9.-]*\.[a-z]*</b><small>[^<]*</small>' "$1"; }
+grep -q 'What it does' "$t/done" && grep -q 'What it never does' "$t/done" && grep -q 'What leaves it' "$t/done" \
+    && [ -n "$(sites "$t/done")" ] && [ "$(sites "$t/done")" = "$(sites "$t/page")" ] && r=ok || { r=no; sites "$t/done"; }
+row "the last screen says in plain words what the box does, what it never does, and what leaves it" "$r"
+
 # ---- every path, as every role, against the table
 post sam /users/add -d 'name=Ben&role=reviewer&password=four+ordinary+words' >/dev/null
 post sam /users/add -d 'name=Ada&role=viewer&password=four+ordinary+words' >/dev/null

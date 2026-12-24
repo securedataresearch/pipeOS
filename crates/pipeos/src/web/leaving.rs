@@ -48,6 +48,40 @@ fn allowed_by(decisions: &str, job: &str) -> BTreeMap<String, String> {
 
 impl Web {
     pub(super) fn leaving(&self, who: &Account) -> Result<Answer, String> {
+        let (leaves, jobs_reach) = self.what_leaves("This box", who.role == Role::Owner)?;
+        let mut today = row(
+            &icon("key", ""),
+            "The certificate of these pages",
+            "Browsers accept no newer kind. One day somebody could pass as this box to a browser. What was sent before stays unreadable.",
+            "",
+        );
+        today += &row(
+            &icon("world", ""),
+            if jobs_reach {
+                "GitHub, and the sites that jobs reach"
+            } else {
+                "GitHub"
+            },
+            "Their servers choose how a connection is protected. The list of versions is public, and is accepted only with both of its signatures.",
+            "",
+        );
+        let body = leaves
+            + &group(
+                "Protected as things are today",
+                &today,
+                "Everything else is also protected against computers that do not exist yet.",
+            );
+        Ok(Answer::page(
+            200,
+            self.page(who, "/leaving", "What leaves this box", &body),
+        ))
+    }
+
+    /// Everything that leaves the box, for this page and for the last screen
+    /// of setup, so that the two cannot differ. `own_title` is over what the
+    /// box sends by itself; `stop` gives each job's site the button that
+    /// takes it back. Also whether any job reaches a site.
+    pub(super) fn what_leaves(&self, own_title: &str, stop: bool) -> Result<(String, bool), String> {
         let (jobs, folder) = self.the_jobs()?;
         let decisions = fs::read_to_string(folder.join("decisions")).unwrap_or_default();
         let own: String = own_sites()
@@ -68,7 +102,7 @@ impl Web {
                     if let Some(by) = by.get(site) {
                         second += &format!(", allowed by {by}");
                     }
-                    let end = if who.role == Role::Owner {
+                    let end = if stop {
                         format!(
                             r#"<form method="post" action="/jobs/forget"><input type="hidden" name="back" value="/leaving"><input type="hidden" name="job" value="{}"><input type="hidden" name="site" value="{}"><button class="btn">Stop</button></form>"#,
                             esc(&job.name),
@@ -111,22 +145,6 @@ impl Web {
                 "A job reaches only the sites an Owner allowed for it. What it sends anywhere else is dropped. An Owner takes a site back with Stop.",
             )
         };
-        let mut today = row(
-            &icon("key", ""),
-            "The certificate of these pages",
-            "Browsers accept no newer kind. One day somebody could pass as this box to a browser. What was sent before stays unreadable.",
-            "",
-        );
-        today += &row(
-            &icon("world", ""),
-            if reaching.is_empty() {
-                "GitHub"
-            } else {
-                "GitHub, and the sites that jobs reach"
-            },
-            "Their servers choose how a connection is protected. The list of versions is public, and is accepted only with both of its signatures.",
-            "",
-        );
         let ask = |request: &door::Request, limit| self.door.ask_within(request, limit);
         let fetched = |program: door::Program, title: &str, hint: &str| match crate::fetched::state(&ask, program) {
             Ok((Some(version), _)) => {
@@ -176,22 +194,14 @@ impl Web {
             }
             _ => String::new(),
         };
-        let body = group(
-            "This box",
+        let leaves = group(
+            own_title,
             &own,
             "Nothing else that this box starts sends anything beyond the office's network.",
         ) + &assistant
             + &tools
-            + &of_jobs
-            + &group(
-                "Protected as things are today",
-                &today,
-                "Everything else is also protected against computers that do not exist yet.",
-            );
-        Ok(Answer::page(
-            200,
-            self.page(who, "/leaving", "What leaves this box", &body),
-        ))
+            + &of_jobs;
+        Ok((leaves, !reaching.is_empty()))
     }
 }
 
