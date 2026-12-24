@@ -10,7 +10,8 @@ use door::{Request, Response};
 use crate::{
     Settings, accounts, back_up, backup, bring_back, certificates, clock, close_directories, fetched, given, hardware,
     health, installer, job_requests, jobs, keep_backup_key, make_stick, membership, name, offers, places, remote,
-    resident, restart, results, screen, state, team, the_clock, the_offer, tools, updating, write_out,
+    resident, restart, results, run_dir, screen, state, team, the_chip, the_clock, the_offer, tools, updating, volume,
+    with_code_for_volume, write_out,
 };
 
 /// The whole of what `pipeosd` can do. One arm per request on the list.
@@ -30,6 +31,21 @@ fn carried_out(request: &Request, settings: &Settings) -> Result<Response, Strin
             version: release::Version::built_as_text(),
         },
         Request::HardwareFacts {} => hardware::facts(&settings.sys_root),
+        Request::Volume {} => Response::Volume {
+            state: volume::state(run_dir(settings)),
+            code: volume::Volume::running(the_chip(settings), run_dir(settings))
+                .is_some_and(|volume| volume.has_code()),
+        },
+        Request::OpenVolume { code } => {
+            let volume = volume::Volume::locked(the_chip(settings), run_dir(settings))
+                .ok_or("this box's data volume is not locked")?;
+            volume.take_over(&accounts::as_made(code.text())?)?;
+            thread::spawn(|| {
+                thread::sleep(Duration::from_secs(2));
+                restart("the data volume opens on this machine from now on");
+            });
+            Response::VolumeOpened {}
+        }
         Request::Update { file } => written(updating::update(Path::new(file), settings)?),
         Request::Install {} => written(updating::install(settings)?),
         Request::GoBackPlan {} => {
@@ -264,7 +280,10 @@ fn carried_out(request: &Request, settings: &Settings) -> Result<Response, Strin
         Request::RemoveJob { job } => saved(job, settings, |data| jobs::remove(data, job, &settings.working))?,
         Request::Certificates {} => {
             let made = mounted().and_then(|()| certificates::all(&state::State::at(&settings.state_dir)));
-            screen::say(made.as_ref().err().map(String::as_str));
+            // a box without its volume says something else there
+            if !volume::state(run_dir(settings)).is_some_and(door::VolumeState::is_shut) {
+                screen::say(made.as_ref().err().map(String::as_str));
+            }
             Response::Certificates { certificates: made? }
         }
         Request::Identity {}
@@ -281,6 +300,11 @@ fn carried_out(request: &Request, settings: &Settings) -> Result<Response, Strin
         | Request::Join { .. } => {
             // the dashboard asks for its keys first, and waits here too
             mounted().inspect_err(|why| screen::say(Some(why)))?;
+            if matches!(request, Request::Join { .. })
+                && volume::state(run_dir(settings)).is_some_and(door::VolumeState::is_shut)
+            {
+                return Err("that box is locked, or its security chip is off, and it would keep nothing".into());
+            }
             membership::answer(request, state::State::at(&settings.state_dir))?
         }
         Request::Given { .. } | Request::NoteTakenOut { .. } | Request::TakenOut {} | Request::TakenOutDone { .. } => {
@@ -402,12 +426,14 @@ fn about_accounts(request: &Request, settings: &Settings) -> Result<Response, St
             if membership::Cluster::of(state::State::at(&settings.state_dir)).has_others()? {
                 return Err("this box is in a cluster, and nobody has an account on it yet".into());
             }
-            let code = accounts.first_owner(name, password)?;
+            let code = accounts::new_code()?;
+            with_code_for_volume(settings, code.text(), || accounts.first_owner(name, password, &code))?;
             keep_backup_key(settings, &code);
             return Ok(Response::RecoveryCode { code });
         }
         Request::NewRecoveryCode {} => {
-            let code = accounts.new_recovery_code()?;
+            let code = accounts::new_code()?;
+            with_code_for_volume(settings, code.text(), || accounts.change_recovery_code(&code))?;
             keep_backup_key(settings, &code);
             return Ok(Response::RecoveryCode { code });
         }

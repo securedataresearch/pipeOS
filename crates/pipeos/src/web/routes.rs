@@ -31,6 +31,8 @@ pub const TABLE: &[(&str, &str, Who)] = &[
     ("GET", "/setup/you", Anyone),
     ("POST", "/setup/name", Anyone),
     ("POST", "/setup/you", Anyone),
+    // a box whose data volume did not open, and nothing else (#439)
+    ("POST", "/volume/open", Anyone),
     ("GET", "/setup/back", Anyone),
     ("POST", "/setup/back", Anyone),
     // the authority every browser is sent anyway, as a file (#428)
@@ -104,6 +106,8 @@ pub const TABLE: &[(&str, &str, Who)] = &[
     ("POST", "/updates/look", Owner),
     ("POST", "/updates/install", Owner),
     ("POST", "/updates/everywhere", Owner),
+    ("POST", "/updates/anyway", Owner),
+    ("POST", "/updates/not-now", Owner),
     ("GET", "/me", Viewer),
     ("POST", "/me/password", Viewer),
     ("POST", "/sign-out", Viewer),

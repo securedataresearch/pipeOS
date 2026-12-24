@@ -14,8 +14,8 @@ mod talk;
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, TcpListener, TcpStream};
-use std::sync::atomic::AtomicBool;
-use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, mpsc};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -78,6 +78,17 @@ const MOST_JOBS: usize = 100;
 /// How often the box looks at its own health for the others to see.
 const HEALTH_EVERY: Duration = Duration::from_secs(60);
 
+/// The longest a restart waits for the others to hear of it.
+const TO_LEAVE: Duration = Duration::from_secs(3);
+
+/// What a box that said it was restarting still has on its way is not
+/// listened to for this long.
+const STILL_SPEAKS: Duration = Duration::from_secs(5);
+
+/// How long a box that restarts for another version is waited for while it
+/// is away. One that is not back by then is taken to be switched off.
+const AWAY_FOR_AN_UPDATE: Duration = Duration::from_secs(15 * 60);
+
 pub fn held<T>(lock: &Mutex<T>) -> MutexGuard<'_, T> {
     lock.lock().unwrap_or_else(PoisonError::into_inner)
 }
@@ -137,6 +148,8 @@ struct State {
     /// Nothing is said or answered before `pipeosd` was asked once.
     known: bool,
     claimed: bool,
+    /// Whether it is without its data volume (#439).
+    shut: bool,
     box_name: Option<String>,
     members: Members,
     authority: String,
@@ -159,6 +172,15 @@ struct State {
     jobs: BTreeMap<String, HeardJobs>,
     /// When each was last asked for them.
     jobs_asked: BTreeMap<String, Instant>,
+    /// The boxes that said they were restarting.
+    left: BTreeMap<String, Left>,
+}
+
+#[derive(Debug)]
+struct Left {
+    at: Instant,
+    /// For another version.
+    updating: bool,
 }
 
 #[derive(Debug)]
@@ -186,6 +208,10 @@ enum Asked {
 pub struct Boxes {
     /// Whether a box of the cluster asked this one to update.
     update: Mutex<Asked>,
+    /// Whether this box is on its way to another version.
+    updating: AtomicBool,
+    /// Whether it is about to stop, and has let the others know.
+    leaving: AtomicBool,
     door: Asks,
     me: Identity,
     id: String,
@@ -231,6 +257,8 @@ impl Boxes {
         let id = me.known_by().id();
         let boxes = Arc::new(Boxes {
             update: Mutex::default(),
+            updating: AtomicBool::default(),
+            leaving: AtomicBool::default(),
             door,
             id: id.clone(),
             me,
@@ -239,6 +267,7 @@ impl Boxes {
             state: Mutex::new(State {
                 known: false,
                 claimed: false,
+                shut: false,
                 box_name: None,
                 members: Members::default(),
                 authority: String::new(),
@@ -254,6 +283,7 @@ impl Boxes {
                 seen_read: false,
                 jobs: BTreeMap::new(),
                 jobs_asked: BTreeMap::new(),
+                left: BTreeMap::new(),
             }),
             links: Mutex::new((Limit::new(STRANGER_LINKS), BTreeMap::new())),
             asking: Mutex::default(),
@@ -735,6 +765,87 @@ impl Boxes {
         }
     }
 
+    /// Says whether this box is on its way to another version, for the
+    /// others to wait.
+    pub fn set_updating(&self, updating: bool) {
+        self.updating.store(updating, Ordering::SeqCst);
+    }
+
+    /// Why this box's update is to wait (#432): every other box that is
+    /// updating or is not healthy, as "box-2, which is updating". Each that
+    /// answers is asked now. One that is switched off is not waited for.
+    pub fn held_back(&self) -> Vec<String> {
+        let ask = |id: &str, at: Ipv4Addr| {
+            let told = self
+                .open(at, |who: &KnownBy| who.id() == id)
+                .ok()?
+                .ask(&Ask::Updating {});
+            match told {
+                Ok(Told::Updating { updating, well }) => Some((updating, well)),
+                // one on a version from before this does not know the question
+                _ => None,
+            }
+        };
+        let answers: Vec<_> = thread::scope(|scope| {
+            let asked: Vec<_> = self
+                .others()
+                .into_iter()
+                .map(|(id, name, at)| scope.spawn(move || (at.and_then(|at| ask(&id, at)), at.is_some(), id, name)))
+                .collect();
+            asked.into_iter().filter_map(|asked| asked.join().ok()).collect()
+        });
+        let mut state = held(&self.state);
+        answers
+            .into_iter()
+            .filter_map(|(answer, up, id, name)| {
+                if answer == Some((false, Some(true))) {
+                    state.left.remove(&id);
+                }
+                let left = state.left.get(&id);
+                let away = left.is_some_and(|left| left.updating && left.at.elapsed() < AWAY_FOR_AN_UPDATE);
+                let heard = state.peers.get(&id).filter(|_| up).and_then(|peer| peer.well);
+                why_held(answer, away, heard).map(|why| format!("{name}, which {why}"))
+            })
+            .collect()
+    }
+
+    /// This box is about to stop (#432): it lets the name go and tells every
+    /// box that is up, so that the next one takes it at once. It returns
+    /// within [`TO_LEAVE`], whether or not they heard.
+    pub fn leave(self: &Arc<Self>) {
+        self.leaving.store(true, Ordering::SeqCst);
+        {
+            let mut state = held(&self.state);
+            state.name.give_up();
+            state.has_name = false;
+            state.said = None;
+        }
+        let updating = self.updating.load(Ordering::SeqCst);
+        let (done, heard) = mpsc::channel();
+        let mut told = 0;
+        for (id, _, at) in self.others() {
+            let Some(at) = at else { continue };
+            let done = done.clone();
+            let begun = self.on_a_thread(move |boxes| {
+                let said = boxes
+                    .open(at, |who: &KnownBy| who.id() == id)
+                    .and_then(|mut talk| talk.ask(&Ask::Leaving { updating }).map(drop));
+                let _ = done.send(());
+                said
+            });
+            told += usize::from(begun);
+        }
+        let until = Instant::now() + TO_LEAVE;
+        for _ in 0..told {
+            if heard
+                .recv_timeout(until.saturating_duration_since(Instant::now()))
+                .is_err()
+            {
+                break;
+            }
+        }
+    }
+
     /// The other boxes of the cluster: id, name, and where it is if it answers.
     fn others(&self) -> Vec<(String, String, Option<Ipv4Addr>)> {
         let state = held(&self.state);
@@ -809,6 +920,10 @@ impl Boxes {
     // ---- every few seconds
 
     fn tick(self: &Arc<Self>) {
+        // one that is about to stop says nothing more
+        if self.leaving.load(Ordering::SeqCst) {
+            return;
+        }
         self.around.who();
         if let Err(why) = self.refresh() {
             eprintln!("pipeos: how the cluster is, is not known: {why}");
@@ -889,9 +1004,13 @@ impl Boxes {
         let Response::Name { name } = self.door.ask(&Request::Name {})? else {
             return Err(NOT_AN_ANSWER.into());
         };
+        let Response::Volume { state: volume, .. } = self.door.ask(&Request::Volume {})? else {
+            return Err(NOT_AN_ANSWER.into());
+        };
         self.change(&Request::Cluster {})?;
         let mut state = held(&self.state);
         state.claimed = !accounts.is_empty();
+        state.shut = volume.is_some_and(door::VolumeState::is_shut);
         state.box_name = name;
         state.known = true;
         Ok(())
@@ -940,6 +1059,7 @@ impl Boxes {
         state.authority.clone_from(authority);
         state.peers.retain(|id, _| members.get(id).is_some());
         state.jobs.retain(|id, _| members.get(id).is_some());
+        state.left.retain(|id, _| members.get(id).is_some());
         Ok(())
     }
 
@@ -949,6 +1069,9 @@ impl Boxes {
         let free = now >= LISTEN_FIRST && self.around.name_is_free();
         let mut state = held(&self.state);
         let state = &mut *state;
+        if self.leaving.load(Ordering::SeqCst) {
+            return;
+        }
         let order: Vec<&str> = state.members.now().into_iter().map(|(id, _)| id).collect();
         if state.claimed || order.len() > 1 {
             state.said = state.name.decide(&order, now);
@@ -970,6 +1093,8 @@ impl Boxes {
         state.known.then(|| {
             if state.claimed || state.members.now().len() > 1 {
                 Word::Here
+            } else if state.shut {
+                Word::Shut
             } else {
                 Word::Waits {
                     has_name: state.has_name,
@@ -1039,6 +1164,17 @@ impl Boxes {
         }
         let now = self.began.elapsed();
         let mut state = held(&self.state);
+        let stopping = state
+            .left
+            .get(from)
+            .is_some_and(|left| left.at.elapsed() < STILL_SPEAKS);
+        if stopping {
+            return Ok(());
+        }
+        // back, and well on whatever it restarted into
+        if here.well == Some(true) {
+            state.left.remove(from);
+        }
         if state.members.get(from).is_some() {
             state.name.heard(from, here.said, now);
             state.peers.insert(
@@ -1203,8 +1339,10 @@ impl Boxes {
             let state = held(&self.state);
             (state.members.get(&id).is_some(), state.members.was_removed(&id))
         };
+        // a box that is about to stop is not to be taken to be here still
+        let leaving = self.leaving.load(Ordering::SeqCst);
         match ask {
-            Ask::Here(here) if member => {
+            Ask::Here(here) if member && !leaving => {
                 self.heard(&id, from, here)?;
                 Ok(Told::Here(self.here()))
             }
@@ -1291,6 +1429,27 @@ impl Boxes {
                     }
                 }
             }
+            Ask::Updating {} if member && !leaving => Ok(Told::Updating {
+                updating: self.updating.load(Ordering::SeqCst),
+                well: held(&self.state).well,
+            }),
+            Ask::Leaving { updating } if member => {
+                {
+                    let mut state = held(&self.state);
+                    state.name.leaving(&id);
+                    if let Some(peer) = state.peers.get_mut(&id) {
+                        peer.has_name = false;
+                    }
+                    let left = Left {
+                        at: Instant::now(),
+                        updating,
+                    };
+                    state.left.insert(id, left);
+                }
+                // the next in the order takes the name now
+                self.decide();
+                Ok(Told::Done {})
+            }
             Ask::Compare { commitment } if self.waits() => {
                 self.may_compare(from)?;
                 let number = password::token().map_err(|e| e.to_string())?;
@@ -1349,6 +1508,23 @@ impl Boxes {
             }
             _ => Err("that is not something this box may ask".into()),
         }
+    }
+}
+
+/// Why a box holds another's update back, if it does: by what it `answered`
+/// now, whether it went `away` to restart for a version, and the health it
+/// was last `heard` to have while it is up.
+fn why_held(answered: Option<(bool, Option<bool>)>, away: bool, heard: Option<bool>) -> Option<&'static str> {
+    const UPDATING: &str = "is updating";
+    const UNWELL: &str = "is not healthy";
+    match answered {
+        Some((true, _)) => Some(UPDATING),
+        Some((false, Some(false))) => Some(UNWELL),
+        Some((false, Some(true))) => None,
+        // back, and not judged yet, or not back
+        Some((false, None)) | None if away => Some(UPDATING),
+        Some((false, None)) => None,
+        None => (heard == Some(false)).then_some(UNWELL),
     }
 }
 
@@ -1414,6 +1590,21 @@ mod tests {
         talk.say(&ask).unwrap();
         let told: serde_json::Value = talk.hear().unwrap();
         println!("answered {told}");
+    }
+
+    #[test]
+    fn an_update_waits_for_a_box_that_is_updating_or_unwell_and_for_no_other() {
+        let why = super::why_held;
+        assert_eq!(why(Some((true, Some(true))), false, None), Some("is updating"));
+        assert_eq!(why(Some((false, Some(false))), false, None), Some("is not healthy"));
+        // away for a version, or back and not judged yet
+        assert_eq!(why(None, true, None), Some("is updating"));
+        assert_eq!(why(Some((false, None)), true, None), Some("is updating"));
+        // one on an older version, by what it was last heard to say
+        assert_eq!(why(None, false, Some(false)), Some("is not healthy"));
+        // switched off, or well
+        assert_eq!(why(None, false, None), None);
+        assert_eq!(why(Some((false, Some(true))), true, None), None);
     }
 
     #[test]

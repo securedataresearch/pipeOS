@@ -59,6 +59,13 @@ pub enum Ask {
     /// offered, as your own button does. Asked again, a box that could not
     /// says why. From a member.
     Update {},
+    /// Are you updating, and are you healthy, now? A box asks before it
+    /// updates itself (#432). From a member.
+    Updating {},
+    /// I am about to restart, and let `pipeos.local` go if I have it: do not
+    /// wait for me to fall silent. `updating` says that it is for another
+    /// version. From a member.
+    Leaving { updating: bool },
     /// Let us work out six digits: this is the digest of my number. To a box
     /// that waits.
     Compare { commitment: String },
@@ -108,6 +115,11 @@ pub enum Told {
     /// Both numbers are known.
     Compared {},
     Joined {},
+    /// The answer to whether a box is updating, and its last health verdict.
+    Updating {
+        updating: bool,
+        well: Option<bool>,
+    },
     /// The account was taken, or taken away.
     Done {},
     /// Not done, and why.

@@ -191,10 +191,15 @@ impl Web {
             ("GET", "/updates/back", Some(who)) => self.before_going_back(who),
             ("POST", "/updates/back", Some(who)) => self.go_back(who, asked.typed("version")),
             ("POST", "/updates/clock", Some(who)) => self.set_clock(who, asked.typed("seconds")),
-            ("GET", "/updates/now", Some(_)) => Ok(Answer::page(200, self.installing_now().unwrap_or_default())),
+            ("GET", "/updates/now", Some(who)) => {
+                let now = self.installing_now(is_owner(who)).unwrap_or_default();
+                Ok(Answer::page(200, now))
+            }
             ("POST", "/updates/look", Some(who)) => self.look_now(who),
             ("POST", "/updates/install", Some(_)) => Ok(self.install()),
             ("POST", "/updates/everywhere", Some(_)) => self.install_everywhere(),
+            ("POST", "/updates/anyway", Some(_)) => Ok(self.install_anyway()),
+            ("POST", "/updates/not-now", Some(_)) => Ok(self.do_not_install()),
             ("GET", "/me", Some(who)) => Ok(self.me(who, "")),
             ("POST", "/me/password", Some(who)) => Ok(self.my_password(who, asked)),
             ("POST", "/sign-out", Some(_)) => {
@@ -525,6 +530,9 @@ impl Web {
             }
         }
         checks += &row(&icon("yes", "ok"), "Version", &release::Version::built_as_text(), "");
+        let (needed, volume) = self.volume_rows(who);
+        needs += &needed;
+        checks += &volume;
         if is_owner(who)
             && let Some(last) = accounts.recovered.last()
         {
@@ -864,14 +872,20 @@ fn code_page(code: &Secret, then: &str, step: Option<(usize, usize)>) -> Answer 
     Answer::page(200, alone("Keep this code", step, &body))
 }
 
-fn recover_page(name: &str, why: &str) -> Answer {
-    let fields = field(
+/// Where a recovery code is typed.
+pub(super) fn code_field(more: &str) -> String {
+    field(
         "Recovery code",
         "code",
         "text",
         "",
-        r#"autocomplete="off" autocapitalize="none" spellcheck="false" autofocus"#,
-    ) + &field("Your name", "name", "text", name, r#"autocomplete="username""#)
+        &format!(r#"autocomplete="off" autocapitalize="none" spellcheck="false" {more}"#),
+    )
+}
+
+fn recover_page(name: &str, why: &str) -> Answer {
+    let fields = code_field("autofocus")
+        + &field("Your name", "name", "text", name, r#"autocomplete="username""#)
         + &field("New password", "password", "password", "", NEW_PASSWORD);
     let body = hero(
         &icon("key", "big"),

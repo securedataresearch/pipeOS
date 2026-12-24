@@ -50,7 +50,9 @@ b72f5db33666dde9524186f7ac5d6ce2a19df8c933d99015ddbffb0333c74255  https://dl-cdn
 dac9a6bc36a5287d7c00b1076294edc73bb162fbff0e4802c0021c1db6ca7981  https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/coreutils-env-9.11-r0.apk
 cc04ffc0d1bb7df029a90b629f92cf034eacae390f940690c60cb0bfe2a569b6  https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/coreutils-fmt-9.11-r0.apk
 c06d02f68a5071bf1f4cd21fca43834f551044cee87d29cde0900358e1e4a2a6  https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/coreutils-sha512sum-9.11-r0.apk
+9f138ba1a89e67ca280de37b1e58ed82c99f0d25005e7e36f689f56740cca5f7  https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/cryptsetup-2.8.6-r0.apk
 4e2803c61f4459800ff9b9b335138a9dfca6aeae2d2ea09d2fe97f8b06c30780  https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/cryptsetup-libs-2.8.6-r0.apk
+143ad7a508f8bb7b7d6276b561785e4418b7aeed3b6454f6a4cd693ad99117f2  https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/cryptsetup-openrc-2.8.6-r0.apk
 a6f320c3112f3cd3c27289bf21b63a47cd6e00a74f92f3a18eeaaaaca6ce6238  https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/cups-libs-2.4.21-r0.apk
 531ae298451a4c1c44f563fc3b2eedc2c1d7e0a26a33bdfc0efe6faaff6a5942  https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/curl-8.23.0-r0.apk
 10b9c934c3265e6f7dbb3796a5fe7002205961e90312b3f3433644bdeb17026b  https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/dbus-libs-1.16.6-r0.apk

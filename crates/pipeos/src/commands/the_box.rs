@@ -32,6 +32,17 @@ pub fn hardware(socket: &Path) -> Done {
             println!("serial    {}", show(serial));
             println!("firmware  {}", show(firmware));
             println!("chip      {}", chip.unwrap_or_else(|| "still being looked at".into()));
+            if let Response::Volume { state: Some(state), .. } =
+                ask_within(socket, &Request::Volume {}, door::PASSWORD_LIMIT)?
+            {
+                let words = match state {
+                    door::VolumeState::Encrypted => "encrypted",
+                    door::VolumeState::Plain => "not encrypted: the stick is from before that",
+                    door::VolumeState::Locked => "locked: it needs the recovery code",
+                    door::VolumeState::NoChip => "not made: the security chip is off or missing",
+                };
+                println!("data      {words}");
+            }
             Ok(ExitCode::SUCCESS)
         }
         other => Err(unexpected(other)),

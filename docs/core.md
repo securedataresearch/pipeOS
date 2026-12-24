@@ -176,7 +176,7 @@ space and nothing at start-up. There are now two lists.
 **What the core depends on.** Small, and what the reliability promise covers:
 the base system, `openssl`, `ca-certificates`, `chrony`, `nftables`,
 `samba-server`, `samba-common-tools`, `e2fsprogs`, `sfdisk`, `partx`,
-`util-linux-misc`, `smartmontools`, `nvme-cli`, `doas`, `tpm2-tools`, `pipe`,
+`util-linux-misc`, `smartmontools`, `nvme-cli`, `doas`, `tpm2-tools`, `cryptsetup`, `pipe`,
 and `openssh` (off). `ttyd` and `claude-code` come with the terminal and the
 assistant. Which of these the Rust programs still call, and which they
 replace, is settled part by part.
@@ -297,30 +297,45 @@ Sam, by answering questions.
 4. **Security in the first release** (#361, #438, #439, #360, #359): secrets encrypted at
    rest, the assistant and jobs not running as root, signed releases, and
    cluster join trust.
-5. **Secrets are sealed to the machine's TPM.**
-   - The vault's key is sealed by the TPM and the sealed copy is kept on the
-     stick. The box unlocks its secrets at start-up with nobody present. A
-     stick taken out of the box cannot be opened, even by someone who has
-     seen the machine's label. Today's key is derived from the MAC address
-     and serial number, which a person can read off the machine.
-   - The seal is not tied to how the machine started, so an update or a
-     go-back never locks the vault. Tying it to Secure Boot is a later step,
-     after signed releases (#360).
-   - The recovery phrase stays, and is the way in on a replacement machine
-     or after a TPM is cleared.
-   - The firmware TPM (Intel PTT) is used, to be confirmed against what the
-     boxes are set to.
-   - Every secret #439 lists as kept in the clear moves into the vault.
-   - **There is no second way of sealing.** On a box whose TPM is off or
-     missing, setup stops and shows how to turn it on in the firmware
-     settings. (This replaces the fallback proposed earlier the same day.)
-   - The TPM is on in the firmware of all four boxes (read 2026-12-24). They
-     are Infineon chips, which seal with AES-128 and not AES-256.
-   - **Being tried on them: the chip works a secret out, and nothing sealed is
-     kept.** It answers a random question with HMAC-SHA-256 under a key that
-     never leaves it, 256 bits. A box asks its chip the same at every start
-     (`crates/pipeosd/src/chip.rs`), `pipeos hardware` says whether the answer
-     was the same, and nothing rests on it yet.
+5. **The whole data volume is encrypted, and its key is sealed to the
+   machine's TPM** (#439; the whole volume and not each secret by itself:
+   Sam, 2026-12-24). Files, jobs, history and secrets alike.
+   - Partition 4 is a LUKS2 volume, AES-256 in XTS mode. Two things open it:
+     256 bits that the chip works out, and the recovery code. The box opens
+     it at start-up with nobody present. `crates/pipeosd/src/volume.rs`, run
+     by the service `pipeos-data`.
+   - **The chip's secret is written nowhere**, not even closed (Sam,
+     2026-12-24). In the volume's header is a question, 256 random bits, in a
+     token of the kind `pipeos-chip` with a format number and the algorithm;
+     the chip's answer, HMAC-SHA-256 under a key that never leaves it, is the
+     secret (`crates/pipeosd/src/chip.rs`). The usual way, a secret sealed by
+     the chip and kept on the disk, is only as strong as what the chip seals
+     with: the four boxes have Infineon chips, which do that with AES-128
+     alone (read 2026-12-24).
+   - **A volume that holds something is never formatted.** A new stick's
+     empty one is made into an encrypted one at the first start. While that
+     is going on the partition is called `PIPEOS-MAKING`, and that name is
+     the only other reason to format: a power cut is made good at the next
+     start. A stick from before keeps its plain volume, and the first page
+     says that it is not encrypted; a new stick is what changes that.
+   - **In another machine**, or after the chip was cleared, the box starts
+     and shows one page: it is locked, and takes the recovery code. After
+     that the volume opens by itself there and no longer where it came from.
+   - An update never locks it: the seal is not tied to how the machine
+     started. Tying it to Secure Boot is a later step, after signed releases
+     (#360). A new version under which it does not open is not kept.
+   - **There is no second way of sealing.** On a box whose chip is off or
+     missing nothing is written to the stick, and setup stops and shows how
+     to switch it on. Either kind of chip is taken, discrete or Intel PTT.
+   - **What it does not protect against:** somebody who takes the machine
+     with its stick in it. It opens by itself for them too, and what they
+     meet is the sign-in page. And XTS hides what is written and does not
+     notice when it was changed; whoever has the stick can damage it.
+   - The TPM is on in the firmware of all four boxes (read 2026-12-24).
+     `crates/pipeosd/src/chip.rs` tries it at every start and `pipeos
+     hardware` tells it: asked the same at the next start, it answers the same.
+     Seen on one of the Infineon chips, box-4's, over two restarts
+     (2026.12.9, 2026-12-24).
 6. **Add-ons** (#444), which shape what the core must leave room for:
    - An add-on is one signed, read-only bundle on the data volume, with its
      own data folder. No containers, and no system packages.
@@ -355,8 +370,16 @@ Sam, by answering questions.
      files and 20 MB; 20 runs of a job may wait, and one file a job writes
      is at most 64 MB. Nothing is cleared by itself: an Owner clears a
      job's published results older than a month, a year, or all of them,
-     which is written down too. Nothing limits how much a job writes in
-     all.
+     which is written down too.
+   - What one job keeps on the data volume, over all its runs, is at most
+     2 GB: its folder, and its results that wait or are published. A team's
+     builder, tester and runner and the box's own assistant may keep 20 GB.
+     `pipeosd` adds up the room the files take before a run, every two
+     seconds during it (less often if adding up takes long, so that it is
+     never more than a hundredth of the time) and when it has ended. A job
+     over it is stopped, or not started, and its run has failed. Nothing is
+     deleted: a person makes room, by clearing old results or removing the
+     job.
    - A Reviewer asks for a job in words; an Owner answers yes or no, and
      may open a new job with the request's name in it and no script. Nothing
      a request says is run, so it is not on the list a team is handed
@@ -473,9 +496,9 @@ Sam, by answering questions.
    use is recorded and shown to every Owner. It is 24 plain words (Sam,
    2026-12-23), 264 random bits, from the English list of BIP 39
    (`crates/pipeosd/src/words.txt`, MIT licence); a code made before is four
-   words with numbers and goes on working until a new one is made. An Owner can make a new one,
-   which ends the old; a backup made before that still opens with the code it
-   was made under.
+   words with numbers and goes on working until a new one is made. An Owner
+   can make a new one, which ends the old; a backup made before that still
+   opens with the code it was made under.
 2. **What a power cut may lose** (#520): up to an hour of logs, usage figures
    and job history. Results, approvals and settings go straight to the
    stick, and so does when each job last started, so that a job is not run
@@ -561,7 +584,8 @@ remove it.
 | Release signatures: the image, the version list, add-on bundles (#360) | Two signatures, Ed25519 and ML-DSA-87. Both must verify. The image carries both public keys from the first build. |
 | The link between boxes (#359) | Hybrid key exchange (P-384 with ML-KEM-1024). Each box proves who it is twice, with an Ed25519 key and an ML-DSA-87 key; both must check. A peer that offers classical only is refused. |
 | Browser to dashboard | Hybrid key exchange (X25519 with ML-KEM-768), which current browsers use when the server offers it. The certificate is classical; see the exceptions. |
-| The vault, saved state and backups (#439, #243) | Symmetric encryption with 256-bit keys, in an authenticated mode. A backup that must be encrypted to a public key uses a hybrid scheme. |
+| The data volume (#439) | AES-256 in XTS mode, which NIST approves for storage (SP 800-38E). It is not an authenticated mode. |
+| Backups (#243) | Symmetric encryption with 256-bit keys, in an authenticated mode. A backup that must be encrypted to a public key uses a hybrid scheme. |
 
 - **Strength.** The highest level (ML-KEM-1024, ML-DSA-87) wherever both
   ends are ours; the level browsers use (ML-KEM-768) where a browser is the
@@ -569,13 +593,14 @@ remove it.
 - **What the highest level asks of the vault** (Sam, 2026-12-23: post-quantum
   at NIST's level). NIST's category 5 is as hard as finding an AES-256 key.
   So the data volume's key is 256 random bits, and everything that opens it
-  has to be as strong. The chip closes with AES-256 where it can; one that
-  has only AES-128 is an exception to be listed below, and `pipeos hardware`
-  says which it is. The recovery code of today is not strong enough: four
+  has to be as strong. The chip answers with 256 bits (HMAC-SHA-256) and
+  nothing it sealed is kept, so what it seals with does not matter. The
+  recovery code of today is not strong enough: four
   words of 256, each with a number below 100, are about 58 bits. That holds
   against guessing at a sign-in page, and not against somebody who has the
-  stick and guesses on machines of their own. Before it may open the volume
-  it has to be made longer (#439).
+  stick and guesses on machines of their own. So it is 24 words of 2048 now,
+  264 bits (Sam, the same day). A code of the old kind is never let near the
+  volume.
 - **Key exchange between boxes** is P-384 with ML-KEM-1024. Checked
   2026-12-11: the TLS library (rustls) supports that group with aws-lc from
   version 0.23.49. It is not in the library's default list, so the
@@ -632,12 +657,10 @@ box" page (#397).
 | Sign-in keys for ssh | No post-quantum signatures in common use | Future impersonation only; ssh's key exchange is already hybrid | OpenSSH ships them |
 | Outside services: the assistant's provider, GitHub | Their servers choose | Whatever they do not protect | They change |
 
-**The TPM is not an exception.** Checked 2026-12-11 against the TPM 2.0
-reference implementation (`Object_spt.c` in `microsoft/ms-tpm-20-ref`): the
-private part of a sealed object is encrypted with a symmetric key, and
-protected by an HMAC key, both derived inside the chip from the parent key's
-secret seed. The parent's RSA or elliptic-curve key takes no part, so
-breaking that key does not open a sealed vault key. Two limits on that
-statement: it is read from the reference code, not from the specification's
-text or from Intel's firmware TPM itself; and the sealing code must not rely
-on a session whose secrecy rests on the TPM's public key (#439).
+**The TPM is not an exception.** What opens the volume is HMAC-SHA-256 under
+a key the chip makes from its own secret seed (section 8, item 5). No RSA or
+elliptic-curve key takes part, and nothing on the stick holds the secret in
+any form. What rests on the chip is that it keeps its seed. The tools are asked
+over no encrypted session: what goes between the processor and the chip can
+be read by somebody with probes on the running machine, who has the machine
+and its stick.

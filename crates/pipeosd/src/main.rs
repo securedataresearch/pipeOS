@@ -31,6 +31,7 @@ mod state;
 mod team;
 mod tools;
 mod updating;
+mod volume;
 mod watchdog;
 mod when;
 mod working;
@@ -220,7 +221,30 @@ fn seconds(name: &str, text: &str) -> Result<Duration, String> {
     }
 }
 
+/// `pipeosd open-volume DEVICE DISK`, run by `pipeos-data` before anything
+/// else: prints what to mount, or `memory` when nothing there may be used.
+fn open_volume(device: &str, disk: &str) -> ExitCode {
+    let run_dir = Path::new("/run/pipeos");
+    let chip = chip::Chip::at(Path::new("/dev"), run_dir);
+    match volume::meet(Path::new(device), Path::new(disk), &chip, run_dir) {
+        Ok(mount) => {
+            println!("{}", mount.unwrap_or_else(|| "memory".into()).display());
+            ExitCode::SUCCESS
+        }
+        Err(why) => {
+            eprintln!("pipeosd: data volume: {why}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
 fn main() -> ExitCode {
+    let given: Vec<String> = std::env::args().skip(1).collect();
+    if let [verb, device, disk] = &given[..]
+        && verb == "open-volume"
+    {
+        return open_volume(device, disk);
+    }
     let settings = match parse_args(std::env::args().skip(1)) {
         Ok(Some(settings)) => settings,
         Ok(None) => {
@@ -274,15 +298,13 @@ fn serve(settings: Settings) -> io::Result<()> {
         missing => eprintln!("pipeosd: {missing} of the ports for jobs' sites are taken by another program"),
     }
     {
-        // it takes a second or two, and nothing waits for it yet
-        let run_dir = settings
-            .socket
-            .parent()
-            .unwrap_or(Path::new("/run/pipeos"))
-            .to_path_buf();
-        let chip = chip::Chip::at(&settings.dev_root, &run_dir);
+        // it takes a second or two, and nothing waits for it
+        let chip = the_chip(&settings);
         let data = settings.data_volume.clone();
         thread::spawn(move || chip::look(&chip, &data));
+    }
+    if let Some(state) = volume::state(run_dir(&settings)).filter(|state| state.is_shut()) {
+        thread::spawn(move || screen::keep_saying_shut(state));
     }
     if let Some(watchdog) = &settings.watchdog {
         watchdog::hold_off(watchdog.clone(), settings.socket.clone());
@@ -393,6 +415,7 @@ fn only_the_pages_ask(request: &Request) -> bool {
             | Request::SignIn { .. }
             | Request::Recover { .. }
             | Request::NewRecoveryCode {}
+            | Request::OpenVolume { .. }
             | Request::RecoveryCodeKept {}
             | Request::AddAccount { .. }
             | Request::SetRole { .. }
@@ -452,6 +475,28 @@ fn answer(stream: &UnixStream, settings: &Settings) {
 
 fn refuse(stream: &UnixStream, reason: &str) {
     let _ = door::write_frame(stream, &Response::Refused { reason: reason.into() });
+}
+
+/// The directory `pipeosd` keeps its own short-lived things in.
+fn run_dir(settings: &Settings) -> &Path {
+    settings.socket.parent().unwrap_or(Path::new("/run/pipeos"))
+}
+
+fn the_chip(settings: &Settings) -> chip::Chip {
+    chip::Chip::at(&settings.dev_root, run_dir(settings))
+}
+
+/// Does `keep`, which makes a recovery code this box's, once that code opens
+/// the encrypted data volume; where there is none, just does it.
+fn with_code_for_volume<T>(
+    settings: &Settings,
+    code: &str,
+    keep: impl FnOnce() -> Result<T, String>,
+) -> Result<T, String> {
+    match volume::Volume::running(the_chip(settings), run_dir(settings)) {
+        Some(volume) => volume.change_code(code, keep),
+        None => keep(),
+    }
 }
 
 fn make_stick(id: &str, settings: &Settings) -> Result<(), String> {
@@ -567,7 +612,13 @@ fn bring_back(drive: &str, code: &str, settings: &Settings) -> Result<String, St
         data: &settings.data_volume,
     };
     // typed off paper: as the box wrote it when it made the key
-    let head = backup::bring_back(&mut drive, places, &accounts::as_made(code)?)?;
+    let code = accounts::as_made(code)?;
+    let head = backup::bring_back(&mut drive, places, &code)?;
+    // one from before codes were long is not let near the volume: the first
+    // page asks for a new one
+    if accounts::is_strong(&code) {
+        with_code_for_volume(settings, &code, || Ok(()))?;
+    }
     eprintln!(
         "pipeosd: brought back the box {} from its backup of {}",
         head.name, head.at
@@ -699,6 +750,7 @@ fn places(settings: &Settings) -> health::Places {
         mounts: settings.mounts.clone(),
         state_dir: settings.state_dir.clone(),
         wrong_slot: WRONG_SLOT.get().cloned(),
+        volume: volume::state(run_dir(settings)),
     }
 }
 

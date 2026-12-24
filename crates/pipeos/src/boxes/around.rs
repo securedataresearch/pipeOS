@@ -19,6 +19,7 @@ use crate::announce::{self, Address, GROUP};
 const WHO: &[u8] = b"pipeos 1 who";
 const WAITS: &[u8] = b"pipeos 1 waits";
 const WAITS_NAMED: &[u8] = b"pipeos 1 waits, pipeos.local";
+const SHUT: &[u8] = b"pipeos 1 shut";
 const HERE: &[u8] = b"pipeos 1 here";
 
 /// How long an answer is good for: three times it was asked.
@@ -32,6 +33,12 @@ const MOST: usize = 64;
 pub enum Word {
     /// Nobody has claimed it, and it waits to be accepted.
     Waits { has_name: bool },
+    /// It is without its data volume (#439), and no new box: there is
+    /// nothing to accept. The other boxes' pages do not show it either.
+    /// Anybody on the network can say this, and a page that led from here to
+    /// a place that asks for the recovery code would hand it to them. Where
+    /// to go is on the box's own screen.
+    Shut,
     /// It has an Owner, or is in a cluster.
     Here,
 }
@@ -41,6 +48,7 @@ impl Word {
         match self {
             Word::Waits { has_name: false } => WAITS,
             Word::Waits { has_name: true } => WAITS_NAMED,
+            Word::Shut => SHUT,
             Word::Here => HERE,
         }
     }
@@ -49,6 +57,7 @@ impl Word {
         let words = [
             Word::Waits { has_name: false },
             Word::Waits { has_name: true },
+            Word::Shut,
             Word::Here,
         ];
         words.into_iter().find(|word| word.said() == packet)

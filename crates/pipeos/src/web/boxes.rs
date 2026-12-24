@@ -28,7 +28,13 @@ impl Web {
             let members = self.boxes.members();
             now += &as_a_whole(&members, self.boxes.has_listened());
             let rows: String = members.iter().map(member).collect();
-            now += &group("Boxes", &rows, "Each keeps its own people, jobs and files.");
+            let hint = if members.iter().all(|one| one.up) {
+                "Each keeps its own people, jobs and files."
+            } else {
+                "If a box that does not answer has its stick in another machine now, that machine is locked until it is \
+                 given the box’s recovery code. Plug a screen into it: it says where to type the code."
+            };
+            now += &group("Boxes", &rows, hint);
             // jobs are an Owner's to see: an Owner on the box they are of,
             // as it last said
             if self.boxes.has_listened() {

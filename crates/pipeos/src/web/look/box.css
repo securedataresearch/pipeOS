@@ -102,6 +102,7 @@ dialog > * + * { margin-top: .85rem; } dialog h2 { font-size: 1.3rem; }
 .big { width: 5rem; height: 5rem; stroke-width: 1.1; color: var(--bright); }
 .code { font-size: 1.1rem; font-weight: 700; line-height: 1.8; padding: 1.1rem 1.1rem 1.1rem 3rem; columns: 2; list-style: decimal; }
 .code li { break-inside: avoid; }
+.steps { list-style: decimal; padding-left: 1.6rem; line-height: 1.8; }
 .go { display: grid; justify-items: center; }
 
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
