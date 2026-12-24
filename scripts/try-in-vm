@@ -59,6 +59,9 @@
 #                       NAME of the network this runs in, where
 #                       scripts/try-cluster puts several machines
 #   --watchdog          a watchdog, which restarts the machine (default: none)
+#   --chip DIR          a security chip (TPM 2.0), which keeps what it knows
+#                       in the folder DIR: the same folder again is the same
+#                       machine's chip (default: none)
 #   --clock TIME        what the machine's own clock says when it is started,
 #                       such as 2020-01-01T00:00:00 (default: the time)
 #   --answer REGEX TEXT when a line matching REGEX is in LOG, type TEXT and
@@ -95,7 +98,7 @@
 # and with this machine's otherwise.
 set -eu
 PATH=$PATH:/usr/sbin:/sbin
-slot=a id='' decoy='' stick='' on='' tools='' run='' append='' until='' restart=no rate='' deadline=300 memory=2048 net=none cable='' heard='' answers='' clock=utc watchdog=no
+slot=a id='' decoy='' stick='' on='' tools='' run='' append='' until='' restart=no rate='' deadline=300 memory=2048 net=none cable='' heard='' answers='' clock=utc watchdog=no chip=''
 image='' log=''
 while [ $# -gt 0 ]; do
     case "$1" in
@@ -115,6 +118,7 @@ while [ $# -gt 0 ]; do
         --tap) net=tap,ifname=$2,script=no,downscript=no,model=e1000e,mac=$3,id=port; shift 3 ;;
         --net) net=user,restrict=on,model=e1000e,id=port; shift ;;
         --watchdog) watchdog=yes; shift ;;
+        --chip) chip=$2; shift 2 ;;
         --clock) clock=$2; shift 2 ;;
         --answer) answers="$answers$2	$3
 "; shift 3 ;;
@@ -144,12 +148,13 @@ else until='OpenRC .* is starting up'; fi
 command -v qemu-system-x86_64 >/dev/null || no "qemu-system-x86_64 is not installed"
 
 t=$(mktemp -d)
-qemu=''
+qemu='' chip_pid=''
 accel=''
 began=$(date +%s)
 # shellcheck disable=SC2317  # run by the trap
 finish() {
     if [ -n "$qemu" ]; then kill "$qemu" 2>/dev/null || true; wait "$qemu" 2>/dev/null || true; fi
+    if [ -n "$chip_pid" ]; then kill "$chip_pid" 2>/dev/null || true; wait "$chip_pid" 2>/dev/null || true; fi
     if [ -n "$accel" ]; then
         if [ "$accel" = tcg ] || grep -qi 'falling back' "$t/qemu.err" 2>/dev/null; then how=emulated; else how=kvm; fi
         echo "try-in-vm: $how, $(( $(date +%s) - began )) seconds" >&2
@@ -248,6 +253,22 @@ set -- -accel "$accel"
 set -- "$@" -cpu max
 set -- "$@" -m "$memory" -display none -nic "$net" -rtc "base=$clock" -chardev "file,id=serial,path=$log,input-path=$t/typed" -serial chardev:serial -device qemu-xhci,id=usb -device usb-kbd,bus=usb.0
 [ -z "$heard" ] || set -- "$@" -object "filter-dump,id=heard,netdev=port,file=$heard"
+if [ -n "$chip" ]; then
+    # the chip is a program of its own (swtpm, locked in image/tools.lock)
+    from=$tools
+    [ -n "$from" ] || from=$t/tools
+    [ -x "$from/usr/bin/swtpm" ] || no "--chip needs the locked tools: there is no swtpm in $from"
+    mkdir -p "$chip"
+    "$from/lib/ld-musl-x86_64.so.1" --library-path "$from/lib:$from/usr/lib:$from/usr/lib/swtpm" "$from/usr/bin/swtpm" \
+        socket --tpm2 --tpmstate "dir=$chip" --ctrl "type=unixio,path=$t/chip" >"$t/chip.log" 2>&1 &
+    chip_pid=$!
+    i=0
+    until [ -S "$t/chip" ]; do
+        i=$((i + 1)); [ "$i" -lt 100 ] || no "the security chip did not start: $(cat "$t/chip.log")"
+        sleep 0.05
+    done
+    set -- "$@" -chardev "socket,id=chip,path=$t/chip" -tpmdev emulator,id=tpm,chardev=chip -device tpm-crb,tpmdev=tpm
+fi
 [ "$watchdog" = no ] || set -- "$@" -device i6300esb -action watchdog=reset
 if [ -n "$stick" ]; then
     set -- "$@" -drive "if=pflash,format=raw,readonly=on,file=$ovmf/OVMF_CODE.fd" \

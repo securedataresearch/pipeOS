@@ -30,6 +30,9 @@ impl Daemon {
             .arg(&socket)
             .arg("--sys-root")
             .arg(dir.join("sys"))
+            // not this machine's own security chip
+            .arg("--dev-root")
+            .arg(dir.join("dev"))
             .stderr(Stdio::null())
             .spawn()
             .unwrap();
@@ -76,13 +79,20 @@ fn refused(answer: &str) -> bool {
 #[test]
 fn the_allowed_user_is_answered() {
     let daemon = Daemon::start("allowed", me());
+    let facts = door::ask(&daemon.socket, &Request::HardwareFacts {}).unwrap();
+    // the chip is looked at beside this, and may not be told of yet
+    let Response::HardwareFacts {
+        model,
+        serial,
+        firmware,
+        ..
+    } = facts
+    else {
+        panic!("{facts:?}");
+    };
     assert_eq!(
-        door::ask(&daemon.socket, &Request::HardwareFacts {}).unwrap(),
-        Response::HardwareFacts {
-            model: Some("ThinkCentre M920q".into()),
-            serial: Some("MJ0TEST1".into()),
-            firmware: Some("M1UKT77A".into()),
-        }
+        [model.as_deref(), serial.as_deref(), firmware.as_deref()],
+        [Some("ThinkCentre M920q"), Some("MJ0TEST1"), Some("M1UKT77A")]
     );
     assert_eq!(
         door::ask(&daemon.socket, &Request::Version {}).unwrap(),

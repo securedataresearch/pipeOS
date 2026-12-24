@@ -313,8 +313,11 @@ Sam, by answering questions.
    - **There is no second way of sealing.** On a box whose TPM is off or
      missing, setup stops and shows how to turn it on in the firmware
      settings. (This replaces the fallback proposed earlier the same day.)
-   - Not verified: that the TPM is on in the four boxes, and that sealing
-     works from a stick-started system. Both are on the M920q list in
+   - The TPM is on in the firmware of all four boxes (read 2026-12-24).
+     That it seals and opens across a restart is tried at every start, by
+     `crates/pipeosd/src/chip.rs`, and told by `pipeos hardware`: a value it
+     closed at one start is opened at the next. Shown in a virtual machine
+     (`scripts/check-start`); what the four boxes say goes in
      `docs/boot-and-update.md`, section 10.
 6. **Add-ons** (#444), which shape what the core must leave room for:
    - An add-on is one signed, read-only bundle on the data volume, with its
@@ -532,6 +535,16 @@ remove it.
 - **Strength.** The highest level (ML-KEM-1024, ML-DSA-87) wherever both
   ends are ours; the level browsers use (ML-KEM-768) where a browser is the
   other end.
+- **What the highest level asks of the vault** (Sam, 2026-12-23: post-quantum
+  at NIST's level). NIST's category 5 is as hard as finding an AES-256 key.
+  So the data volume's key is 256 random bits, and everything that opens it
+  has to be as strong. The chip closes with AES-256 where it can; one that
+  has only AES-128 is an exception to be listed below, and `pipeos hardware`
+  says which it is. The recovery code of today is not strong enough: four
+  words of 256, each with a number below 100, are about 58 bits. That holds
+  against guessing at a sign-in page, and not against somebody who has the
+  stick and guesses on machines of their own. Before it may open the volume
+  it has to be made longer (#439).
 - **Key exchange between boxes** is P-384 with ML-KEM-1024. Checked
   2026-12-11: the TLS library (rustls) supports that group with aws-lc from
   version 0.23.49. It is not in the library's default list, so the

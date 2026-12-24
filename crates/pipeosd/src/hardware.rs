@@ -25,6 +25,7 @@ pub fn facts(sys_root: &Path) -> Response {
         model: name.or_else(|| fact(&dmi.join("product_name"))),
         serial: fact(&dmi.join("product_serial")),
         firmware: fact(&dmi.join("bios_version")),
+        chip: crate::chip::found(),
     }
 }
 
@@ -84,6 +85,7 @@ mod tests {
                 model: Some("ThinkCentre M920q".into()),
                 serial: Some("MJ0ABCDE".into()),
                 firmware: Some("M1UKT77A".into()),
+                chip: None,
             }
         );
         fs::remove_dir_all(root).unwrap();
@@ -97,7 +99,8 @@ mod tests {
             Response::HardwareFacts {
                 model: None,
                 serial: None,
-                firmware: None
+                firmware: None,
+                chip: None,
             }
         );
         fs::remove_dir_all(root).unwrap();
