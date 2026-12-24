@@ -29,11 +29,16 @@ use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt, chown};
 use std::path::{Component, Path, PathBuf};
 use std::sync::Mutex;
+use std::time::Duration;
 
 use crypto::password::{hex, unhex};
 use crypto::same_bytes;
 use crypto::sealed::{self, Key, LONGER, Pieces};
+use door::When;
 use serde::{Deserialize, Serialize};
+
+use crate::state::{self, State};
+use crate::when;
 
 const MB: u64 = 1024 * 1024;
 
@@ -164,6 +169,65 @@ pub fn note(data: &Path, at: u64, done: &Result<(), String>) {
 /// How the last backup went, if there was one.
 pub fn last(data: &Path) -> Option<Last> {
     serde_json::from_str(&fs::read_to_string(data.join("backup-last")).ok()?).ok()
+}
+
+// ---- when the next is due
+
+/// The time of day an Owner chose, as a job's schedule has it, on all days.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Chosen {
+    /// Each day at this time.
+    pub when: When,
+    /// When that was chosen: a time that was before it is not caught up with.
+    since: u64,
+}
+
+/// The time an Owner chose, if one did.
+pub fn chosen(state: &State) -> Option<Chosen> {
+    let read = state
+        .read(&state::BACKUP_TIME)
+        .map_err(|e| e.to_string())
+        .and_then(|content| {
+            content
+                .map(serde_json::from_value)
+                .transpose()
+                .map_err(|e| e.to_string())
+        });
+    read.unwrap_or_else(|why| {
+        eprintln!("pipeosd: the time of the backup cannot be read: {why}");
+        None
+    })
+}
+
+/// Has the box back itself up each day at this time.
+pub fn choose(state: &State, hour: u8, minute: u8, zone: &str, now: u64) -> Result<(), String> {
+    let when = When {
+        days: (0..7).collect(),
+        hour,
+        minute,
+        zone: zone.into(),
+    };
+    when::check(&when, Path::new(when::ZONES))?;
+    let content = serde_json::to_value(Chosen { when, since: now }).map_err(|e| e.to_string())?;
+    state.write(&state::BACKUP_TIME, content).map_err(|e| e.to_string())
+}
+
+/// Whether the box is to back itself up now. One that failed is tried again
+/// after a twenty-fourth of `every`, which is an hour. One that worked is
+/// followed by the next `every` later, which is a day; or, with a time
+/// chosen, at the next such time, and if the box was off then, once when it
+/// is on again.
+pub fn is_due(last: &Last, chosen: Option<&Chosen>, every: Duration, now: u64) -> bool {
+    let after = |wait: Duration| now >= last.at.saturating_add(wait.as_secs());
+    if last.problem.is_some() {
+        return after(every / 24);
+    }
+    let at_time = chosen.and_then(|chosen| {
+        let zone = when::Zone::named(&chosen.when.zone, Path::new(when::ZONES)).ok()?;
+        let should = when::around(&chosen.when, &zone, now).0;
+        Some(should.is_some_and(|should| should >= chosen.since && should > last.at))
+    });
+    at_time.unwrap_or_else(|| after(every))
 }
 
 // ---- the drive
@@ -594,6 +658,36 @@ mod tests {
 
     fn places(dir: &Path) -> (PathBuf, PathBuf) {
         (dir.join("state"), dir.to_path_buf())
+    }
+
+    #[test]
+    fn a_chosen_time_gives_one_backup_a_day_when_the_clocks_change() {
+        let day = Duration::from_secs(86_400);
+        // 01:30 in London is skipped on 2027-03-28 and comes twice on 2027-10-31
+        let chosen = Chosen {
+            when: When {
+                days: (0..7).collect(),
+                hour: 1,
+                minute: 30,
+                zone: "Europe/London".into(),
+            },
+            since: 0,
+        };
+        // from noon two days before each, for four days, looking every minute
+        for from in [1_806_062_400, 1_824_811_200] {
+            let mut last = Last {
+                at: from,
+                problem: None,
+                good: Some(from),
+            };
+            let mut made = 0;
+            for now in (from..from + 4 * 86_400).step_by(60) {
+                if is_due(&last, Some(&chosen), day, now) {
+                    (last.at, made) = (now, made + 1);
+                }
+            }
+            assert_eq!(made, 4, "{from}");
+        }
     }
 
     #[test]

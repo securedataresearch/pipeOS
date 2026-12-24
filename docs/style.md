@@ -59,6 +59,7 @@ first.
 | Dialog | a question, what happens, two buttons | The safe answer is first and the action second |
 | Dots | where one is in setup | With "Step 2 of 6" in words in the header bar |
 | Steps | a numbered list of what to do | On a help page, which is one screen: at most 160 words |
+| Handout | a role's tasks on a page of their own, for paper | No sidebar and no buttons; black on white in light and dark; a task is not split over two sheets where it fits on one |
 | What to do | a link under a warning or an error, to its help page | Every warning has one (`crates/pipeos/src/web/help.rs`) |
 
 Every part that can be pressed has these states: at rest, under the pointer,

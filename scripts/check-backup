@@ -96,6 +96,30 @@ until_page / 'This box is working' && c=well || c=still
 [ "$a$b$c" = againsaidwell ] && r=ok || { r=no; echo "$a $b $c"; cat "$t/daemon.log"; }
 row "left plugged in, the drive gets a new backup when a day has passed; pulled out, the first page says Backup failed and why, until it is back" "$r"
 
+# ---- at the time an Owner chooses. The one that is chosen is twelve hours
+# from now, so that it does not come while the row runs
+hour=$(date -u +%H); hour=$(printf '%02d' $(((${hour#0} + 12) % 24)))
+a=$(get sam /backup); grep -q '<form data-zone [^>]*action="/backup/time"' "$t/page" || a=nozone
+b=$(post sam /backup/time -d "time=$hour:00" -d zone=Europe/Nowhere); grep -q 'does not know the time zone' "$t/page" || b=taken
+c=$(post sam /backup/time -d "time=$hour:00" -d zone=Europe/London)
+d=$(get sam /backup)
+grep -q "value=\"$hour:00\"" "$t/page" && grep -q 'value="Europe/London"' "$t/page" && ! grep -q 'data-zone' "$t/page" || d=notshown
+# one that had begun is let finish; then a day of two seconds passes twice over
+sleep 1; before=$(good); sleep 5
+[ "$(good)" = "$before" ] && e=waits || e=early
+# as if the box was off for three days: the time was chosen, and the last
+# backup made, before it went off
+gone
+past=$(($(date +%s) - 3 * 86400))
+sed -i "s/\"since\":[0-9]*/\"since\":$past/" "$t/data/state/backup-time"
+echo "{\"at\":$past,\"problem\":null,\"good\":$past}" > "$t/data/backup-last"
+a_box
+i=0; until [ "$(good)" -gt "$past" ]; do i=$((i + 1)); [ "$i" -lt 100 ] || break; sleep 0.2; done
+before=$(good); sleep 5
+[ "$before" -gt "$past" ] && [ "$(good)" = "$before" ] && f=once || f=not
+[ "$a$b$c$d$e$f" = 200200303200waitsonce ] && r=ok || { r=no; echo "$a $b $c $d $e $f"; cat "$t/daemon.log"; }
+row "an Owner chooses the time of day and time zone for the backup; it then waits for that time, and one missed while the box was off is made once when it is on" "$r"
+
 # ---- another machine, with nothing on it but the drive
 gone
 every=''
@@ -118,9 +142,10 @@ f=$(post ben /sign-in -d 'name=Ben&password=four+ordinary+words')
 g=$(get ben '/files/one?name=May%20hours.csv'); cmp -s "$t/page" "$t/May hours.csv" || g=changed
 h=$(get sam2 /); grep -q '<p class="name">desk<' "$t/page" || h=unnamed
 [ "$(cat "$t/data/vault/key-GH_TOKEN")" = typed-in-once ] || h=nokey
+[ -e "$t/data/state/backup-time" ] || h=notime
 i=$(post sam2 /backup/now -d drive=sdc-7)
 [ "$a$b$c$d$e$f$g$h$i" = 200200200200303303200200303 ] && r=ok || { r=no; echo "$a $b $c $d $e $f $g $h $i"; cat "$t/daemon.log"; }
-row "a new box is brought back from the drive with the recovery code, with the same name, people, files and keys; another code changes nothing" "$r"
+row "a new box is brought back from the drive with the recovery code, with the same name, people, files, keys and time of backup; another code changes nothing" "$r"
 
 # ---- a version that was withdrawn stays withdrawn (#456): the old box had
 # list 5 when its backup was made, and this one has seen list 9
@@ -128,5 +153,5 @@ grep -q '"number":5,' "$t/was/state/version-list" && a_list 9 | cmp -s - "$t/dat
     && r=ok || { r=no; cat "$t/data/state/version-list"; }
 row "restoring a backup does not lower the highest version-list number the box has accepted" "$r"
 
-echo "$n/4 rows run"
+echo "$n/5 rows run"
 exit "$fail"

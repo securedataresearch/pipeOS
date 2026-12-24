@@ -82,17 +82,29 @@ build() {
         git fetch -q origin
     fi
     # written before and never sent, as when GitHub refused the push: it is
-    # sent as it is, and not written a second time
+    # sent as it is, and not written a second time. If GitHub refuses it
+    # again after a person sent it back, it is what is in it: it is written on
+    # from there, below
+    unsent=''
     if git rev-parse -q --verify "refs/heads/$branch" >/dev/null && ! git rev-parse -q --verify "origin/$branch" >/dev/null \
         && [ -n "$(git rev-list "origin/$base..$branch" 2>/dev/null)" ]; then
         git checkout -q -f "$branch" && git clean -qfd || return
-        said="It was written before, and is sent now."
-        offer
-        return
+        if [ -z "$why" ] || git push -q -f origin "$branch" 2>/dev/null; then
+            said="It was written before, and is sent now."
+            offer
+            return
+        fi
+        unsent=yes
     fi
     from=origin/$base
     if [ -n "$why" ] && git rev-parse -q --verify "origin/$branch" >/dev/null; then from=origin/$branch; fi
-    git checkout -q -f -B "$branch" "$from" && git clean -qfd || return
+    if [ -n "$unsent" ]; then
+        # as changes that are not committed yet: what GitHub refused may be
+        # in any commit, and has to be gone from all of them
+        git reset -q --soft "$(git merge-base "origin/$base" HEAD)" || return
+    else
+        git checkout -q -f -B "$branch" "$from" && git clean -qfd || return
+    fi
     before=$(git rev-parse HEAD)
     prompt="You are the builder in a small team that writes software. The repository $repository is checked out in this folder, on a branch of its own. Do this piece of work, and nothing beyond it:
 
@@ -102,7 +114,7 @@ $piece"
     if [ -n "$why" ]; then
         prompt="$prompt
 
-You offered this once, and the tester sent it back, saying:
+You wrote this once, and the tester or a person sent it back, saying:
 
 $why"
     fi
@@ -143,6 +155,9 @@ pass() {
     next=$(printf '%s\n' "$open" | sed -n 's/ sent-back$//p' | head -n 1)
     [ -n "$next" ] || next=$(printf '%s\n' "$open" | sed -n 's/ new$//p' | head -n 1)
     [ -n "$next" ] || return 0
+    # a piece can take most of the hour a run has, and one that is cut off is
+    # lost: later than a quarter of an hour into it, a new run begins it
+    [ "$(($(date +%s) + 2100))" -lt "$ends" ] || exit 0
     detail=$(thread "$next") || return 0
     build "$next" "$detail" "$(state_of "$detail")"
     cd "$HOME" || exit 1

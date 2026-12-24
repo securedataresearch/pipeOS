@@ -149,6 +149,12 @@ pub fn alone(title: &str, step: Option<(usize, usize)>, body: &str) -> String {
     )
 }
 
+/// A page to be printed: nothing beside it, black on white, and each
+/// `section` on one sheet where it fits.
+pub fn paper(title: &str, body: &str) -> String {
+    whole(title, &format!(r#"<main class="paper">{body}</main>"#))
+}
+
 /// The pages in the sidebar: address, name and icon.
 const PAGES: &[(&str, &str, &str)] = &[
     ("/", "Home", "home"),

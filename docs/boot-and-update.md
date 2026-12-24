@@ -449,7 +449,8 @@ Stated plainly, because the decision was made knowing some of it and not all:
   holds two backups in two halves and a new one is written over the older,
   so one that fails half-way leaves the last good one alone
   (`crates/pipeosd/src/backup.rs`).
-  - In it: the box's name, accounts, certificates and membership, and of
+  - In it: the box's name, accounts, certificates, membership and the time
+    chosen for the backup, and of
     the data volume the jobs, what they left, the office's files, the bin
     and the keys an Owner typed in for jobs. Not in it: the rest of the
     saved state, which is this machine's own, such as the newest version
@@ -467,8 +468,12 @@ Stated plainly, because the decision was made knowing some of it and not all:
     itself a day after the last. It knows its drive by its own mark on it,
     whichever socket it is in. A backup that is due with that drive not
     plugged in has failed; one that failed is tried again every hour, and
-    until one works the first page's verdict is "Backup failed". The time
-    of day is the time of the first press; nobody chooses it yet.
+    until one works the first page's verdict is "Backup failed".
+  - An Owner can choose a time of day and its time zone, as for a job's
+    schedule. A backup is then due at that time each day, once whatever the
+    clocks do in spring and autumn, and one missed while the box was off is
+    made once when it is on. Until then it is a day after the last. The
+    choice is in the backup: a box brought back keeps it.
   - Not yet: the office's server and a second disk as places, a drive the
     box can start from, and a restore tried on a stick made by the
     installer. The page waits while a backup is made by hand, which for

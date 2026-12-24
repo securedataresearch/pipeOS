@@ -200,7 +200,19 @@ fn carried_out(request: &Request, settings: &Settings) -> Result<Response, Strin
             drives: updating::own_stick(settings)
                 .and_then(|own| installer::sticks(&own, &settings.mounts))
                 .unwrap_or_default(),
+            time: backup::chosen(&state::State::at(&settings.state_dir)).map(|chosen| chosen.when),
         },
+        Request::SetBackupTime { hour, minute, zone } => {
+            mounted()?;
+            backup::choose(
+                &state::State::at(&settings.state_dir),
+                *hour,
+                *minute,
+                zone,
+                clock::now(),
+            )?;
+            Response::BackupTimeSet {}
+        }
         Request::BackUp { drive } => {
             // written down also when it failed
             let done = back_up(drive, settings);
