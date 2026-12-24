@@ -133,6 +133,23 @@ pub struct AccountCopy {
     pub password: Secret,
 }
 
+/// A box that was taken out of the cluster, and what it was given
+/// (`docs/cluster.md` section 8).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TakenOut {
+    /// Its id.
+    pub id: String,
+    /// What it went by.
+    pub name: String,
+    /// When it was taken out, in seconds since 1970.
+    pub at: u64,
+    /// The names of the accounts that were copied to it.
+    pub accounts: Vec<String>,
+    /// The names of the keys it was given.
+    pub keys: Vec<String>,
+}
+
 /// When a job runs: at one time, on some days of the week.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -653,6 +670,31 @@ pub enum Request {
         name: String,
         /// The key.
         value: Option<Secret>,
+    },
+    /// What this box gave the box `to`, after adding these: names alone,
+    /// never a password or a key.
+    Given {
+        /// The id of the box they were given to.
+        to: String,
+        /// The names of accounts to add. Empty only asks.
+        accounts: Vec<String>,
+        /// The names of keys to add: of [`KEYS`], or
+        /// [`PIPE_CLUSTER_SHARED_AS`].
+        keys: Vec<String>,
+    },
+    /// An Owner took a box out of the cluster: list what it was given.
+    NoteTakenOut {
+        /// Which.
+        id: String,
+        /// What it went by.
+        name: String,
+    },
+    /// The boxes that were taken out and that no Owner is done with.
+    TakenOut {},
+    /// An Owner is done with one of them.
+    TakenOutDone {
+        /// Which.
+        id: String,
     },
     /// Whether the box has a program it fetches for itself, and which
     /// version.
@@ -1268,6 +1310,19 @@ pub enum Response {
         seen: std::collections::BTreeMap<String, u64>,
         /// The jobs kept now, for the same.
         jobs: std::collections::BTreeMap<String, HeardJobs>,
+    },
+    /// The answer to [`Request::Given`].
+    Given {
+        /// The names of the accounts.
+        accounts: Vec<String>,
+        /// The names of the keys.
+        keys: Vec<String>,
+    },
+    /// The answer to [`Request::TakenOut`], [`Request::NoteTakenOut`] and
+    /// [`Request::TakenOutDone`].
+    TakenOut {
+        /// Them, the one taken out first first.
+        boxes: Vec<TakenOut>,
     },
     /// The answer to [`Request::CopyOfAccount`].
     AccountCopy {

@@ -357,7 +357,7 @@ def team(boxes, keys_file):
     wait_for("each box has a role", 60, lambda: "Runs the app" in first.page("/cluster"))
     say("and a team")
     # an account is on the box it was made on until its Owner copies it
-    wrong = alert(first.page("/users/copy", name="Sam"))
+    wrong = alert(first.page("/users/copy", name="Sam", every="on"))
     say("the Owner's account is on every box" if not wrong else f"the Owner's account: {wrong}")
     for box in boxes[1:]:
         wait_for(f"the Owner's account on box {box.number}", 120, lambda box=box: (

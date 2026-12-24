@@ -538,6 +538,16 @@ impl Accounts {
         })
     }
 
+    /// The names of the accounts that were copied from here to the box `to`.
+    pub fn copied_to(&self, to: &str) -> Result<Vec<String>, String> {
+        let saved = self.read()?;
+        let there = saved
+            .accounts
+            .iter()
+            .filter(|kept| kept.copied_to.iter().any(|id| id == to));
+        Ok(there.map(|kept| kept.name.clone()).collect())
+    }
+
     pub fn remove(&self, name: &str) -> Result<(), String> {
         self.change(|saved| {
             let name = saved.find(name)?.name.clone();

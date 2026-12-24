@@ -8,9 +8,9 @@ use std::time::Duration;
 use door::{Request, Response};
 
 use crate::{
-    Settings, accounts, back_up, backup, bring_back, certificates, clock, close_directories, fetched, hardware, health,
-    installer, job_requests, jobs, keep_backup_key, make_stick, membership, name, offers, places, remote, resident,
-    restart, results, screen, state, team, the_clock, the_offer, tools, updating, write_out,
+    Settings, accounts, back_up, backup, bring_back, certificates, clock, close_directories, fetched, given, hardware,
+    health, installer, job_requests, jobs, keep_backup_key, make_stick, membership, name, offers, places, remote,
+    resident, restart, results, screen, state, team, the_clock, the_offer, tools, updating, write_out,
 };
 
 /// The whole of what `pipeosd` can do. One arm per request on the list.
@@ -283,6 +283,10 @@ fn carried_out(request: &Request, settings: &Settings) -> Result<Response, Strin
             mounted().inspect_err(|why| screen::say(Some(why)))?;
             membership::answer(request, state::State::at(&settings.state_dir))?
         }
+        Request::Given { .. } | Request::NoteTakenOut { .. } | Request::TakenOut {} | Request::TakenOutDone { .. } => {
+            mounted()?;
+            given::answer(request, &state::State::at(&settings.state_dir))?
+        }
         Request::ShowDigits { digits } => {
             let digits = digits % 1_000_000;
             eprintln!(
@@ -421,6 +425,9 @@ fn about_accounts(request: &Request, settings: &Settings) -> Result<Response, St
         Request::CopyOfAccount { name, to } => {
             let _one = for_a_member(to)?;
             let account = accounts.copy_of(name)?;
+            // written down before it leaves: it may be there from now on
+            let state = state::State::at(&settings.state_dir);
+            given::add(&state, to, std::slice::from_ref(&account.name), &[])?;
             return Ok(Response::AccountCopy { account });
         }
         Request::TakeAccount { from, account } => {

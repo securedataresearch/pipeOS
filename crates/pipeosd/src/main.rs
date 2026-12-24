@@ -13,6 +13,7 @@ mod chip;
 mod clock;
 mod egress;
 mod fetched;
+mod given;
 mod hardware;
 mod health;
 mod installer;
@@ -383,6 +384,10 @@ fn only_the_pages_ask(request: &Request) -> bool {
             | Request::Seen { .. }
             | Request::Join { .. }
             | Request::TakeKey { .. }
+            | Request::Given { .. }
+            | Request::NoteTakenOut { .. }
+            | Request::TakenOut {}
+            | Request::TakenOutDone { .. }
             | Request::Accounts {}
             | Request::FirstOwner { .. }
             | Request::SignIn { .. }

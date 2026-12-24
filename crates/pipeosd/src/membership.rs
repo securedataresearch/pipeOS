@@ -98,7 +98,9 @@ pub fn answer(request: &Request, state: State) -> Result<Response, String> {
                     return Err("remove this box from the page of another one".into());
                 }
                 members.remove(id).map_err(|e| e.to_string())?;
-                crate::accounts::Accounts::of(cluster.0.again()).forget_from(std::slice::from_ref(id))?;
+                let accounts = crate::accounts::Accounts::of(cluster.0.again());
+                keep_given(&cluster, &accounts, id)?;
+                accounts.forget_from(std::slice::from_ref(id))?;
                 // the box that is gone still has the old one's key. First the
                 // new one: if it fails, the box is still there to be removed
                 certificates::renew(&cluster.0)
@@ -156,6 +158,9 @@ fn merge(cluster: &Cluster, from: &str, theirs: &Members) -> Result<(), String> 
             // whoever was copied here was let in by that cluster
             accounts.forget_copied()?;
         } else if !gone.is_empty() {
+            for id in &gone {
+                keep_given(cluster, &accounts, id)?;
+            }
             accounts.forget_from(&gone)?;
         }
         if !gone.is_empty() {
@@ -170,6 +175,17 @@ fn merge(cluster: &Cluster, from: &str, theirs: &Members) -> Result<(), String> 
         Ok(())
     })?;
     Ok(())
+}
+
+/// Before the accounts forget where they were copied: what a box that is
+/// taken out had is written down, also for copies made before that was done
+/// at each copy.
+fn keep_given(cluster: &Cluster, accounts: &crate::accounts::Accounts, gone: &str) -> Result<(), String> {
+    let there = accounts.copied_to(gone)?;
+    if there.is_empty() {
+        return Ok(());
+    }
+    crate::given::add(&cluster.0, gone, &there, &[])
 }
 
 impl Cluster {

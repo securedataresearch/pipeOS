@@ -118,7 +118,7 @@ nobody can claim it: whoever could would be an Owner of a member.
 Leaving: an Owner removes a box from any member. The others stop accepting
 its keys at once, and it goes back to being by itself when it next hears them. Accounts and secrets that were copied to it from
 other boxes are listed for the Owner, since a box that has been taken away
-still holds them (#430).
+still holds them (#430; section 8).
 
 ## 6. What one box may ask another
 
@@ -139,6 +139,7 @@ out only that it was. The last three are for a box that waits.
 | `count` | a piece of numbers sieved for primes |
 | `take-account` | an account an Owner copies there |
 | `drop-account` | the same account taken away again |
+| `given` | names of the accounts and keys it gave a box that was taken out |
 | `take-key` | a key an Owner typed in for every box, or its being forgotten |
 | `update` | the newest version that box's own list offers, installed there |
 | `compare`, `reveal` | the six digits; only a box that waits answers |
@@ -152,6 +153,8 @@ What is read, and only this:
 - for the Files page (#429, #220): the names and sizes of its files, never
   their contents;
 - who its Owners are, to say who may be told of its jobs while it is down;
+- what it gave a box that was taken out, to list it for the Owner: names of
+  accounts and of keys, never a password or a key (#428);
 - the member list;
 - to sieve a piece of numbers for primes (#549): the one thing a box does
   for another. It is built in, has a largest size, runs without root after
@@ -267,17 +270,31 @@ is updated by itself.
 
 Built so far: the cluster's authority, handed over at join and replaced at a
 removal. It is kept in `pipeosd`'s saved state until there is a vault (#439).
-An Owner copies an account to every other box that answers, with one press
-on the Users page, and takes the copies away with another. What crosses is
-the password as a box keeps it, over the link between members, and a box
-takes one only from a member. A copy is changed on the box it was made on
-and copied again; an account that was made on a box is never changed by
-another box. A box that had nobody on it has people from then on, and no
-recovery code until an Owner there makes one.
+An Owner copies an account to the boxes they tick on the Users page, or to
+every other box with one press, and takes the copies away from all of them
+with another. What crosses is the password as a box keeps it, over the link
+between members, and a box takes one only from a member. A copy is changed on
+the box it was made on and copied again; an account that was made on a box is
+never changed by another box. A box that had nobody on it has people from
+then on, and no recovery code until an Owner there makes one.
 
-Not built: choosing which boxes, saying on the sign-in page which box
-somebody was on, copying again by itself after a password changes, and the
-list of what a removed box still holds.
+**Whoever is refused at sign-in**, in a cluster, is shown a link to sign in on
+each other box that is up: "If you signed in here before, your account may be
+on one of these boxes". It is the same for every name, so it says of none
+whether there is an account, here or elsewhere. A box does not say which box
+a person was on.
+
+**What a removed box was given.** Each box writes down, by the box they went
+to, the names of the accounts it copied and of the keys it handed over, and
+of the keys a member sent it, which are on that member. When an Owner takes a
+box out, the page that follows asks every other member for its names and
+lists them all, with what to do about them. It is read again from the first
+page until an Owner there says it is done. It is kept and shown on the box
+the removal was pressed on. A box that does not answer is named, since what
+it gave may be missing. A key handed over before this was written down is
+missing too, and so is a copy that no box knew of any more by then.
+
+Not built: copying again by itself after a password changes.
 
 A copy is changed and taken away only by the box that made it. Another
 member can add an account beside it, and no more: or a box that somebody
