@@ -9,9 +9,9 @@ use door::{Request, Response};
 
 use crate::{
     Settings, accounts, back_up, backup, bring_back, certificates, clock, close_directories, fetched, hardware, health,
-    installer, job_requests, jobs, keep_backup_key, make_stick, membership, name, offers, places, remote, resident,
-    restart, results, run_dir, screen, state, team, the_chip, the_clock, the_offer, tools, updating, volume,
-    with_code_for_volume, write_out,
+    installer, job_requests, jobs, keep_backup_key, look_at_backup, make_stick, membership, name, offers, places,
+    remote, resident, restart, results, run_dir, screen, state, team, the_chip, the_clock, the_offer, tools, updating,
+    volume, with_code_for_volume, write_out,
 };
 
 /// The whole of what `pipeosd` can do. One arm per request on the list.
@@ -208,6 +208,7 @@ fn carried_out(request: &Request, settings: &Settings) -> Result<Response, Strin
             done?;
             Response::BackedUp {}
         }
+        Request::LookAtBackup { drive, code } => look_at_backup(drive, code.text(), settings)?,
         Request::BringBack { drive, code } => {
             let name = bring_back(drive, code.text(), settings)?;
             // what this pipeosd holds in memory is the box that was here
@@ -291,6 +292,7 @@ fn carried_out(request: &Request, settings: &Settings) -> Result<Response, Strin
         | Request::AddMember { .. }
         | Request::RenameMember { .. }
         | Request::RemoveMember { .. }
+        | Request::LeftSeen {}
         | Request::GiveRole { .. }
         | Request::MakeTeam {}
         | Request::MergeMembers { .. }

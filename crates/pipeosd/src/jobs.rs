@@ -766,6 +766,17 @@ pub fn begin_now(data: &Path, name: &str) -> Result<(), String> {
     change_plan(data, name, |plan| plan.since = plan.since.min(now))
 }
 
+/// Has every job's schedule begin now, for a box that was brought back
+/// from a backup: a time that passed since the backup was made may have
+/// been run by the box that died, and is not run again.
+pub fn all_from_now(data: &Path) -> Result<(), String> {
+    let now = now();
+    for name in names(data)? {
+        change_plan(data, &name, |plan| plan.since = now)?;
+    }
+    Ok(())
+}
+
 /// Whether the last time it should have started, it did not.
 fn is_time(should: Option<u64>, since: u64, started: Option<u64>) -> bool {
     should.is_some_and(|should| should >= since && started.is_none_or(|started| started < should))

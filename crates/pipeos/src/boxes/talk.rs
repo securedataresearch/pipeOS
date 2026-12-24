@@ -41,6 +41,9 @@ pub enum Ask {
     /// Who your Owners are, so that only they are told of your jobs while you
     /// are down. From a member.
     Owners {},
+    /// When did you last hear the box with this id? For the page that brings
+    /// a box back from a backup, which says what is lost. From a member.
+    LastHeard { id: String },
     /// Sieve this piece, and say what is in it: how many primes, the first
     /// and the last, and the largest gaps. From a member.
     Count(Piece),
@@ -81,6 +84,10 @@ pub enum Told {
     },
     Owners {
         people: Vec<Person>,
+    },
+    /// In seconds since 1970, if it ever was.
+    LastHeard {
+        at: Option<u64>,
     },
     /// The person asked for has no account here.
     NoAccount {},

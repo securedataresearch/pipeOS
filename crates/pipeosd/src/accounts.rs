@@ -397,6 +397,16 @@ impl Accounts {
         })
     }
 
+    /// For a box brought back from the backup of one that was in a cluster:
+    /// it is not that box to the others, which forget what that one copied
+    /// to them.
+    pub fn copied_to_nobody(&self) -> Result<(), String> {
+        self.change(|saved| {
+            saved.accounts.iter_mut().for_each(|kept| kept.copied_to.clear());
+            Ok(())
+        })
+    }
+
     pub fn set_role(&self, name: &str, role: Role) -> Result<(), String> {
         self.change(|saved| {
             let was = saved.find(name)?.role;

@@ -556,10 +556,41 @@ impl Boxes {
         Ok(())
     }
 
+    /// When the box with this id was last heard: by this one, or by any
+    /// other that answers.
+    pub fn last_heard(&self, id: &str) -> Option<u64> {
+        let heard = |boxes: &[Shown]| boxes.iter().find(|one| one.id == id).and_then(|one| one.seen);
+        let members = self.members();
+        let mine = heard(&members);
+        let others = members.into_iter().filter(|one| !one.is_this && one.id != id).collect();
+        let theirs = self.of_each(others, |one, at| {
+            match self.ask_box(&one.id, at, &Ask::LastHeard { id: id.into() }) {
+                Some(Told::LastHeard { at }) => at,
+                _ => None,
+            }
+        });
+        theirs.into_iter().filter_map(|(_, at)| at).chain(mine).max()
+    }
+
     /// Takes a box out of the cluster, and tells it if it is there.
     pub fn remove(&self, id: &str) -> Result<(), String> {
         let at = held(&self.state).peers.get(id).map(|peer| peer.at);
         self.change(&Request::RemoveMember { id: id.into() })?;
+        self.tell_of_removal(id, at);
+        Ok(())
+    }
+
+    /// For a box that `pipeosd` took out by itself, when this one took its
+    /// place (#433): the others are told at once, and so is it if it is there.
+    pub fn replaced(&self, id: &str) {
+        let at = held(&self.state).peers.get(id).map(|peer| peer.at);
+        match self.change(&Request::Cluster {}) {
+            Ok(()) => self.tell_of_removal(id, at),
+            Err(why) => eprintln!("pipeos: the others are not told yet: {why}"),
+        }
+    }
+
+    fn tell_of_removal(&self, id: &str, at: Option<Ipv4Addr>) {
         // the others first, so that there is nobody left who would listen to it
         let others: Vec<Ipv4Addr> = {
             let state = held(&self.state);
@@ -578,7 +609,6 @@ impl Boxes {
                 let _ = talk.ask(&Ask::Here(here));
             }
         }
-        Ok(())
     }
 
     /// Copies an account to every other box that answers, or takes the
@@ -1156,6 +1186,13 @@ impl Boxes {
                     .filter(|account| account.role == Role::Owner)
                     .map(|account| self.person(account))
                     .collect(),
+            }),
+            Ask::LastHeard { id } if member => Ok(Told::LastHeard {
+                at: self
+                    .members()
+                    .into_iter()
+                    .find(|one| one.id == id)
+                    .and_then(|one| one.seen),
             }),
             // whether it is a member still, pipeosd looks at again
             Ask::TakeAccount(account) if member => {

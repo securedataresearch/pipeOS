@@ -1,9 +1,12 @@
 //! Backing the box up to a USB drive, and bringing a new box back from one
 //! (#243). `pipeosd` does both; these are the pages.
 
+use std::time::{SystemTime, UNIX_EPOCH};
+
 use door::{Account, BackupRun, BlankStick, Request, Response, Secret};
 
 use super::Web;
+use super::boxes::TRUST_AGAIN;
 use super::html::{alone, esc, group, icon, page_link, problem, row};
 use super::http::{Answer, Asked};
 use super::jobs::size;
@@ -21,6 +24,16 @@ fn called(drive: &BlankStick) -> String {
 }
 
 const NO_DRIVE: &str = "Plug in a USB drive of 8 GB or more, and open this page again";
+
+const TITLE: &str = "Bring a box back";
+
+/// What a backup says of the box it is of.
+struct Backed {
+    name: String,
+    at: u64,
+    id: String,
+    others: bool,
+}
 
 impl Web {
     /// What `pipeosd` says about backups.
@@ -119,34 +132,155 @@ impl Web {
                 &code,
                 "The words that were kept on paper for the box the backup is of, in their order.",
             );
-        let body = hero(
-            &icon("box", "big"),
-            "Bring a box back",
-            "This box becomes the one the backup is of: its name, its people, its jobs and its files.",
-        ) + &form("/setup/back", &inside, "Bring it back")
-            + r#"<p class="hint"><a href="/setup">Set up a new box instead</a></p>"#;
-        Answer::page(200, alone("Bring a box back", None, &body))
+        let in_one = self.boxes.in_a_cluster();
+        let intro = if in_one {
+            "This box takes the place of the one the backup is of: its name, its people, its jobs and its files."
+        } else {
+            "This box becomes the one the backup is of: its name, its people, its jobs and its files."
+        };
+        let other = if in_one {
+            r#"<p class="hint"><a href="/">Not now</a></p>"#
+        } else {
+            r#"<p class="hint"><a href="/setup">Set up a new box instead</a></p>"#
+        };
+        let body = hero(&icon("box", "big"), TITLE, intro) + &form("/setup/back", &inside, "Continue") + other;
+        Answer::page(200, alone(TITLE, None, &body))
     }
 
+    fn look_at_backup(&self, asked: &Asked) -> Result<Backed, String> {
+        let request = Request::LookAtBackup {
+            drive: asked.typed("drive").into(),
+            code: Secret::new(asked.typed("code").into()),
+        };
+        match self.door.ask_within(&request, door::UPDATE_LIMIT)? {
+            Response::Backed { name, at, id, others } => Ok(Backed { name, at, id, others }),
+            _ => Err(NOT_AN_ANSWER.into()),
+        }
+    }
+
+    /// What is typed first leads to a page that says what is lost, and that
+    /// one, once the Owner says so, to the box being brought back.
     pub(super) fn bring_back(&self, asked: &Asked) -> Answer {
+        let backed = match self.look_at_backup(asked) {
+            Ok(backed) => backed,
+            Err(why) => return self.setup_back(&why),
+        };
+        // the box the backup is of, if it is in this box's cluster
+        let old = self
+            .boxes
+            .members()
+            .into_iter()
+            .find(|one| self.boxes.in_a_cluster() && !one.is_this && one.id == backed.id);
+        if old.as_ref().is_some_and(|old| !old.up) && !self.boxes.has_listened() {
+            let why = format!("still looking for {}: try again in a moment", backed.name);
+            return self.setup_back(&why);
+        }
+        let answers = old.as_ref().is_some_and(|old| old.up);
+        // never taken out while it answers without its having been said
+        let sure = asked.typed("sure") == "yes" && (!answers || asked.typed("answers") == "yes");
+        if !sure {
+            return self.before_bringing_back(asked, &backed, old.is_some(), answers);
+        }
         let request = Request::BringBack {
             drive: asked.typed("drive").into(),
             code: Secret::new(asked.typed("code").into()),
         };
         match self.door.ask_within(&request, door::UPDATE_LIMIT) {
             Ok(Response::BroughtBack { name }) => {
+                if old.is_some() {
+                    self.boxes.replaced(&backed.id);
+                }
                 let body = hero(
                     &icon("box", "big"),
                     &format!("{name} is back"),
                     "The box restarts now. Then sign in as you did before.",
                 );
-                Answer::page(
-                    200,
-                    alone("Bring a box back", None, &format!("<div data-restarts>{body}</div>")),
-                )
+                Answer::page(200, alone(TITLE, None, &format!("<div data-restarts>{body}</div>")))
             }
             Ok(_) => self.setup_back(NOT_AN_ANSWER),
             Err(why) => self.setup_back(&why),
         }
+    }
+
+    fn before_bringing_back(&self, asked: &Asked, backed: &Backed, listed: bool, answers: bool) -> Answer {
+        let Backed { name, at, id, others } = backed;
+        let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
+        let made = format!(
+            "The backup was made on {}, {}.",
+            moment(*at),
+            ago(now.saturating_sub(*at))
+        );
+        let heard = if listed { self.boxes.last_heard(id) } else { None };
+        let (lost, when) = match heard.filter(|heard| heard > at) {
+            Some(heard) => (
+                format!(
+                    "What was made on {name} from {} until {} is lost",
+                    moment(*at),
+                    moment(heard)
+                ),
+                format!("The other boxes last heard {name} then."),
+            ),
+            None => (
+                format!("Everything made on {name} since then is lost"),
+                "Files, results, jobs, people and keys that were added or changed after the backup are not in it."
+                    .into(),
+            ),
+        };
+        let mut rows = row(&icon("no", "bad"), &lost, &when, "");
+        rows += &row(
+            &icon("clock", ""),
+            "Its jobs run at their next times",
+            "None is run now to make up for a time that was missed",
+            "",
+        );
+        if listed {
+            rows += &row(
+                &icon("boxes", ""),
+                &format!("{name} is taken out of the cluster"),
+                &format!("This box takes its name. {TRUST_AGAIN}"),
+                "",
+            );
+        }
+        let mut warnings = String::new();
+        if answers {
+            warnings += &group(
+                &format!("{name} still answers"),
+                &format!(
+                    r#"<li><label class="row"><input type="checkbox" name="answers" value="yes" required><span class="text"><b>Take {} out although it is switched on</b></span></label></li>"#,
+                    esc(name)
+                ),
+                "Is this the right drive? A box that works needs no other to take its place.",
+            );
+        }
+        if *others && !self.boxes.in_a_cluster() {
+            let text = format!(
+                "To take its place there, first accept this box on another box's Cluster page, and then do this \
+                 again. If you go on now, this box stays by itself and {name} stays in the list of the others."
+            );
+            let row = row(&icon("no", "warn"), &format!("{name} was in a cluster"), &text, "");
+            warnings += &group("", &row, "");
+        }
+        let hidden = format!(
+            r#"<input type="hidden" name="drive" value="{}"><input type="hidden" name="code" value="{}"><input type="hidden" name="sure" value="yes">"#,
+            esc(asked.typed("drive")),
+            esc(asked.typed("code"))
+        );
+        let body = hero(&icon("box", "big"), &format!("Bring back {name}?"), &made)
+            + &form(
+                "/setup/back",
+                &(hidden + &group("", &rows, "") + &warnings),
+                "Bring it back",
+            )
+            + r#"<p class="hint"><a href="/setup/back">Cancel</a></p>"#;
+        Answer::page(200, alone(TITLE, None, &body))
+    }
+}
+
+/// How long ago, in days.
+fn ago(seconds: u64) -> String {
+    match seconds / 86_400 {
+        0 => "less than a day ago".into(),
+        1 => "1 day ago".into(),
+        days => format!("{days} days ago"),
     }
 }

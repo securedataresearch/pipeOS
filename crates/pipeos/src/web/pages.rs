@@ -109,6 +109,7 @@ impl Web {
             ("POST", "/cluster/remove", Some(who)) => {
                 Ok(self.cluster_changed(who, self.boxes.remove(asked.typed("id"))))
             }
+            ("POST", "/cluster/left", Some(_)) => self.ask(&Request::LeftSeen {}).map(|_| Answer::go_to("/")),
             ("POST", "/cluster/team", Some(who)) => Ok(self.cluster_changed(who, self.boxes.make_team())),
             ("POST", "/cluster/role", Some(who)) => {
                 let role = cluster::Role::named(asked.typed("role"));
@@ -545,6 +546,7 @@ impl Web {
             needs += &notices::full_disk(who, results);
         }
         needs += &self.rejected_update(who);
+        needs += &self.taken_out(who);
         if self.boxes.has_listened() {
             for gone in self.boxes.members().iter().filter(|one| !one.up) {
                 needs += &row(
@@ -573,6 +575,25 @@ impl Web {
         }
         body += &group("Checks", &checks, "");
         Answer::page(200, self.page(who, "/", "Home", &body))
+    }
+
+    /// On a box that was taken out of its cluster, such as one that died and
+    /// was switched on again after another took its place (#433).
+    fn taken_out(&self, who: &Account) -> String {
+        let Ok(Response::Cluster { left: true, .. }) = self.ask(&Request::Cluster {}) else {
+            return String::new();
+        };
+        let end = if is_owner(who) {
+            r#"<form method="post" action="/cluster/left"><button class="btn">Understood</button></form>"#
+        } else {
+            ""
+        };
+        row(
+            &icon("boxes", "bad"),
+            "This box was taken out of its cluster",
+            "It is by itself now. If another box was restored from its backup, switch this one off: both would run the same jobs.",
+            end,
+        )
     }
 
     fn me(&self, who: &Account, why: &str) -> Answer {
