@@ -3,7 +3,7 @@
 
 use std::time::Duration;
 
-use door::{Account, Role};
+use door::{Account, HeardJobs, Role};
 
 use super::Web;
 use super::html::{alone, esc, group, icon, is_owner, problem, row};
@@ -29,6 +29,12 @@ impl Web {
             now += &as_a_whole(&members, self.boxes.has_listened());
             let rows: String = members.iter().map(member).collect();
             now += &group("Boxes", &rows, "Each keeps its own people, jobs and files.");
+            // jobs are an Owner's to see, as in the list further down
+            if is_owner(who) && self.boxes.has_listened() {
+                for one in members.iter().filter(|one| !one.up) {
+                    now += &not_running(&one.name, self.boxes.jobs_of(&one.id).as_ref());
+                }
+            }
             now += &self.count();
             if is_owner(who) {
                 now += &self.count_form();
@@ -177,13 +183,15 @@ impl Web {
                 &group(
                     "Take a box out",
                     &choice(&others),
-                    "It keeps its own data. Every phone and computer that trusted pipeos.local is asked to trust it again.",
+                    &format!("It keeps its own data. {TRUST_AGAIN}"),
                 ),
                 "Take it out",
             )
             .replace(
                 "<form ",
-                r#"<form data-sure="Take this box out of the cluster?" data-lost="To have it back, it has to be accepted again." "#,
+                &format!(
+                    r#"<form data-sure="Take this box out of the cluster?" data-lost="{TRUST_AGAIN} To have this box back, it has to be accepted again." "#
+                ),
             );
         }
         if !self.boxes.in_a_cluster() && !is_owner(who) {
@@ -251,6 +259,36 @@ impl Web {
         ) + &group("The other boxes", &rows, "");
         Answer::page(200, alone("Part of a cluster", None, &body))
     }
+}
+
+/// Removing a box replaces the authority for `pipeos.local`
+/// (`docs/cluster.md` section 8).
+const TRUST_AGAIN: &str = "Every phone and computer that trusted pipeos.local will be asked to trust it again.";
+
+/// The jobs of a box that is down, as it last said them.
+fn not_running(name: &str, heard: Option<&HeardJobs>) -> String {
+    let title = format!("Not running while {name} is down");
+    let Some(heard) = heard else {
+        let row = row(&icon("clock", ""), "Its jobs are not known", "", "");
+        return group(&title, &row, &format!("{name} has not said which jobs it has."));
+    };
+    let mut rows: String = heard
+        .jobs
+        .iter()
+        .map(|job| {
+            let second = match (&job.next, job.running) {
+                (_, true) => "Was running".to_string(),
+                (Some(next), false) => format!("Was to run next {next}"),
+                (None, false) => "No time set for it".to_string(),
+            };
+            row(&icon("clock", ""), &job.name, &second, "")
+        })
+        .collect();
+    if rows.is_empty() {
+        rows = row(&icon("yes", "ok"), "It had no jobs", "", "");
+    }
+    let hint = format!("As {name} last said, on {}.", moment(heard.at));
+    group(&title, &rows, &hint)
 }
 
 /// The verdict on the cluster: whether every box answers and none says of
