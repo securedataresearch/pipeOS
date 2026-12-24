@@ -402,20 +402,49 @@ impl Accounts {
     /// since, and its home box would not know that it is here. `copies` are
     /// what the home boxes say now, and they know. Nor is this box the dead
     /// one to the others, which forget what that one copied to them.
-    pub fn replace_copied(&self, mut copies: Vec<Copied>) -> Result<(), String> {
-        self.change(|saved| {
-            saved.accounts.retain(|kept| kept.from.is_none());
+    ///
+    /// If that would leave nobody as Owner, the Owners in the backup stay,
+    /// as it has them, and their names are the answer. One whose home box
+    /// `member` says is gone is the box's own from then on.
+    pub fn replace_copied(&self, copies: Vec<Copied>, member: impl Fn(&str) -> bool) -> Result<Vec<String>, String> {
+        let had = self.change(|saved| {
+            let (had, own) = std::mem::take(&mut saved.accounts)
+                .into_iter()
+                .partition::<Vec<_>, _>(|kept| kept.from.is_some());
+            saved.accounts = own;
             saved.accounts.iter_mut().for_each(|kept| kept.copied_to.clear());
-            Ok(())
+            Ok(had)
         })?;
-        // an Owner first: a box takes nobody while it would have none
-        copies.sort_by_key(|copy| copy.account.role != Role::Owner);
-        for Copied { from, account } in copies {
-            if let Err(why) = self.take(&from, &account) {
-                eprintln!("pipeosd: the account of {:?} was not brought back: {why}", account.name);
+        let take = |copies: Vec<Copied>| {
+            for Copied { from, account } in copies {
+                if let Err(why) = self.take(&from, &account) {
+                    eprintln!("pipeosd: the account of {:?} was not brought back: {why}", account.name);
+                }
             }
-        }
-        Ok(())
+        };
+        // an Owner first: a box takes nobody while it would have none
+        let (owners, others) = copies.into_iter().partition(|copy| copy.account.role == Role::Owner);
+        take(owners);
+        let stayed = self.change(|saved| {
+            let mut stayed = Vec::new();
+            if saved.owners() > 0 {
+                return Ok(stayed);
+            }
+            for mut kept in had.into_iter().filter(|kept| kept.role == Role::Owner) {
+                if saved.find(&kept.name).is_ok() || saved.owners() >= OWNERS {
+                    continue;
+                }
+                kept.from = kept.from.filter(|from| member(from));
+                kept.copied_to.clear();
+                let name = kept.name.clone();
+                saved.accounts.push(kept);
+                saved.changed(&name)?;
+                stayed.push(name);
+            }
+            Ok(stayed)
+        })?;
+        take(others);
+        Ok(stayed)
     }
 
     pub fn set_role(&self, name: &str, role: Role) -> Result<(), String> {
@@ -578,13 +607,12 @@ impl Accounts {
     }
 }
 
-/// The boxes that the accounts in a backup were copied from, by id.
-pub fn copied_from(part: &[u8]) -> Result<Vec<String>, String> {
+/// The accounts in a backup.
+pub fn in_backup(part: &[u8]) -> Result<Vec<Account>, String> {
     let damaged = |_| "the accounts in the backup are damaged".to_string();
     let part: serde_json::Value = serde_json::from_slice(part).map_err(damaged)?;
     let saved: Saved = serde_json::from_value(part["content"].clone()).map_err(damaged)?;
-    let from: BTreeSet<String> = saved.accounts.into_iter().filter_map(|kept| kept.from).collect();
-    Ok(from.into_iter().collect())
+    Ok(saved.accounts.iter().map(Kept::shown).collect())
 }
 
 /// Takes away the accounts that were copied from the boxes `gone` says. If
@@ -947,11 +975,23 @@ mod tests {
             from: "desk".into(),
             account: copy("Sam", Role::Owner),
         };
-        accounts.replace_copied(vec![now]).unwrap();
+        let stayed = accounts.replace_copied(vec![now], |_| true).unwrap();
+        assert!(stayed.is_empty());
         let have = accounts.list().unwrap().0;
         let names: Vec<&str> = have.iter().map(|one| one.name.as_str()).collect();
         assert_eq!(names, ["Lee", "Sam"]);
         assert!(have.iter().all(|one| one.copied_to.is_empty()));
+        // the Owner's home box is silent: Sam stays, or nobody could look
+        // after the box, and a viewer that another box hands over is taken
+        let viewer = Copied {
+            from: "other".into(),
+            account: copy("Uma", Role::Viewer),
+        };
+        let stayed = accounts.replace_copied(vec![viewer], |_| true).unwrap();
+        assert_eq!(stayed, ["Sam"]);
+        let have = accounts.list().unwrap().0;
+        let names: Vec<&str> = have.iter().map(|one| one.name.as_str()).collect();
+        assert_eq!(names, ["Lee", "Sam", "Uma"]);
         std::fs::remove_dir_all(dir).unwrap();
     }
 

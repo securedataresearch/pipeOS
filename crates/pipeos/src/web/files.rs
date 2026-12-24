@@ -16,7 +16,7 @@ use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use door::{Account, Role};
+use door::{Account, OFFICE_FILES, Role};
 
 use super::Web;
 use super::help::Warning;
@@ -36,9 +36,6 @@ const LARGEST: usize = 32 * 1024 * 1024;
 /// The most a browser may send with one: the file, and what a form puts
 /// around it.
 pub const MOST_SENT: usize = LARGEST + 4096;
-
-/// How many files there may be, the bin's too.
-const MOST_FILES: usize = 500;
 
 /// How long what was deleted can be put back.
 const KEPT: u64 = 30 * 24 * 60 * 60;
@@ -61,7 +58,7 @@ fn now() -> u64 {
 /// A name a file may have here: one that is a file's name and nothing more.
 fn proper(name: &str) -> bool {
     !name.is_empty()
-        && name.len() <= 120
+        && name.len() <= 170
         && !name.starts_with('.')
         && !name.contains(|c: char| c == '/' || c == '\\' || c.is_control())
 }
@@ -209,8 +206,8 @@ impl Web {
             Some(format!("a file cannot be called {name}"))
         } else if body.len() > LARGEST {
             Some("a file is at most 32 MB".into())
-        } else if kept(&files, false).len() + kept(&bin, true).len() >= MOST_FILES {
-            Some(format!("{MOST_FILES} files are here already, with the bin"))
+        } else if kept(&files, false).len() + kept(&bin, true).len() >= OFFICE_FILES {
+            Some(format!("{OFFICE_FILES} files are here already, with the bin"))
         } else {
             None
         };

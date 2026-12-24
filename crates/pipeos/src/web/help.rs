@@ -119,6 +119,7 @@ topics! {
         ],
         after: &[
             "What it makes waits under Results until somebody approves it.",
+            "To have what is approved put in Office files too, press Put it there too on the job's page.",
             "If it needs a website, the first page asks you. Press Allow only if the job should use that site.",
         ],
     }

@@ -612,13 +612,13 @@ fn look_at_backup(drive: &str, code: &str, settings: &Settings) -> Result<Respon
         .map(|part| membership::of_backup(part))
         .transpose()?;
     let (id, name, others) = was.unwrap_or_default();
-    let from = parts
+    let people = parts
         .get(state::ACCOUNTS.name)
-        .map(|part| accounts::copied_from(part))
+        .map(|part| accounts::in_backup(part))
         .transpose()?
         .unwrap_or_default();
     Ok(Response::Backed {
-        from,
+        people,
         name: if head.name.is_empty() { name } else { head.name },
         at: head.at,
         id,
@@ -630,7 +630,7 @@ fn look_at_backup(drive: &str, code: &str, settings: &Settings) -> Result<Respon
 /// and files of the box the backup is of. It never takes that box's keys for
 /// speaking to others. One that is in a cluster already has taken the dead
 /// box's place in it when this returns (#433).
-fn bring_back(drive: &str, code: &str, copies: &[door::Copied], settings: &Settings) -> Result<String, String> {
+fn bring_back(drive: &str, code: &str, copies: &[door::Copied], settings: &Settings) -> Result<Response, String> {
     health::data_volume_is_mounted(&places(settings))?;
     let _one = membership::one_at_a_time();
     let state = || state::State::at(&settings.state_dir);
@@ -648,6 +648,11 @@ fn bring_back(drive: &str, code: &str, copies: &[door::Copied], settings: &Setti
         .get(state::CLUSTER.name)
         .map(|part| membership::of_backup(part))
         .transpose()?;
+    let in_backup = parts
+        .get(state::ACCOUNTS.name)
+        .map(|part| accounts::in_backup(part))
+        .transpose()?
+        .unwrap_or_default();
     // in a cluster, the certificates are the cluster's and stay
     // the time of the backup is the office's choice, and comes with it
     let restored: &[&str] = if in_one {
@@ -670,6 +675,7 @@ fn bring_back(drive: &str, code: &str, copies: &[door::Copied], settings: &Setti
     // the copies in the backup may be old, and their home boxes do not know
     // that they are here
     let people = accounts::Accounts::of(state());
+    let mut kept = Vec::new();
     if in_one {
         let dead = was.as_ref().map(|was| was.0.as_str());
         let mut now = Vec::new();
@@ -678,11 +684,24 @@ fn bring_back(drive: &str, code: &str, copies: &[door::Copied], settings: &Setti
                 now.push(copy.clone());
             }
         }
-        people.replace_copied(now)?;
+        kept = people.replace_copied(now, |id| Some(id) != dead && cluster.has_other(id).unwrap_or(false))?;
     } else if was.as_ref().is_some_and(|was| was.2) {
         // by itself, as a box that was taken out is
         people.forget_copied()?;
+        // whoever was copied and is here still is an Owner that stayed
+        let (now, _, _) = people.list()?;
+        kept = in_backup
+            .iter()
+            .filter(|one| one.from.is_some() && now.iter().any(|is| is.name == one.name))
+            .map(|one| one.name.clone())
+            .collect();
     }
+    let (now, _, _) = people.list()?;
+    let left_out = in_backup
+        .into_iter()
+        .filter(|one| !now.iter().any(|is| is.name.to_lowercase() == one.name.to_lowercase()))
+        .map(|one| one.name)
+        .collect();
     if let Some((dead, listed, _)) = was {
         let name = if head.name.is_empty() { &listed } else { &head.name };
         if in_one {
@@ -703,7 +722,11 @@ fn bring_back(drive: &str, code: &str, copies: &[door::Copied], settings: &Setti
     close_directories(settings)?;
     // it goes on backing itself up, counted from the backup it came from
     backup::note(&settings.data_volume, head.at, &Ok(()));
-    Ok(head.name)
+    Ok(Response::BroughtBack {
+        name: head.name,
+        left_out,
+        kept,
+    })
 }
 
 fn the_offer(settings: &Settings) -> Response {

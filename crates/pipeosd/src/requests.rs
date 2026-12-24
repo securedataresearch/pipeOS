@@ -225,13 +225,13 @@ fn carried_out(request: &Request, settings: &Settings) -> Result<Response, Strin
         }
         Request::LookAtBackup { drive, code } => look_at_backup(drive, code.text(), settings)?,
         Request::BringBack { drive, code, copies } => {
-            let name = bring_back(drive, code.text(), copies, settings)?;
+            let back = bring_back(drive, code.text(), copies, settings)?;
             // what this pipeosd holds in memory is the box that was here
             thread::spawn(|| {
                 thread::sleep(Duration::from_secs(2));
                 restart("a backup was brought back");
             });
-            Response::BroughtBack { name }
+            back
         }
         Request::Offer {} => the_offer(settings),
         Request::LabBox { on } => {
@@ -283,6 +283,9 @@ fn carried_out(request: &Request, settings: &Settings) -> Result<Response, Strin
         Request::SetTrusted { job, trusted, by } => {
             saved(job, settings, |data| jobs::set_trusted(data, job, *trusted, by))?
         }
+        Request::SetToFiles { job, to_files, by } => {
+            saved(job, settings, |data| jobs::set_to_files(data, job, *to_files, by))?
+        }
         Request::SetKept { job, kept, keys, by } => {
             saved(job, settings, |data| jobs::set_kept(data, job, *kept, keys, by))?
         }
@@ -300,7 +303,8 @@ fn carried_out(request: &Request, settings: &Settings) -> Result<Response, Strin
         }
         Request::Decide { job, run, approve, by } => saved(job, settings, |data| {
             let now = clock::look(&settings.state_dir).now;
-            results::decide(data, job, *run, *approve, by, now)
+            let to_files = jobs::goes_to_files(data, job);
+            results::decide(data, job, *run, *approve, to_files, by, now)
         })?,
         Request::ClearResults { job, before, by } => saved(job, settings, |data| {
             let now = clock::look(&settings.state_dir).now;

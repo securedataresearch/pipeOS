@@ -34,17 +34,21 @@ make_box() {
     ln -s "$d/box$1" "$t/box$1/data"
     echo "/dev/sda4 $d/box$1 ext4 rw 0 0" > "$t/box$1/mounts"
 }
+# runs N FOLDER: box N has the two programs in FOLDER from its next start on;
+# without that it has the ones built here
+runs() { eval "folder$1=$2"; }
 switch_on() {
     b=$t/box$1
+    eval "with=\${folder$1:-}"
     rm -f "$b/door.sock"
     eval "holder=\$holder$1"
     # in the box's own network, as its jobs then are: each has its own ports
     # shellcheck disable=SC2086  # nothing, or two options and their values
-    PATH="$t/bin:$PATH" nsenter -t "$holder" -n "$t/pipeosd-2027.03" --allow-uid "$(id -u)" --manage-uid 802 --socket "$b/door.sock" --sys-root "$t/sys" \
+    PATH="$t/bin:$PATH" nsenter -t "$holder" -n "${with:-$t}/pipeosd-2027.03" --allow-uid "$(id -u)" --manage-uid 802 --socket "$b/door.sock" --sys-root "$t/sys" \
         --data-volume "$d/box$1" --mounts "$b/mounts" --release-keys "$PWD/image/trial-keys" ${drive_options:-} 2>>"$b/daemon.log" &
     eval "daemon$1=$!"; programs="$programs $!"
     until [ -S "$b/door.sock" ]; do sleep 0.05; done
-    nsenter -t "$holder" -n "$bin/pipeos" --socket "$b/door.sock" dashboard 2>>"$b/web.log" &
+    nsenter -t "$holder" -n "${with:-$bin}/pipeos" --socket "$b/door.sock" dashboard 2>>"$b/web.log" &
     eval "web$1=$!"; programs="$programs $!"
     plug "$1"
 }

@@ -70,6 +70,7 @@ pub const TABLE: &[(&str, &str, Who)] = &[
     ("POST", "/jobs/save", Owner),
     ("POST", "/jobs/run", Owner),
     ("POST", "/jobs/trust", Owner),
+    ("POST", "/jobs/to-files", Owner),
     ("POST", "/jobs/allow", Owner),
     ("POST", "/jobs/not-now", Owner),
     ("POST", "/jobs/forget", Owner),

@@ -18,8 +18,9 @@ use std::io::{self, Read, Write};
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt, chown};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use door::{Decided, Decision, EgressSummary};
+use door::{Decided, Decision, EgressSummary, OFFICE_FILES};
 
 use crate::jobs::directory;
 
@@ -40,7 +41,15 @@ pub fn folder(data: &Path) -> PathBuf {
 
 /// Copies what a run left in `from`, which belongs to `user`. It says how
 /// many files there were.
-pub fn gather(data: &Path, job: &str, run: u64, from: &Path, user: u32, trusted: bool) -> Result<usize, String> {
+pub fn gather(
+    data: &Path,
+    job: &str,
+    run: u64,
+    from: &Path,
+    user: u32,
+    trusted: bool,
+    to_files: bool,
+) -> Result<usize, String> {
     let _one = ONE.lock().unwrap_or_else(PoisonError::into_inner);
     // each opened once, and looked at and copied through that one opening:
     // something of the job's may have outlived it and swap a name meanwhile
@@ -83,6 +92,9 @@ pub fn gather(data: &Path, job: &str, run: u64, from: &Path, user: u32, trusted:
         File::open(side.join(job))?.sync_all()
     };
     copy().map_err(failed)?;
+    if trusted && to_files {
+        put_in_files(data, job, run, &side.join(job).join(run.to_string()))?;
+    }
     Ok(files.len())
 }
 
@@ -126,7 +138,64 @@ fn is_a_file_name(name: &str) -> bool {
     let turns = |c: char| matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}' | '\u{200e}' | '\u{200f}');
     (1..=100).contains(&name.len())
         && !name.starts_with('.')
-        && !name.chars().any(|c| c.is_control() || c == '/' || turns(c))
+        && !name
+            .chars()
+            .any(|c| c.is_control() || matches!(c, '/' | '\\') || turns(c))
+}
+
+/// Puts what a run left among the office's files, each as `JOB - NAME`: a
+/// job's name has no space in it, so no other job's file is called that. One
+/// that a person put there goes to the bin, as when a person replaces it; one
+/// that is this job's is replaced, unless it is of a later run. Each is as
+/// old as its run.
+fn put_in_files(data: &Path, job: &str, run: u64, from: &Path) -> Result<(), String> {
+    let (office, bin) = (data.join("files"), data.join("bin"));
+    let failed = |e: io::Error| format!("what it left could not be put in the office files: {e}");
+    let of_run = UNIX_EPOCH + Duration::from_secs(run);
+    let put = || {
+        let (mut here, mut new) = (fs::read_dir(&office)?.count() + fs::read_dir(&bin)?.count(), Vec::new());
+        for entry in fs::read_dir(from)? {
+            let entry = entry?;
+            let name = format!("{job} - {}", entry.file_name().to_string_lossy());
+            let there = fs::symlink_metadata(office.join(&name)).ok();
+            // the box's own are root's, and a person's are the dashboard's
+            let ours = there.as_ref().is_some_and(|there| there.uid() == 0);
+            if ours
+                && there
+                    .as_ref()
+                    .is_some_and(|there| there.modified().is_ok_and(|at| at > of_run))
+            {
+                continue;
+            }
+            here += usize::from(!ours);
+            new.push((entry.path(), name, there.is_some() && !ours));
+        }
+        if here > OFFICE_FILES {
+            return Err(io::Error::other(format!(
+                "{OFFICE_FILES} are there already, with the bin"
+            )));
+        }
+        for (from, name, theirs) in new {
+            // beside, and renamed when it is whole: a job never reads half
+            let making = office.join(".from-a-job");
+            let _ = fs::remove_file(&making);
+            let mut file = OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .mode(0o644)
+                .open(&making)?;
+            io::copy(&mut File::open(&from)?, &mut file)?;
+            file.set_modified(of_run)?;
+            file.sync_all()?;
+            if theirs {
+                let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
+                fs::rename(office.join(&name), bin.join(format!("{now}-{name}")))?;
+            }
+            fs::rename(&making, office.join(&name))?;
+        }
+        File::open(&office)?.sync_all()
+    };
+    put().map_err(failed)
 }
 
 pub fn remove(dir: &Path) -> io::Result<()> {
@@ -137,8 +206,17 @@ pub fn remove(dir: &Path) -> io::Result<()> {
 }
 
 /// Lets a run out, or throws it away. Who did is written down first: what
-/// has been published always has a name to it.
-pub fn decide(data: &Path, job: &str, run: u64, approve: bool, by: &str, now: u64) -> Result<(), String> {
+/// has been published always has a name to it. `to_files`: what is approved
+/// goes among the office's files first, and if it cannot, it waits still.
+pub fn decide(
+    data: &Path,
+    job: &str,
+    run: u64,
+    approve: bool,
+    to_files: bool,
+    by: &str,
+    now: u64,
+) -> Result<(), String> {
     let _one = ONE.lock().unwrap_or_else(PoisonError::into_inner);
     let results = folder(data);
     let held = results.join("held").join(job).join(run.to_string());
@@ -147,6 +225,9 @@ pub fn decide(data: &Path, job: &str, run: u64, approve: bool, by: &str, now: u6
     }
     let did = if approve { Decided::Approved } else { Decided::Rejected };
     write_down(&results, job, Some(run), did, by, now)?;
+    if approve && to_files {
+        put_in_files(data, job, run, &held)?;
+    }
     let act = || {
         if !approve {
             let _ = fs::remove_file(results.join("meta").join(job).join(format!("{run}.json")));
@@ -197,6 +278,18 @@ pub fn clear(data: &Path, job: &str, before: u64, by: &str, now: u64) -> Result<
 pub fn trusted(data: &Path, job: &str, trusted: bool, by: &str, now: u64) -> Result<(), String> {
     let _one = ONE.lock().unwrap_or_else(PoisonError::into_inner);
     let did = if trusted { Decided::Trusted } else { Decided::NotTrusted };
+    write_down(&folder(data), job, None, did, by, now)
+}
+
+/// Writes down that somebody had a job's approved results put among the
+/// office's files, or no longer.
+pub fn to_files(data: &Path, job: &str, to_files: bool, by: &str, now: u64) -> Result<(), String> {
+    let _one = ONE.lock().unwrap_or_else(PoisonError::into_inner);
+    let did = if to_files {
+        Decided::ToFiles
+    } else {
+        Decided::NotToFiles
+    };
     write_down(&folder(data), job, None, did, by, now)
 }
 

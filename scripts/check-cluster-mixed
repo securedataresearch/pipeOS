@@ -1,0 +1,98 @@
+#!/bin/sh
+# inputs: @programs scripts/door-stand-ins scripts/as-root scripts/cluster-boxes image/trial-keys/
+#
+# A cluster while it is updated (#432): three boxes on the version released
+# last, which get the one built here one after another, as an update does it,
+# with what they keep. At each step the cluster has to work. The programs of
+# the last release are built from its tag, once for each release.
+set -eu
+cd "$(dirname "$0")/.."
+if [ "${1:-}" != inside ]; then
+    # built outside, where the user's own files are
+    . scripts/door-stand-ins
+    as_version 2027.03
+    released=$(git describe --tags --abbrev=0 --match 'v2*' HEAD^)
+    kept=$PWD/target/released/$released
+    (
+        flock 8
+        if [ ! -e "$kept/pipeosd-2027.03" ]; then
+            from=$(mktemp -d "$PWD/target/released.XXXXXX")
+            git archive "$released" | tar -x -C "$from"
+            (cd "$from" && PIPEOS_VERSION=${released#v} CARGO_NET_OFFLINE=true CARGO_TARGET_DIR=$PWD/built \
+                cargo build --locked --release --target "$target" >"$t/of-last" 2>&1) || { tail -n 20 "$t/of-last"; exit 1; }
+            mkdir -p "$kept"
+            cp "$from/built/$target/release/pipeos" "$kept/"
+            # switch_on asks for this name; what it says it is, is its own version
+            cp "$from/built/$target/release/pipeosd" "$kept/pipeosd-2027.03"
+            rm -rf "$from"
+        fi
+    ) 8>"$PWD/target/released.lock"
+    mkdir "$t/before" && cp "$kept"/* "$t/before/"
+    scripts/as-root "$t" unshare --net --pid --fork --kill-child --mount-proc sh "$0" inside "$t" "$bin" "$released"; exit
+fi
+t=$2 bin=$3 released=$4
+. scripts/cluster-boxes
+
+for number in 1 2 3; do runs "$number" "$t/before"; done
+a_cluster 3
+for number in 1 2 3; do job_on "$number" set-job "of-$number" "$t/tidy"; done
+
+# works: every box shows all three as there; what each has is on the first
+# box's page; an account and a key given on one box reach all, and are taken
+# back from all
+all_there() {
+    for box in 1 2 3; do
+        page_has "$box" /cluster 'Working\|Here' 3 && same_lists 1 2 3 || return 1
+    done
+}
+all_jobs() { get 1 /cluster >/dev/null; for box in 1 2 3; do grep -q "<b>of-$box</b>" "$t/page" || return 1; done; }
+has() { for box in 1 2 3; do if grep -qs "$1" "$t/box$box/data/$2"; then printf y; else printf n; fi; done; }
+# exactly one box answers to pipeos.local, within the minute it may take
+somebody() { [ "$(holders | wc -w)" = 1 ]; }
+works() {
+    said=''
+    within 40 all_there || said="$said; not every box is shown as there"
+    within 60 somebody || said="$said; nobody answers to the name"
+    within 40 all_jobs || said="$said; not every job is listed"
+    get "$1" /users/add -X POST -d 'name=Ada&password=seven+other+words+here&role=viewer' >/dev/null
+    get "$1" /users/copy -X POST -d 'name=Ada&every=on' >/dev/null
+    get "$1" /secrets/keep -X POST -d name=GH_TOKEN -d value=for-all -d everywhere=on >/dev/null
+    given="$(has '"name":"Ada"' state/accounts) $(has for-all vault/key-GH_TOKEN)"
+    get "$1" /users/uncopy -X POST -d name=Ada >/dev/null
+    get "$1" /users/remove -X POST -d name=Ada >/dev/null
+    get "$1" /secrets/forget -X POST -d name=GH_TOKEN >/dev/null
+    given="$given, $(has '"name":"Ada"' state/accounts) $(has for-all vault/key-GH_TOKEN)"
+    [ "$given" = 'yyy yyy, nnn nnn' ] || said="$said; an account and a key: $given"
+    [ -z "$said" ] || { echo "$2$said"; r=no; }
+}
+up() { get "$number" /sign-in >/dev/null; [ "$(get "$number" /sign-in)" = 200 ]; }
+change() { # change N FOLDER: box N restarts into other programs, with its data
+    number=$1
+    switch_off "$1"; runs "$1" "$2"; switch_on "$1"
+    within 30 up || { echo "box $1 does not serve"; r=no; }
+    sign_in "$1"
+}
+
+r=ok
+for number in 1 2 3; do
+    "$bin/pipeos" --socket "$t/box$number/door.sock" version | grep -q "pipeosd ${released#v}" || { echo "box $number is not on $released"; r=no; }
+done
+works 1 "all on $released"
+[ "$r" = ok ] || { echo "the beginning is not right"; fail=1; }
+change "$second" ''
+works 1 "one new, asked on an old box"
+works "$second" "one new, asked on it"
+change "$third" ''
+works 1 "two new, asked on the old box"
+change 1 ''
+works 1 "all new"
+row "three boxes are updated from the version released last one after another, and at every step each shows all of them, one list has the jobs of all, and an account and a key reach every box and are taken back" "$r"
+
+r=ok
+change "$second" "$t/before"
+works 1 "one gone back, asked on a new box"
+works "$second" "one gone back, asked on it"
+row "a box that goes back to the version released last keeps its people and works in the cluster with the new ones" "$r"
+
+echo "$((n))/$n rows run"
+exit "$fail"
