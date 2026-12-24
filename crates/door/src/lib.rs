@@ -1374,14 +1374,19 @@ pub enum Response {
         id: String,
         /// Whether other boxes were in its cluster.
         others: bool,
-        /// The ids of the boxes that accounts on it were copied from.
-        from: Vec<String>,
+        /// The accounts on it, without their passwords.
+        people: Vec<Account>,
     },
     /// The answer to [`Request::BringBack`]: the box is as it was, and
     /// restarts.
     BroughtBack {
         /// The name of the box that came back.
         name: String,
+        /// The people in the backup who have no account on the box now.
+        left_out: Vec<String>,
+        /// The Owners who were copied to the box of the backup and are as
+        /// the backup has them, as it would have had no Owner otherwise.
+        kept: Vec<String>,
     },
     /// The answer to [`Request::AcceptList`], [`Request::Offer`] and
     /// [`Request::LabBox`].

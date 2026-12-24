@@ -49,8 +49,9 @@ pub enum Ask {
     LastHeard { id: String },
     /// I am taking the place of the box `id`, which is dead. Which accounts
     /// did you copy to it? Hand them to me as they are now, and count me as
-    /// having them. From a member.
-    InPlaceOf { id: String },
+    /// having them. With `only_look`, nothing is handed over: would you?
+    /// From a member.
+    InPlaceOf { id: String, only_look: bool },
     /// Sieve this piece, and say what is in it: how many primes, the first
     /// and the last, and the largest gaps. From a member.
     Count(Piece),

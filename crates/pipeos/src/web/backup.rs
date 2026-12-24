@@ -1,9 +1,10 @@
 //! Backing the box up to a USB drive, and bringing a new box back from one
 //! (#243). `pipeosd` does both; these are the pages.
 
+use std::collections::BTreeSet;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use door::{Account, BackupRun, BlankStick, Request, Response, Secret, When};
+use door::{Account, BackupRun, BlankStick, Request, Response, Role, Secret, When};
 
 use super::Web;
 use super::boxes::TRUST_AGAIN;
@@ -73,8 +74,8 @@ struct Backed {
     at: u64,
     id: String,
     others: bool,
-    /// The boxes that accounts on it were copied from, by id.
-    from: Vec<String>,
+    /// The accounts on it.
+    people: Vec<Account>,
 }
 
 impl Web {
@@ -243,13 +244,13 @@ impl Web {
                 at,
                 id,
                 others,
-                from,
+                people,
             } => Ok(Backed {
                 name,
                 at,
                 id,
                 others,
-                from,
+                people,
             }),
             _ => Err(NOT_AN_ANSWER.into()),
         }
@@ -267,9 +268,10 @@ impl Web {
         let mut members = self.boxes.members();
         members.retain(|one| self.boxes.in_a_cluster() && !one.is_this);
         let old = members.iter().find(|one| one.id == backed.id).cloned();
+        let from = |id: &str| backed.people.iter().any(|one| one.from.as_deref() == Some(id));
         let homes: Vec<Shown> = members
             .into_iter()
-            .filter(|one| one.id != backed.id && backed.from.contains(&one.id))
+            .filter(|one| one.id != backed.id && from(&one.id))
             .collect();
         let silent = old.iter().chain(&homes).find(|one| !one.up);
         if let Some(silent) = silent.filter(|_| !self.boxes.has_listened()) {
@@ -282,9 +284,9 @@ impl Web {
         if !sure {
             return self.before_bringing_back(asked, &backed, old.is_some(), answers, &homes);
         }
-        let (copies, not_said) = match &old {
+        let copies = match &old {
             Some(_) => self.boxes.copies_of(&backed.id, &homes),
-            None => (Vec::new(), homes.iter().map(|one| one.name.clone()).collect()),
+            None => Vec::new(),
         };
         let request = Request::BringBack {
             drive: asked.typed("drive").into(),
@@ -292,19 +294,11 @@ impl Web {
             copies,
         };
         match self.door.ask_within(&request, door::UPDATE_LIMIT) {
-            Ok(Response::BroughtBack { name }) => {
+            Ok(Response::BroughtBack { name, left_out, kept }) => {
                 if old.is_some() {
                     self.boxes.replaced(&backed.id, &backed.name);
                 }
-                let then = if not_said.is_empty() {
-                    "The box restarts now. Then sign in as you did before.".into()
-                } else {
-                    let from = not_said.join(", ");
-                    format!(
-                        "The box restarts now. The people who came from {from} were not brought back: copy them \
-                         to this box again on the Users page of {from}. Everybody else signs in as before."
-                    )
-                };
+                let then = after(&left_out, &kept);
                 let body = hero(&icon("box", "big"), &format!("{name} is back"), &esc(&then));
                 Answer::page(200, alone(TITLE, None, &format!("<div data-restarts>{body}</div>")))
             }
@@ -322,7 +316,11 @@ impl Web {
         homes: &[Shown],
     ) -> Answer {
         let Backed {
-            name, at, id, others, ..
+            name,
+            at,
+            id,
+            others,
+            people,
         } = backed;
         let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
         let made = format!(
@@ -362,24 +360,55 @@ impl Web {
             );
         }
         let mut warnings = String::new();
-        // those whose people do not come with it
-        let left: Vec<&str> = homes
-            .iter()
-            .filter(|one| !listed || answers || !one.up)
-            .map(|one| one.name.as_str())
-            .collect();
-        if !left.is_empty() {
-            let from = left.join(", ");
-            let why = if !listed {
-                format!("{name} is not in the cluster any more.")
-            } else if answers {
-                format!("They are handed over only for a box that does not answer. Switch {name} off first.")
+        // who does not come with it, as pipeosd goes about it
+        if *others || self.boxes.in_a_cluster() {
+            let hand_over = if listed && !answers {
+                self.boxes.would_hand_over(id, homes)
             } else {
-                format!("{from} must be switched on. Switch it on first.")
+                Vec::new()
             };
-            let text = format!("{why} Or go on, and copy them to this box afterwards on the Users page of {from}.");
-            let title = format!("The people who came from {from} are not brought back");
-            warnings += &group("", &row(&icon("no", "warn"), &esc(&title), &esc(&text), ""), "");
+            let handed = |one: &Account| one.from.as_ref().is_some_and(|from| hand_over.contains(from));
+            let an_owner = people
+                .iter()
+                .any(|one| one.role == Role::Owner && (one.from.is_none() || handed(one)));
+            let (mut stay, mut left, mut why) = (Vec::new(), Vec::new(), BTreeSet::new());
+            for one in people.iter().filter(|one| one.from.is_some() && !handed(one)) {
+                if !an_owner && one.role == Role::Owner {
+                    stay.push(one.name.as_str());
+                    continue;
+                }
+                left.push(one.name.as_str());
+                let home = homes.iter().find(|home| Some(&home.id) == one.from.as_ref());
+                why.insert(match home {
+                    _ if !self.boxes.in_a_cluster() => "This box is not in the cluster.".into(),
+                    _ if !listed => format!("{name} is not in the cluster any more."),
+                    _ if answers => {
+                        format!("They are handed over only for a box that does not answer. Switch {name} off first.")
+                    }
+                    None => "The box they came from is not in the cluster any more.".into(),
+                    Some(home) if !home.up => format!("{} must be switched on. Switch it on first.", home.name),
+                    Some(home) => format!(
+                        "{} is not ready to hand them over: it may only just have lost {name}. Cancel, wait a \
+                         minute, and try again.",
+                        home.name
+                    ),
+                });
+            }
+            if !stay.is_empty() {
+                let title = format!("{} stays an Owner, as in the backup", stay.join(", "));
+                let text = "No other Owner can be brought back, and this box needs one. The password is the one \
+                            from when the backup was made.";
+                warnings += &group("", &row(&icon("no", "warn"), &esc(&title), text, ""), "");
+            }
+            if !left.is_empty() {
+                let title = format!("These people are not brought back: {}", left.join(", "));
+                let why: Vec<String> = why.into_iter().collect();
+                let text = format!(
+                    "{} Or go on, and copy them to this box afterwards on the Users page of the box they came from.",
+                    why.join(" ")
+                );
+                warnings += &group("", &row(&icon("no", "warn"), &esc(&title), &esc(&text), ""), "");
+            }
         }
         if answers {
             warnings += &group(
@@ -394,9 +423,7 @@ impl Web {
         if *others && !self.boxes.in_a_cluster() {
             let text = format!(
                 "To take its place there, first accept this box on another box's Cluster page, and then do this \
-                 again. If you go on now, this box stays by itself and {name} stays in the list of the others. \
-                 People who were copied to it from other boxes are then not brought back, except an Owner if it \
-                 has no other."
+                 again. If you go on now, this box stays by itself and {name} stays in the list of the others."
             );
             let row = row(&icon("no", "warn"), &format!("{name} was in a cluster"), &text, "");
             warnings += &group("", &row, "");
@@ -415,6 +442,27 @@ impl Web {
             + r#"<p class="hint"><a href="/setup/back">Cancel</a></p>"#;
         Answer::page(200, alone(TITLE, None, &body))
     }
+}
+
+/// What the last page says: who can sign in, and who cannot.
+fn after(left_out: &[String], kept: &[String]) -> String {
+    let mut then = String::from("The box restarts now.");
+    if !kept.is_empty() {
+        then += &format!(
+            " {} is an Owner here, with the password from when the backup was made.",
+            kept.join(" and ")
+        );
+    }
+    if left_out.is_empty() {
+        then += " Then sign in as you did before.";
+    } else {
+        then += &format!(
+            " These people were not brought back: {}. Copy them to this box again on the Users page of the box \
+             they came from. Everybody else signs in as before.",
+            left_out.join(", ")
+        );
+    }
+    then
 }
 
 /// How long ago, in days.
