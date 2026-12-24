@@ -45,6 +45,45 @@ pub struct Closed {
     private: String,
 }
 
+/// Runs a program with something on its standard input, and gives what it
+/// printed. A tool of the chip's is told which chip, and where to work.
+pub(crate) fn run(
+    program: &str,
+    args: &[&OsStr],
+    given: &[u8],
+    chip: Option<(&Path, &Path)>,
+) -> Result<Vec<u8>, String> {
+    let mut command = Command::new(program);
+    command
+        .args(args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    if let Some((device, folder)) = chip {
+        command
+            .env("TPM2TOOLS_TCTI", format!("device:{}", device.display()))
+            .current_dir(folder);
+    }
+    let mut running = command
+        .spawn()
+        .map_err(|e| format!("{program} could not be run: {e}"))?;
+    if let Some(mut input) = running.stdin.take() {
+        // one that ends without reading it says why itself
+        let _ = input.write_all(given);
+    }
+    let done = running.wait_with_output().map_err(|e| format!("{program}: {e}"))?;
+    if done.status.success() {
+        return Ok(done.stdout);
+    }
+    let said = String::from_utf8_lossy(&done.stderr);
+    let why = said
+        .lines()
+        .find(|line| line.starts_with("ERROR: "))
+        .or_else(|| said.lines().rfind(|line| !line.trim().is_empty()))
+        .unwrap_or("it did not say why");
+    Err(format!("{program} failed: {}", why.trim_start_matches("ERROR: ")))
+}
+
 /// Where the chip is, and where in memory it may be worked at.
 #[derive(Debug, Clone)]
 pub struct Chip {
@@ -53,7 +92,7 @@ pub struct Chip {
 }
 
 /// A folder in memory for one use of the chip.
-struct Desk {
+pub(crate) struct Desk {
     device: PathBuf,
     folder: PathBuf,
 }
@@ -75,35 +114,13 @@ impl Desk {
         })
     }
 
-    fn file(&self, name: &str) -> PathBuf {
+    pub(crate) fn file(&self, name: &str) -> PathBuf {
         self.folder.join(name)
     }
 
     /// Runs one of the chip's tools, and gives what it printed.
     fn run(&self, tool: &str, args: &[&OsStr], given: &[u8]) -> Result<Vec<u8>, String> {
-        let mut running = Command::new(tool)
-            .args(args)
-            .env("TPM2TOOLS_TCTI", format!("device:{}", self.device.display()))
-            .current_dir(&self.folder)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .map_err(|e| format!("{tool} could not be run: {e}"))?;
-        if let Some(mut input) = running.stdin.take() {
-            // one that ends without reading it says why itself
-            let _ = input.write_all(given);
-        }
-        let done = running.wait_with_output().map_err(|e| format!("{tool}: {e}"))?;
-        if done.status.success() {
-            return Ok(done.stdout);
-        }
-        let said = String::from_utf8_lossy(&done.stderr);
-        let why = said
-            .lines()
-            .find(|line| line.starts_with("ERROR: "))
-            .unwrap_or("it did not say why");
-        Err(format!("{tool} failed: {}", why.trim_start_matches("ERROR: ")))
+        run(tool, args, given, Some((&self.device, &self.folder)))
     }
 
     /// Has the chip work out the key that others are closed under.
@@ -128,6 +145,11 @@ impl Chip {
             device: dev_root.join(DEVICE),
             run_dir: run_dir.to_path_buf(),
         }
+    }
+
+    /// A folder in memory, root's alone, for as long as it is held.
+    pub(crate) fn desk(&self) -> Result<Desk, String> {
+        Desk::of(self)
     }
 
     /// Whether the machine has a chip that is switched on.

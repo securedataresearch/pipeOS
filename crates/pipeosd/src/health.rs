@@ -77,15 +77,29 @@ pub struct Places {
     /// Set when the box started from a slot it should not be on and could
     /// not be sent to the right one: why, in words.
     pub wrong_slot: Option<String>,
+    /// How the data volume was found at this start.
+    pub volume: Option<door::VolumeState>,
 }
 
 /// The checks this version makes, in the order they are reported.
 pub fn checks(places: &Places) -> Vec<Check> {
     let (door, state, slot) = (places.clone(), places.clone(), places.wrong_slot.clone());
+    let locked = places.volume == Some(door::VolumeState::Locked);
     vec![
         Check {
             name: "the box started from the slot it should",
             run: Box::new(move || slot.map_or(Ok(()), Err)),
+        },
+        // a new version that cannot open what the old one could is not kept
+        Check {
+            name: "the encrypted data volume opens",
+            run: Box::new(move || {
+                if locked {
+                    Err("this machine's security chip does not open it: the box needs its recovery code".into())
+                } else {
+                    Ok(())
+                }
+            }),
         },
         Check {
             name: "pipeosd answers at its door",

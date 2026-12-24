@@ -61,7 +61,10 @@
 #   --watchdog          a watchdog, which restarts the machine (default: none)
 #   --chip DIR          a security chip (TPM 2.0), which keeps what it knows
 #                       in the folder DIR: the same folder again is the same
-#                       machine's chip (default: none)
+#                       machine's chip. Without this a stick's machine has
+#                       one of its own, beside the stick, STICK.chip: a box
+#                       encrypts its data and will not be set up without
+#   --no-chip           a machine that has none, or has it switched off
 #   --clock TIME        what the machine's own clock says when it is started,
 #                       such as 2020-01-01T00:00:00 (default: the time)
 #   --answer REGEX TEXT when a line matching REGEX is in LOG, type TEXT and
@@ -119,6 +122,7 @@ while [ $# -gt 0 ]; do
         --net) net=user,restrict=on,model=e1000e,id=port; shift ;;
         --watchdog) watchdog=yes; shift ;;
         --chip) chip=$2; shift 2 ;;
+        --no-chip) chip=none; shift ;;
         --clock) clock=$2; shift 2 ;;
         --answer) answers="$answers$2	$3
 "; shift 3 ;;
@@ -253,7 +257,10 @@ set -- -accel "$accel"
 set -- "$@" -cpu max
 set -- "$@" -m "$memory" -display none -nic "$net" -rtc "base=$clock" -chardev "file,id=serial,path=$log,input-path=$t/typed" -serial chardev:serial -device qemu-xhci,id=usb -device usb-kbd,bus=usb.0
 [ -z "$heard" ] || set -- "$@" -object "filter-dump,id=heard,netdev=port,file=$heard"
-if [ -n "$chip" ]; then
+if [ -z "$chip" ]; then chip=${stick:-${on:-$t/stick}}.chip; fi
+# without the locked tools there is no chip to be had, as there is no data volume
+[ -n "$tools" ] || [ -x "$t/tools/usr/bin/swtpm" ] || chip=none
+if [ "$chip" != none ]; then
     # the chip is a program of its own (swtpm, locked in image/tools.lock)
     from=$tools
     [ -n "$from" ] || from=$t/tools

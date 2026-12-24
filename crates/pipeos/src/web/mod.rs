@@ -21,6 +21,7 @@ mod secrets;
 mod starting;
 mod trust;
 mod updates;
+mod volume;
 
 use std::collections::BTreeMap;
 use std::io::{self, Write as _};
@@ -98,6 +99,8 @@ struct Web {
     sessions: Mutex<Sessions>,
     asks: Mutex<Limit>,
     tries: Mutex<Limit>,
+    /// How the data volume was found at this start.
+    volume: OnceLock<Option<door::VolumeState>>,
     open: Mutex<BTreeMap<IpAddr, usize>>,
     /// How many passwords are being looked at.
     looking: Mutex<usize>,
@@ -149,6 +152,7 @@ pub fn serve(door: &Path, secure: SocketAddr, plain: SocketAddr) -> io::Result<(
         sessions: Mutex::default(),
         asks: Mutex::new(Limit::new(ASKS)),
         tries: Mutex::new(Limit::new(STRANGER_TRIES)),
+        volume: OnceLock::new(),
         open: Mutex::default(),
         looking: Mutex::default(),
         health: Mutex::default(),
@@ -279,6 +283,10 @@ impl Web {
             Request::FirstOwner { .. }
             | Request::AddAccount { .. }
             | Request::SetPassword { .. }
+            // the security chip and the volume's header, on a slow stick
+            | Request::NewRecoveryCode {}
+            | Request::Volume {}
+            | Request::OpenVolume { .. }
             | Request::SignIn { .. } => door::PASSWORD_LIMIT,
             _ => door::TIMEOUT,
         };
@@ -415,6 +423,10 @@ impl Web {
         }
         // before there is anyone to sign in: a new box is warned about too
         if let Some(answer) = self.ours(host).and_then(|host| self.trust(asked, &host)) {
+            return answer;
+        }
+        // nor on one that holds nothing yet, or does not open what it holds
+        if let Some(answer) = self.no_volume(asked, from) {
             return answer;
         }
         let accounts = match self.accounts() {

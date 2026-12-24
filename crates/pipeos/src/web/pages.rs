@@ -480,6 +480,9 @@ impl Web {
             }
         }
         checks += &row(&icon("yes", "ok"), "Version", &release::Version::built_as_text(), "");
+        let (needed, volume) = self.volume_rows(who);
+        needs += &needed;
+        checks += &volume;
         if is_owner(who)
             && let Some(last) = accounts.recovered.last()
         {
@@ -749,14 +752,20 @@ fn code_page(code: &Secret, then: &str, step: Option<(usize, usize)>) -> Answer 
     Answer::page(200, alone("Keep this code", step, &body))
 }
 
-fn recover_page(name: &str, why: &str) -> Answer {
-    let fields = field(
+/// Where a recovery code is typed.
+pub(super) fn code_field(more: &str) -> String {
+    field(
         "Recovery code",
         "code",
         "text",
         "",
-        r#"autocomplete="off" autocapitalize="none" spellcheck="false" autofocus"#,
-    ) + &field("Your name", "name", "text", name, r#"autocomplete="username""#)
+        &format!(r#"autocomplete="off" autocapitalize="none" spellcheck="false" {more}"#),
+    )
+}
+
+fn recover_page(name: &str, why: &str) -> Answer {
+    let fields = code_field("autofocus")
+        + &field("Your name", "name", "text", name, r#"autocomplete="username""#)
         + &field("New password", "password", "password", "", NEW_PASSWORD);
     let body = hero(
         &icon("key", "big"),
