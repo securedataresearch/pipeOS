@@ -285,6 +285,39 @@ pub struct TeamAsk {
     pub person_merges: bool,
 }
 
+/// What a person asked for a job to do (#389). It is words to read: nothing
+/// in it is run.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct JobRequest {
+    /// The number the box knows it by.
+    pub id: u64,
+    /// When, in seconds since 1970.
+    pub at: u64,
+    /// Who asked.
+    pub by: String,
+    /// A short name.
+    pub name: String,
+    /// What it should do, in their words.
+    pub words: String,
+    /// What an Owner said to it, once one has.
+    pub answer: Option<JobAnswer>,
+}
+
+/// An Owner's answer to a [`JobRequest`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct JobAnswer {
+    /// Yes or no.
+    pub yes: bool,
+    /// A few words with it.
+    pub words: String,
+    /// Who answered.
+    pub by: String,
+    /// When, in seconds since 1970.
+    pub at: u64,
+}
+
 /// A program the box fetches for itself when an Owner turns it on, since
 /// pipeOS ships neither (#578).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -779,6 +812,28 @@ pub enum Request {
         /// Who asks.
         by: String,
     },
+    /// What people asked for a job to do, and what was answered.
+    JobRequests {},
+    /// Ask for a job.
+    AskForJob {
+        /// A short name.
+        name: String,
+        /// What it should do, in the person's words.
+        words: String,
+        /// Who asks.
+        by: String,
+    },
+    /// An Owner's yes or no to a request.
+    AnswerRequest {
+        /// Which, by its number.
+        id: u64,
+        /// Yes or no.
+        yes: bool,
+        /// A few words with it.
+        words: String,
+        /// Who answers.
+        by: String,
+    },
     /// Take in another member's copy of the list.
     MergeMembers {
         /// The id of the box it came from.
@@ -1018,6 +1073,12 @@ pub enum Response {
         role: Option<cluster::Role>,
         /// What the team was asked, the newest first.
         asked: Vec<TeamAsk>,
+    },
+    /// The answer to [`Request::JobRequests`], [`Request::AskForJob`] and
+    /// [`Request::AnswerRequest`].
+    JobRequests {
+        /// Them, the oldest first.
+        requests: Vec<JobRequest>,
     },
     /// The answer to [`Request::Fetched`], [`Request::KeepFetched`] and
     /// [`Request::RemoveFetched`].
@@ -1438,6 +1499,18 @@ mod tests {
                 repository: "x/y".into(),
                 branch: "next".into(),
                 person_merges: true,
+                by: "Sam".into(),
+            },
+            Request::JobRequests {},
+            Request::AskForJob {
+                name: "x".into(),
+                words: "x".into(),
+                by: "Sam".into(),
+            },
+            Request::AnswerRequest {
+                id: 1,
+                yes: true,
+                words: "x".into(),
                 by: "Sam".into(),
             },
             Request::Fetched {

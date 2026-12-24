@@ -122,6 +122,36 @@ c=$(post sam /files/back --data-urlencode "was=$(ls "$t/data/bin")")
     && r=ok || { r=no; echo "$a $b $c"; ls "$t/data/bin"; }
 row "a deleted file is put back from the bin as it was, and one deleted 30 days ago is gone" "$r"
 
+# ---- requests for jobs (#389)
+# the rows before used up the tries at a password
+again; post sam /sign-in -d 'name=Sam&password=four+ordinary+words' >/dev/null
+post sam /users/add -d 'name=Cal&role=reviewer&password=four+ordinary+words' >/dev/null
+for person in ben:Ben ada:Ada cal:Cal; do
+    post "${person%:*}" /sign-in -d "name=${person#*:}&password=four+ordinary+words" >/dev/null
+done
+a=$(post ben /requests/ask --data-urlencode 'name=Weekly hours' --data-urlencode 'words=Add up $(id) <hours> each Friday')
+post cal /requests/ask --data-urlencode 'name=Holiday list' --data-urlencode 'words=Who is away' >/dev/null
+b=$(get ben /requests)
+grep -q '<b>Weekly hours</b><small>Waits for an answer<' "$t/page" && ! grep -q 'Holiday list' "$t/page" || b=wrong
+c=$(get ada /requests)
+d=$(post ada /requests/ask -d 'name=Mine&words=Mine')
+[ "$a$b$c$d" = 303200403403 ] && r=ok || { r=no; echo "$a $b $c $d"; }
+row "A Reviewer can submit requests and see the state of their own." "$r"
+a=$(get sam /requests); grep -q 'href="/jobs/one?request=1"' "$t/page" && grep -q 'Holiday list' "$t/page" || a=wrong
+b=$(get sam '/jobs/one?request=1')
+grep -q 'name="job" value="weekly-hours"' "$t/page" && grep -q 'Add up $(id) &lt;hours&gt; each Friday' "$t/page" \
+    && grep -A1 'name="script"' "$t/page" | grep -q '^</textarea>' || b=wrong
+c=$(get ben '/jobs/one?request=1')
+[ "$a$b$c" = 200200403 ] && [ ! -e "$t/data/jobs/weekly-hours" ] && r=ok || { r=no; echo "$a $b $c"; }
+row "The owner can open a new job pre-filled from a request." "$r"
+a=$(post ben /requests/answer -d 'id=1&answer=yes&words=mine')
+b=$(post sam /requests/answer -d 'id=1&answer=yes&words=from+Friday')
+post sam /requests/answer -d 'id=2&answer=no&words=we+have+that' >/dev/null
+c=$(get ben /); grep -q '<b>Weekly hours</b><small>Yes: from Friday (Sam, ' "$t/page" && ! grep -q 'Holiday list' "$t/page" || c=untold
+d=$(get cal /); grep -q '<b>Holiday list</b><small>No: we have that (Sam, ' "$t/page" || d=untold
+[ "$a$b$c$d" = 403303200200 ] && r=ok || { r=no; echo "$a $b $c $d"; }
+row "The person who asked is told the outcome." "$r"
+
 # ---- accounts
 post sam /users/role -d 'name=Ben&role=viewer' >/dev/null
 [ "$(get ben /)" = 303 ] && [ "$(get ada /)" = 200 ] && post sam /users/remove -d 'name=Ada' >/dev/null \
