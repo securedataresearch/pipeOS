@@ -44,6 +44,13 @@ sign_in "$dead"
 get "$dead" /users/add -X POST -d 'name=Kim&password=four+more+ordinary+words&role=reviewer' >/dev/null
 get "$dead" /users/recovery-code -X POST -d then=users >/dev/null
 code=$(grep -o '<li>[a-z]*</li>' "$t/page" | sed 's/<[^>]*>//g' | tr '\n' ' ')
+# and a person who was made on the first box and copied to this one
+get 1 /users/add -X POST -d 'name=Uma&password=nine+other+words+here&role=viewer' >/dev/null
+uma_copied() {
+    get 1 /users/copy -X POST -d "name=Uma&$(id_of box-3)=on" >/dev/null
+    grep -qs '"name":"Uma"' "$t/box$dead/data/state/accounts"
+}
+within 30 uma_copied || echo "Uma was not copied to box-3"
 # a time a few minutes from now, after the replacing is done
 due=$((($(date +%s) / 60 + 5) * 60))
 job_on "$dead" set-job takings "$t/tidy" && job_on "$dead" schedule takings mon,tue,wed,thu,fri,sat,sun "$(date -u -d "@$due" +%H:%M)" UTC \
@@ -83,6 +90,9 @@ grep -q '<h2>box-3 still answers</h2>' "$t/page" && grep -q 'name="answers"' "$t
 get 1 /cluster >/dev/null; grep -q '<b>box-3</b><small>' "$t/page" || r=no
 switch_off "$dead"
 within 60 silent || r=no
+# the first box hands over what it had copied there only once it is silent too
+silent_to_first() { get 1 / >/dev/null && grep -q 'box-3 is not answering' "$t/page"; }
+within 60 silent_to_first || r=no
 look
 grep -q 'The backup was made on [0-9-]* [0-9:]* UTC, less than a day ago\.' "$t/page" \
     && grep -q 'What was made on box-3 from [0-9-]* [0-9:]* UTC until [0-9-]* [0-9:]* UTC is lost' "$t/page" \
@@ -121,6 +131,11 @@ within 30 serves || r=no
 a=$(get 5 /sign-in -X POST -d 'name=Kim&password=four+more+ordinary+words')
 b=$(get 5 /sign-in -X POST -d 'name=Sam&password=four+ordinary+words')
 [ "$a$b" = 303303 ] || r=no
+# who was copied to the dead box is copied to this one, and can be taken off
+uma() { get 5 /sign-in -X POST -d 'name=Uma&password=nine+other+words+here'; }
+u=$(uma)
+taken_off() { get 1 /users/uncopy -X POST -d name=Uma >/dev/null && [ "$(uma)" = 200 ]; }
+[ "$u" = 303 ] && within 30 taken_off || { r=no; echo "Uma: $u, then $(uma)"; }
 started=$d/box5/jobs/takings/last-started
 # not before its time, which is what was missed or not yet
 [ "$(date +%s)" -ge "$due" ] || [ ! -e "$started" ] || r=no

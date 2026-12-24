@@ -16,7 +16,7 @@ use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use crypto::password;
-use door::{Account, AccountCopy, Role, Secret};
+use door::{Account, AccountCopy, Copied, Role, Secret};
 use serde::{Deserialize, Serialize};
 
 use crate::clock;
@@ -397,14 +397,25 @@ impl Accounts {
         })
     }
 
-    /// For a box brought back from the backup of one that was in a cluster:
-    /// it is not that box to the others, which forget what that one copied
-    /// to them.
-    pub fn copied_to_nobody(&self) -> Result<(), String> {
+    /// For a box that takes a dead one's place in a cluster (#433). No copy
+    /// that the backup had is kept: it may have been changed or taken away
+    /// since, and its home box would not know that it is here. `copies` are
+    /// what the home boxes say now, and they know. Nor is this box the dead
+    /// one to the others, which forget what that one copied to them.
+    pub fn replace_copied(&self, mut copies: Vec<Copied>) -> Result<(), String> {
         self.change(|saved| {
+            saved.accounts.retain(|kept| kept.from.is_none());
             saved.accounts.iter_mut().for_each(|kept| kept.copied_to.clear());
             Ok(())
-        })
+        })?;
+        // an Owner first: a box takes nobody while it would have none
+        copies.sort_by_key(|copy| copy.account.role != Role::Owner);
+        for Copied { from, account } in copies {
+            if let Err(why) = self.take(&from, &account) {
+                eprintln!("pipeosd: the account of {:?} was not brought back: {why}", account.name);
+            }
+        }
+        Ok(())
     }
 
     pub fn set_role(&self, name: &str, role: Role) -> Result<(), String> {
@@ -565,6 +576,15 @@ impl Accounts {
             an_owner_is_left(saved)
         })
     }
+}
+
+/// The boxes that the accounts in a backup were copied from, by id.
+pub fn copied_from(part: &[u8]) -> Result<Vec<String>, String> {
+    let damaged = |_| "the accounts in the backup are damaged".to_string();
+    let part: serde_json::Value = serde_json::from_slice(part).map_err(damaged)?;
+    let saved: Saved = serde_json::from_value(part["content"].clone()).map_err(damaged)?;
+    let from: BTreeSet<String> = saved.accounts.into_iter().filter_map(|kept| kept.from).collect();
+    Ok(from.into_iter().collect())
 }
 
 /// Takes away the accounts that were copied from the boxes `gone` says. If
@@ -906,6 +926,33 @@ mod tests {
         ];
         forget(&mut saved, |_| true);
         assert_eq!(names(&saved), ["theirs"], "nobody else could look after the box");
+    }
+
+    #[test]
+    fn a_replacement_has_the_copies_their_home_boxes_say_and_none_from_the_backup() {
+        let dir = std::env::temp_dir().join(format!("pipeos-accounts-replace-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let accounts = Accounts::of(State::at(&dir));
+        let copy = |name: &str, role| AccountCopy {
+            name: name.into(),
+            role,
+            password: Secret::new(password::keep(GOOD).unwrap()),
+        };
+        accounts.take("desk", &copy("Sam", Role::Owner)).unwrap();
+        accounts.take("desk", &copy("Kim", Role::Reviewer)).unwrap();
+        accounts.add("Lee", Role::Viewer, &Secret::new(GOOD.into())).unwrap();
+        accounts.set_copies("Lee", &["other".into()]).unwrap();
+        // Kim was taken away since, and Sam is all that desk still says
+        let now = Copied {
+            from: "desk".into(),
+            account: copy("Sam", Role::Owner),
+        };
+        accounts.replace_copied(vec![now]).unwrap();
+        let have = accounts.list().unwrap().0;
+        let names: Vec<&str> = have.iter().map(|one| one.name.as_str()).collect();
+        assert_eq!(names, ["Lee", "Sam"]);
+        assert!(have.iter().all(|one| one.copied_to.is_empty()));
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
