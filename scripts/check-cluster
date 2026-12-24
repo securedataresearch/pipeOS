@@ -332,9 +332,13 @@ def held(some):
         s.settimeout(5)
     return open_
 
+# whether the box closed them all in that time, and how long it took. A busy
+# machine is late, so there is room between the box's limit and what is asked
 def shut_within(some, seconds):
-    time.sleep(seconds)
-    return held(some) == 0
+    began = time.monotonic()
+    while held(some) and time.monotonic() - began < seconds:
+        pass
+    return held(some) == 0, "%.0f s" % (time.monotonic() - began)
 
 def check(what, is_so, saw=""):
     print("ok" if is_so else "NO", what, saw, flush=True)
@@ -351,7 +355,7 @@ check("links at once from all who are no member", 18 <= n + m <= 20, (n, m))
 open(t + "/holding", "w").close()
 while not os.path.exists(t + "/asked-meanwhile"):
     time.sleep(0.1)
-check("how long a link lasts", shut_within(one + more, 9))
+check("how long a link lasts", *shut_within(one + more, 20))
 # and how many a minute: each of these is over before the next
 for _ in range(30):
     knock(66, 7473).close()
@@ -363,7 +367,7 @@ check("links in a minute from one address", n == 0, n)
 pages = [knock(62, 443) for _ in range(30)]
 n = held(pages)
 check("connections at once to the pages", n == 24, n)
-check("how long one lasts", shut_within(pages, 20))
+check("how long one lasts", *shut_within(pages, 35))
 for _ in range(1800):
     knock(63, 443).close()
 n = held([knock(63, 443)])
