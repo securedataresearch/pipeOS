@@ -563,6 +563,9 @@ impl Boxes {
             talk.ask(&Ask::Join { members, authority })
         });
         if let Err(why) = told {
+            // one that restarted has forgotten the digits: they are worked
+            // out again, so that accepting it once more can succeed
+            held(&self.state).waiting.remove(&new.id);
             // it may have the authority's key by now, so it is removed as any
             // other box is
             self.change(&Request::RemoveMember { id: new.id.clone() })?;
@@ -583,6 +586,22 @@ impl Boxes {
         Ok(())
     }
 
+    /// When the box with this id was last heard: by this one, or by any
+    /// other that answers.
+    pub fn last_heard(&self, id: &str) -> Option<u64> {
+        let heard = |boxes: &[Shown]| boxes.iter().find(|one| one.id == id).and_then(|one| one.seen);
+        let members = self.members();
+        let mine = heard(&members);
+        let others = members.into_iter().filter(|one| !one.is_this && one.id != id).collect();
+        let theirs = self.of_each(others, |one, at| {
+            match self.ask_box(&one.id, at, &Ask::LastHeard { id: id.into() }) {
+                Some(Told::LastHeard { at }) => at,
+                _ => None,
+            }
+        });
+        theirs.into_iter().filter_map(|(_, at)| at).chain(mine).max()
+    }
+
     /// Takes a box out of the cluster, and tells it if it is there.
     pub fn remove(&self, id: &str) -> Result<(), String> {
         let at = held(&self.state).peers.get(id).map(|peer| peer.at);
@@ -596,6 +615,31 @@ impl Boxes {
             name: name.unwrap_or_default(),
         };
         let listed = self.door.ask(&note);
+        self.tell_of_removal(id, at);
+        listed
+            .map(drop)
+            .map_err(|why| format!("the box is taken out, but what it was given could not be listed: {why}"))
+    }
+
+    /// For a box that `pipeosd` took out by itself, when this one took its
+    /// place (#433): the others are told at once, and so is it if it is there.
+    /// What it was given is listed as for any that is taken out.
+    pub fn replaced(&self, id: &str, name: &str) {
+        let at = held(&self.state).peers.get(id).map(|peer| peer.at);
+        let note = Request::NoteTakenOut {
+            id: id.into(),
+            name: format!("the old {name}"),
+        };
+        if let Err(why) = self.door.ask(&note) {
+            eprintln!("pipeos: what {name} was given could not be listed: {why}");
+        }
+        match self.change(&Request::Cluster {}) {
+            Ok(()) => self.tell_of_removal(id, at),
+            Err(why) => eprintln!("pipeos: the others are not told yet: {why}"),
+        }
+    }
+
+    fn tell_of_removal(&self, id: &str, at: Option<Ipv4Addr>) {
         // the others first, so that there is nobody left who would listen to it
         let others: Vec<Ipv4Addr> = {
             let state = held(&self.state);
@@ -614,9 +658,6 @@ impl Boxes {
                 let _ = talk.ask(&Ask::Here(here));
             }
         }
-        listed
-            .map(drop)
-            .map_err(|why| format!("the box is taken out, but what it was given could not be listed: {why}"))
     }
 
     /// Copies an account to the boxes `to`, or takes the copies away from
@@ -1378,6 +1419,13 @@ impl Boxes {
                     .filter(|account| account.role == Role::Owner)
                     .map(|account| self.person(account))
                     .collect(),
+            }),
+            Ask::LastHeard { id } if member => Ok(Told::LastHeard {
+                at: self
+                    .members()
+                    .into_iter()
+                    .find(|one| one.id == id)
+                    .and_then(|one| one.seen),
             }),
             // whether it is a member still, pipeosd looks at again
             Ask::TakeAccount(account) if member => {

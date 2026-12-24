@@ -94,9 +94,26 @@ pub const GIVEN: Part = Part {
     upgrade: |_, content| content,
 };
 
+/// That this box was taken out of a cluster (`membership.rs`).
+pub const LEFT: Part = Part {
+    name: "left",
+    writes: 1,
+    reads: 1..=1,
+    upgrade: |_, content| content,
+};
+
 /// Every part there is. Anything else in the state directory is not saved
 /// state.
-pub const PARTS: &[&Part] = &[&NAME, &ACCOUNTS, &CERTIFICATES, &CLUSTER, &SEEN, &HEARD_JOBS, &GIVEN];
+pub const PARTS: &[&Part] = &[
+    &NAME,
+    &ACCOUNTS,
+    &CERTIFICATES,
+    &CLUSTER,
+    &SEEN,
+    &HEARD_JOBS,
+    &GIVEN,
+    &LEFT,
+];
 
 /// A part as it lies in its file.
 #[derive(Serialize, Deserialize)]

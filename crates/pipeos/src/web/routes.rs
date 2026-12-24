@@ -44,6 +44,9 @@ pub const TABLE: &[(&str, &str, Who)] = &[
     ("GET", "/recover", Anyone),
     ("POST", "/recover", Anyone),
     ("GET", "/", Viewer),
+    ("GET", "/help", Viewer),
+    // some pages say what to do about what is shown before anyone signs in
+    ("GET", "/help/one", Anyone),
     ("GET", "/cluster", Viewer),
     ("GET", "/cluster/now", Viewer),
     ("POST", "/cluster/accept", Owner),
@@ -51,6 +54,7 @@ pub const TABLE: &[(&str, &str, Who)] = &[
     ("POST", "/cluster/remove", Owner),
     ("GET", "/cluster/removed", Owner),
     ("POST", "/cluster/removed/done", Owner),
+    ("POST", "/cluster/left", Owner),
     ("POST", "/cluster/team", Owner),
     ("POST", "/team/ask", Owner),
     ("POST", "/cluster/role", Owner),

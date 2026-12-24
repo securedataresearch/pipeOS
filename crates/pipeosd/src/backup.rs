@@ -23,6 +23,7 @@
 //! so a box that had its code before this was built has no key until a new
 //! code is made.
 
+use std::collections::BTreeMap;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt, chown};
@@ -378,16 +379,16 @@ fn take(from: &mut impl Read, places: Option<Places<'_>>) -> io::Result<()> {
             .components()
             .all(|part| matches!(part, Component::Normal(_)));
         let first = path.split('/').next().unwrap_or_default();
-        let known = match (place, places) {
-            (0, Some(places)) => kind == b'F' && places.parts.contains(&path.as_str()),
-            (0, None) => kind == b'F' && !path.contains('/'),
-            (1, _) => OF_DATA.contains(&first) || (kind == b'F' && typed_key(&path)),
+        let known = match place {
+            0 => kind == b'F' && !path.contains('/'),
+            1 => OF_DATA.contains(&first) || (kind == b'F' && typed_key(&path)),
             _ => false,
         };
         if !plain || !known || !matches!(kind, b'D' | b'F') {
             return Err(io::Error::other("the backup holds something that is not a backup's"));
         }
-        let Some(places) = places else {
+        // of the saved state, only the parts that were asked for
+        let Some(places) = places.filter(|places| place != 0 || places.parts.contains(&path.as_str())) else {
             io::copy(&mut from.take(length), &mut io::sink())?;
             continue;
         };
@@ -484,6 +485,55 @@ fn newest(drive: &mut File, code: &str) -> Result<(u64, Head, Key), String> {
             "there is no backup on this drive".into()
         }
     })
+}
+
+/// The parts of the saved state, by name, as a backup has them.
+pub type Parts = BTreeMap<String, Vec<u8>>;
+
+/// Reads the saved state at the start of a backup, which [`all`] wrote
+/// before anything of the data volume.
+fn state_parts(from: &mut impl Read) -> io::Result<Parts> {
+    let mut parts = Parts::new();
+    loop {
+        let [kind] = number(from)?;
+        if kind != b'F' {
+            return Ok(parts);
+        }
+        let [place] = number(from)?;
+        if place != 0 {
+            return Ok(parts);
+        }
+        let _mode_owner_group: [u8; 12] = number(from)?;
+        let mut path = vec![0; usize::from(u16::from_be_bytes(number(from)?))];
+        from.read_exact(&mut path)?;
+        let length = u64::from_be_bytes(number(from)?);
+        let mut content = Vec::new();
+        if length > MB || from.take(length).read_to_end(&mut content)? as u64 != length {
+            return Err(io::Error::other("the backup is damaged"));
+        }
+        parts.insert(String::from_utf8(path).map_err(io::Error::other)?, content);
+    }
+}
+
+/// What the newest backup on the drive that the code opens says of the box
+/// it is of. Nothing is changed.
+pub fn look(drive: &mut File, code: &str) -> Result<(Head, Parts), String> {
+    let (start, head, key) = newest(drive, code)?;
+    let which: [u8; 16] = unhex(&head.which)
+        .and_then(|which| which.try_into().ok())
+        .ok_or("the backup is damaged")?;
+    let mut read = || {
+        drive.seek(SeekFrom::Start(start + HEAD))?;
+        state_parts(&mut Opening {
+            pieces: Pieces::of(&key, &which).map_err(io::Error::other)?,
+            drive: &mut *drive,
+            held: Vec::new(),
+            given: 0,
+            left: head.pieces,
+        })
+    };
+    let parts = read().map_err(failed("the backup cannot be read"))?;
+    Ok((head, parts))
 }
 
 /// Brings back the newest backup on the drive that the code opens: all of
@@ -606,6 +656,13 @@ mod tests {
         assert!(!new.join("vault/key").exists());
         // and it can make its own backups from then on
         assert!(has_key(&data));
+
+        // a look gives the saved state; a part not asked for is not brought
+        let (head, parts) = look(&mut drive, "otter-12 plum-07").unwrap();
+        assert_eq!((head.at, parts["name"].as_slice()), (200, b"reception".as_slice()));
+        fs::write(state.join("name"), "its own").unwrap();
+        bring_back(&mut drive, Places { parts: &[], ..there }, "otter-12 plum-07").unwrap();
+        assert_eq!(fs::read_to_string(state.join("name")).unwrap(), "its own");
 
         // a piece that was changed on the drive: nothing on the box changes
         let (start, _, _) = newest(&mut drive, "otter-12 plum-07").unwrap();

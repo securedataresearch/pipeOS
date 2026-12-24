@@ -595,25 +595,70 @@ fn back_up_when_due(settings: &Settings) {
     backup::note(&settings.data_volume, now, &done);
 }
 
-/// Only onto a box that nobody has claimed and that is in no cluster: it
-/// becomes the box the backup is of.
+/// The box a backup on a drive is of, for the Owner to see before it is
+/// brought back.
+fn look_at_backup(drive: &str, code: &str, settings: &Settings) -> Result<Response, String> {
+    let mut drive = backup_drive(drive, settings)?;
+    let (head, parts) = backup::look(&mut drive, &accounts::as_made(code)?)?;
+    let was = parts
+        .get(state::CLUSTER.name)
+        .map(|part| membership::of_backup(part))
+        .transpose()?;
+    let (id, name, others) = was.unwrap_or_default();
+    Ok(Response::Backed {
+        name: if head.name.is_empty() { name } else { head.name },
+        at: head.at,
+        id,
+        others,
+    })
+}
+
+/// Only onto a box that nobody has claimed: it takes on the people, jobs
+/// and files of the box the backup is of. It never takes that box's keys for
+/// speaking to others. One that is in a cluster already has taken the dead
+/// box's place in it when this returns (#433).
 fn bring_back(drive: &str, code: &str, settings: &Settings) -> Result<String, String> {
     health::data_volume_is_mounted(&places(settings))?;
     let _one = membership::one_at_a_time();
     let state = || state::State::at(&settings.state_dir);
     let (people, _, _) = accounts::Accounts::of(state()).list()?;
-    if !people.is_empty() || membership::Cluster::of(state()).has_others()? {
+    if !people.is_empty() {
         return Err("a backup is brought back onto a new box only, and this one is in use".into());
     }
+    let cluster = membership::Cluster::of(state());
+    let in_one = cluster.has_others()?;
     let mut drive = backup_drive(drive, settings)?;
-    let places = backup::Places {
-        state: &settings.state_dir,
-        parts: &BACKED_UP,
-        data: &settings.data_volume,
-    };
     // typed off paper: as the box wrote it when it made the key
     let code = accounts::as_made(code)?;
+    let (_, parts) = backup::look(&mut drive, &code)?;
+    let was = parts
+        .get(state::CLUSTER.name)
+        .map(|part| membership::of_backup(part))
+        .transpose()?;
+    // in a cluster, the certificates are the cluster's and stay
+    let restored: &[&str] = if in_one {
+        &[state::ACCOUNTS.name]
+    } else {
+        &[state::NAME.name, state::ACCOUNTS.name, state::CERTIFICATES.name]
+    };
+    let places = backup::Places {
+        state: &settings.state_dir,
+        parts: restored,
+        data: &settings.data_volume,
+    };
     let head = backup::bring_back(&mut drive, places, &code)?;
+    jobs::all_from_now(&settings.data_volume)?;
+    if let Some((dead, listed, others)) = was {
+        if others {
+            accounts::Accounts::of(state()).copied_to_nobody()?;
+        }
+        let name = if head.name.is_empty() { &listed } else { &head.name };
+        if in_one {
+            cluster.take_place_of(&dead, name)?;
+        } else if state::check_name(name).is_ok() {
+            cluster.name_this_box(name)?;
+        }
+    }
     // one from before codes were long is not let near the volume: the first
     // page asks for a new one
     if accounts::is_strong(&code) {
@@ -685,6 +730,8 @@ fn run_jobs_on_time(settings: &Arc<Settings>) {
             Err(_) => {}
         }
         let due = health::data_volume_is_mounted(&places(settings)).and_then(|()| {
+            // not while a backup is being brought back
+            let _one = membership::one_at_a_time();
             let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
             let (due, ahead) = jobs::due(&settings.data_volume, now.map_or(0, |now| now.as_secs()))?;
             if due.is_empty() && ahead.is_empty() {

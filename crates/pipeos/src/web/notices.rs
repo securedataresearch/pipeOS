@@ -8,7 +8,8 @@ use std::path::Path;
 use door::{Account, Job, Request, Response};
 
 use super::Web;
-use super::html::{esc, icon, is_owner, row};
+use super::help::Warning;
+use super::html::{esc, icon, is_owner, warning_row};
 use super::jobs::size;
 use crate::work::{nearly_full, room};
 
@@ -25,7 +26,13 @@ pub(super) fn failed_jobs(who: &Account, jobs: &[Job]) -> String {
             (last.at.clone(), String::new())
         };
         let name = format!("The job {} did not work", job.name);
-        Some(row(&icon("no", "bad"), &name, &second, &end))
+        Some(warning_row(
+            &icon("no", "bad"),
+            &name,
+            &second,
+            &end,
+            Warning::JobFailed,
+        ))
     });
     rows.collect()
 }
@@ -43,7 +50,7 @@ pub(super) fn waiting_jobs(jobs: &[Job]) -> String {
         let name = format!("The job {} waits for a key", job.name);
         let second = format!("It needs {needs}. Type {them} in on the Secrets page.");
         let end = r#"<a class="btn" href="/secrets">See secrets</a>"#;
-        Some(row(&icon("key", ""), &name, &second, end))
+        Some(warning_row(&icon("key", ""), &name, &second, end, Warning::KeyMissing))
     });
     rows.collect()
 }
@@ -72,7 +79,7 @@ pub(super) fn full_disk(who: &Account, folder: &Path) -> String {
     } else {
         ""
     };
-    row(&icon("no", "bad"), name, &second, end)
+    warning_row(&icon("no", "bad"), name, &second, end, Warning::DiskFull)
 }
 
 impl Web {
@@ -92,6 +99,6 @@ impl Web {
         }
         let name = format!("Version {} was rejected", last.version);
         let end = r#"<a class="btn" href="/updates">See updates</a>"#;
-        row(&icon("no", "bad"), &name, &second, end)
+        warning_row(&icon("no", "bad"), &name, &second, end, Warning::VersionRejected)
     }
 }

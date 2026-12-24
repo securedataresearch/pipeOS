@@ -113,7 +113,23 @@ whose new box does not appear, or shows another cluster, starts it again from
 its stick.
 
 A box that joined has no accounts. It shows which cluster it is in, and
-nobody can claim it: whoever could would be an Owner of a member.
+nobody can claim it: whoever could would be an Owner of a member. The one
+way to put accounts on it from its own page is to restore a box onto it,
+which takes a backup on a drive plugged into the machine and that backup's
+recovery code.
+
+**Replacing a box that died** (#433). The replacement is a new box: it is
+accepted as any other (2 above), with keys of its own. The Cluster page then
+offers "Restore a box onto it", which leads to the replacement's own page.
+There the drive with the dead box's backups and its recovery code bring back
+its people, jobs, files and keys for jobs. Its keys for speaking to the
+others are in the backup, to say which box it was, and are never restored.
+Before anything is changed the page says when the backup was made and what
+is lost, with when the other boxes last heard the dead one, and says so if
+it still answers. The dead box is then removed from the list, and the
+replacement takes its name and role. Schedules begin again from that moment.
+A dead box that is switched on after all hears that it was removed, and its
+first page says so.
 
 Leaving: an Owner removes a box from any member. The others stop accepting
 its keys at once, and it goes back to being by itself when it next hears them. Accounts and secrets that were copied to it from
@@ -136,6 +152,7 @@ out only that it was. The last three are for a box that waits.
 | `work-for` | the same, as much as the named person's role there lets them see |
 | `files-for` | names and sizes of its files, if the named person's role there opens them |
 | `owners` | who its Owners are, by name and the box each account was made on |
+| `last-heard` | when that box last heard the named one |
 | `count` | a piece of numbers sieved for primes |
 | `take-account` | an account an Owner copies there |
 | `drop-account` | the same account taken away again |
@@ -157,7 +174,7 @@ What is read, and only this:
 - who its Owners are, to say who may be told of its jobs while it is down;
 - what it gave a box that was taken out, to list it for the Owner: names of
   accounts and of keys, never a password or a key (#428);
-- the member list;
+- the member list, and when a named box of it was last heard;
 - to sieve a piece of numbers for primes (#549): the one thing a box does
   for another. It is built in, has a largest size, runs without root after
   everything else on the box, and one at a time. What comes back is how
