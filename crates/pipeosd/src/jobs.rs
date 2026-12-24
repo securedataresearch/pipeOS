@@ -521,18 +521,13 @@ pub fn list(data: &Path, working: &Working) -> Result<Vec<Job>, String> {
             (Some(when), Some(zone)) => when::around(when, zone, now()).1.map(|next| zone.says(next)),
             _ => None,
         };
-        let runs = working.last_of_history(&name, RUNS_SHOWN);
+        let (runs, started) = runs_of(&folder, working, &name);
         let refusals = |at| if at == 0 { LAST_REFUSALS_SHOWN } else { REFUSALS_SHOWN };
         let runs = runs.iter().enumerate();
         let runs = runs
             .filter_map(|(at, line)| run_of(line, zone.as_ref(), refusals(at)))
             .collect();
         let running = RUNNING.lock().unwrap_or_else(PoisonError::into_inner).contains(&folder);
-        let started = STARTED
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .get(&folder)
-            .copied();
         let current = started.map(|started| current_run(started, zone.as_ref(), now()));
         Job {
             name,
@@ -585,6 +580,13 @@ fn current_run(started: u64, zone: Option<&when::Zone>, now: u64) -> JobRun {
         problem: None,
         network: EgressSummary::default(),
     }
+}
+
+/// The last lines of a job's history, and when the run going on began, if
+/// there is one. Both are of one moment: see [`Running::ended`].
+fn runs_of(folder: &Path, working: &Working, name: &str) -> (Vec<String>, Option<u64>) {
+    let started = STARTED.lock().unwrap_or_else(PoisonError::into_inner);
+    (working.last_of_history(name, RUNS_SHOWN), started.get(folder).copied())
 }
 
 /// A moment as clocks where the job's schedule is say it, or else in UTC.
@@ -816,6 +818,14 @@ impl Running {
         let mut running = RUNNING.lock().unwrap_or_else(PoisonError::into_inner);
         running.insert(folder.into()).then(|| Running(folder.into()))
     }
+
+    /// Puts the run in the job's history and, in the same step, stops showing
+    /// it as going on: a page never lists it twice, nor misses it.
+    fn ended(&self, working: &Working, name: &str, line: &str) -> Result<(), String> {
+        let mut started = STARTED.lock().unwrap_or_else(PoisonError::into_inner);
+        started.remove(&self.0);
+        working.add_to_history(name, line)
+    }
 }
 
 impl Drop for Running {
@@ -855,7 +865,7 @@ pub fn run(
     if !folder.is_dir() {
         return Err(format!("there is no job {name}"));
     }
-    let Some(_running) = Running::begin(&folder) else {
+    let Some(running) = Running::begin(&folder) else {
         return Err(format!("the job {name} is already running"));
     };
     // only now: until here the job could be removed, and another made
@@ -996,7 +1006,7 @@ pub fn run(
         started: started_at,
     };
     let line = serde_json::to_string(&line).unwrap_or_default();
-    if let Err(why) = working.add_to_history(name, &line) {
+    if let Err(why) = running.ended(working, name, &line) {
         eprintln!("pipeosd: {why}");
     }
     if ended.is_err() {
@@ -1164,16 +1174,23 @@ mod tests {
     #[test]
     fn a_run_going_on_is_shown_from_when_its_start_is_written_down_until_it_ends() {
         let dir = std::env::temp_dir().join(format!("pipeosd-current-{}", std::process::id()));
-        fs::create_dir_all(&dir).unwrap();
-        let started = |folder: &Path| STARTED.lock().unwrap().get(folder).copied();
+        fs::create_dir_all(dir.join("stick/history")).unwrap();
+        let working = Working::new(&dir.join("memory"), &dir.join("stick"));
+        let seen = || {
+            let (lines, started) = runs_of(&dir, &working, "report");
+            (lines.len(), started)
+        };
         let run = Running::begin(&dir).unwrap();
-        assert_eq!(started(&dir), None);
+        assert_eq!(seen(), (0, None));
         let began = write_started(&dir).unwrap();
         // also when the run before it began in the same second
-        assert_eq!(started(&dir), Some(began));
+        assert_eq!(seen(), (0, Some(began)));
         assert_eq!(current_run(began, None, began + 90).seconds, 90);
+        // once it is in the history it is no longer going on, though the job
+        // is not yet done with
+        run.ended(&working, "report", "{}").unwrap();
+        assert_eq!(seen(), (1, None));
         drop(run);
-        assert_eq!(started(&dir), None);
         fs::remove_dir_all(&dir).unwrap();
     }
 
