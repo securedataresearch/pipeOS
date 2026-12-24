@@ -64,7 +64,9 @@ fn say_line(now: String) {
         return;
     }
     if let Ok(mut console) = std::fs::OpenOptions::new().write(true).open("/dev/console") {
-        let _ = writeln!(console, "{now}");
+        // in one piece, or what another program says comes between the line
+        // and its end
+        let _ = console.write_all(format!("{now}\n").as_bytes());
     }
     *said = now;
 }

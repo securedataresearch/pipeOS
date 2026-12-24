@@ -398,7 +398,7 @@ sed '/^by hand:/q' "$t/clock" | grep -q '^pass$' && sed '/^by hand:/q' "$t/clock
 row "a box that reaches no time server starts and is healthy, and a clock before its version was made is reported as wrong" "$r"
 after 'by hand:' 1 | grep -q '^clock     2030-03-17 17:4. UTC, last set 2030-03-17 17:46 UTC$' && grep -Eq '^own clock off by: -?[0-2]$' "$t/clock" \
     && after 'too early:' 1 | grep -q '^pipeos: refused: that time is before' && r=ok || r=no
-[ "$r" = ok ] || show "$t/clock"
+[ "$r" = ok ] || cat "$t/clock"
 row "pipeosd sets the clock and the machine's own when asked, and not to a time before its version was made" "$r"
 after 'by the server:' 1 | grep -q '^clock     2031-02-27 .*, last set 2031-02-27 ' && grep -q '^saved: 19300000' "$t/clock" && r=ok || r=no
 [ "$r" = ok ] || show "$t/clock"
