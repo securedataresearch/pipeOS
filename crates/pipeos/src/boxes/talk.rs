@@ -47,6 +47,10 @@ pub enum Ask {
     /// When did you last hear the box with this id? For the page that brings
     /// a box back from a backup, which says what is lost. From a member.
     LastHeard { id: String },
+    /// I am taking the place of the box `id`, which is dead. Which accounts
+    /// did you copy to it? Hand them to me as they are now, and count me as
+    /// having them. From a member.
+    InPlaceOf { id: String },
     /// Sieve this piece, and say what is in it: how many primes, the first
     /// and the last, and the largest gaps. From a member.
     Count(Piece),
@@ -113,6 +117,10 @@ pub enum Told {
     /// In seconds since 1970, if it ever was.
     LastHeard {
         at: Option<u64>,
+    },
+    /// The accounts a box had copied to the one whose place is taken.
+    Copies {
+        accounts: Vec<AccountCopy>,
     },
     /// The person asked for has no account here.
     NoAccount {},

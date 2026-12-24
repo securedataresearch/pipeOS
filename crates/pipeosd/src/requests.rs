@@ -222,8 +222,8 @@ fn carried_out(request: &Request, settings: &Settings) -> Result<Response, Strin
             Response::BackedUp {}
         }
         Request::LookAtBackup { drive, code } => look_at_backup(drive, code.text(), settings)?,
-        Request::BringBack { drive, code } => {
-            let name = bring_back(drive, code.text(), settings)?;
+        Request::BringBack { drive, code, copies } => {
+            let name = bring_back(drive, code.text(), copies, settings)?;
             // what this pipeosd holds in memory is the box that was here
             thread::spawn(|| {
                 thread::sleep(Duration::from_secs(2));

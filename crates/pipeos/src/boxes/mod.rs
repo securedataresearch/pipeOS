@@ -22,7 +22,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use cluster::{Authority, EVERY, Member, Members, Name, QUIET};
 use crypto::password;
 use crypto::tls::{Identity, KnownBy, Link, Timed};
-use door::{Account, HeardJobs, Person, Request, Response, Role, TakenOut, Verdict};
+use door::{Account, AccountCopy, Copied, HeardJobs, Person, Request, Response, Role, TakenOut, Verdict};
 
 use crate::announce;
 use crate::asks::{Asks, NOT_AN_ANSWER};
@@ -626,6 +626,59 @@ impl Boxes {
             }
         });
         theirs.into_iter().filter_map(|(_, at)| at).chain(mine).max()
+    }
+
+    /// For a box that is about to take the place of `dead` (#433): asks each
+    /// of the boxes `homes` for the accounts it had copied there, which it
+    /// counts as copied to this one from then on. With them, the names of
+    /// the boxes that did not hand theirs over.
+    pub fn copies_of(&self, dead: &str, homes: &[Shown]) -> (Vec<Copied>, Vec<String>) {
+        let said = self.of_each(homes.to_vec(), |one, at| {
+            self.ask_box(&one.id, at, &Ask::InPlaceOf { id: dead.into() })
+        });
+        let (mut copies, mut silent) = (Vec::new(), Vec::new());
+        for (one, said) in said {
+            match said {
+                Some(Told::Copies { accounts }) => copies.extend(accounts.into_iter().map(|account| Copied {
+                    from: one.id.clone(),
+                    account,
+                })),
+                _ => silent.push(one.name),
+            }
+        }
+        (copies, silent)
+    }
+
+    /// The other side of [`Boxes::copies_of`]: what this box had copied to
+    /// `dead`, for the member `to` that takes its place. Not while `dead`
+    /// answers here: its accounts are its own then.
+    fn hand_over(&self, dead: &str, to: &str) -> Result<Vec<AccountCopy>, String> {
+        if !self.has_listened() || self.members().iter().any(|one| one.id == dead && one.up) {
+            return Err("that box answers, or may".into());
+        }
+        let mut copies = Vec::new();
+        for account in self.accounts()? {
+            let had = account.copied_to.iter().any(|id| id == dead);
+            if account.from.is_some() || !had {
+                continue;
+            }
+            let copy = Request::CopyOfAccount {
+                name: account.name.clone(),
+                to: to.into(),
+            };
+            let Response::AccountCopy { account: copy } = self.door.ask(&copy)? else {
+                return Err(NOT_AN_ANSWER.into());
+            };
+            let mut now = account.copied_to;
+            now.retain(|id| id != to);
+            now.push(to.into());
+            self.door.ask(&Request::SetCopies {
+                name: account.name,
+                to: now,
+            })?;
+            copies.push(copy);
+        }
+        Ok(copies)
     }
 
     /// Takes a box out of the cluster, and tells it if it is there.
@@ -1545,6 +1598,9 @@ impl Boxes {
                     .into_iter()
                     .find(|one| one.id == id)
                     .and_then(|one| one.seen),
+            }),
+            Ask::InPlaceOf { id: dead } if member => Ok(Told::Copies {
+                accounts: self.hand_over(&dead, &id)?,
             }),
             // whether it is a member still, pipeosd looks at again
             Ask::TakeAccount(account) if member => {

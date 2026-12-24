@@ -157,6 +157,16 @@ pub struct AccountCopy {
     pub password: Secret,
 }
 
+/// An account another box copied, and the id of that box.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Copied {
+    /// The box it was made on.
+    pub from: String,
+    /// The account as that box has it.
+    pub account: AccountCopy,
+}
+
 /// A box that was taken out of the cluster, and what it was given
 /// (`docs/cluster.md` section 8).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -911,6 +921,9 @@ pub enum Request {
         drive: String,
         /// The recovery code of the box the backup is of.
         code: Secret,
+        /// The accounts other boxes had copied to that one, as they have
+        /// them now: in a cluster, the only copies the box gets.
+        copies: Vec<Copied>,
     },
     /// Take a version list: which versions this box may be offered. It is
     /// refused unless both release keys signed it and it is no older than
@@ -1361,6 +1374,8 @@ pub enum Response {
         id: String,
         /// Whether other boxes were in its cluster.
         others: bool,
+        /// The ids of the boxes that accounts on it were copied from.
+        from: Vec<String>,
     },
     /// The answer to [`Request::BringBack`]: the box is as it was, and
     /// restarts.
@@ -1864,6 +1879,7 @@ mod tests {
             Request::BringBack {
                 drive: "sdb-9".into(),
                 code: Secret::new("x".into()),
+                copies: Vec::new(),
             },
             Request::AcceptList {
                 list: "{}".into(),

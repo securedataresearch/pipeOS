@@ -612,7 +612,13 @@ fn look_at_backup(drive: &str, code: &str, settings: &Settings) -> Result<Respon
         .map(|part| membership::of_backup(part))
         .transpose()?;
     let (id, name, others) = was.unwrap_or_default();
+    let from = parts
+        .get(state::ACCOUNTS.name)
+        .map(|part| accounts::copied_from(part))
+        .transpose()?
+        .unwrap_or_default();
     Ok(Response::Backed {
+        from,
         name: if head.name.is_empty() { name } else { head.name },
         at: head.at,
         id,
@@ -624,7 +630,7 @@ fn look_at_backup(drive: &str, code: &str, settings: &Settings) -> Result<Respon
 /// and files of the box the backup is of. It never takes that box's keys for
 /// speaking to others. One that is in a cluster already has taken the dead
 /// box's place in it when this returns (#433).
-fn bring_back(drive: &str, code: &str, settings: &Settings) -> Result<String, String> {
+fn bring_back(drive: &str, code: &str, copies: &[door::Copied], settings: &Settings) -> Result<String, String> {
     health::data_volume_is_mounted(&places(settings))?;
     let _one = membership::one_at_a_time();
     let state = || state::State::at(&settings.state_dir);
@@ -661,10 +667,23 @@ fn bring_back(drive: &str, code: &str, settings: &Settings) -> Result<String, St
     };
     let head = backup::bring_back(&mut drive, places, &code)?;
     jobs::all_from_now(&settings.data_volume)?;
-    if let Some((dead, listed, others)) = was {
-        if others {
-            accounts::Accounts::of(state()).copied_to_nobody()?;
+    // the copies in the backup may be old, and their home boxes do not know
+    // that they are here
+    let people = accounts::Accounts::of(state());
+    if in_one {
+        let dead = was.as_ref().map(|was| was.0.as_str());
+        let mut now = Vec::new();
+        for copy in copies {
+            if Some(copy.from.as_str()) != dead && cluster.has_other(&copy.from)? {
+                now.push(copy.clone());
+            }
         }
+        people.replace_copied(now)?;
+    } else if was.as_ref().is_some_and(|was| was.2) {
+        // by itself, as a box that was taken out is
+        people.forget_copied()?;
+    }
+    if let Some((dead, listed, _)) = was {
         let name = if head.name.is_empty() { &listed } else { &head.name };
         if in_one {
             cluster.take_place_of(&dead, name)?;

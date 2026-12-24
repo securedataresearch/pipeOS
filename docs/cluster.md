@@ -124,6 +124,14 @@ offers "Restore a box onto it", which leads to the replacement's own page.
 There the drive with the dead box's backups and its recovery code bring back
 its people, jobs, files and keys for jobs. Its keys for speaking to the
 others are in the backup, to say which box it was, and are never restored.
+Nor are the accounts that had been copied to the dead box: they may have been
+changed or taken away since. Each box that made some is asked for them as
+they are now, and counts the replacement as having them from then on, so that
+a later change or removal there reaches it. A box hands them over only while
+it does not hear the dead one. One that is switched off cannot, and the page
+says so: an Owner copies them again afterwards. A member is believed when it
+says that it takes a box's place, so one that somebody got hold of could be
+handed the accounts, with their passwords as kept, of a box that is down.
 Before anything is changed the page says when the backup was made and what
 is lost, with when the other boxes last heard the dead one, and says so if
 it still answers. The dead box is then removed from the list, and the
@@ -153,6 +161,7 @@ out only that it was. The last three are for a box that waits.
 | `files-for` | names and sizes of its files, if the named person's role there opens them |
 | `owners` | who its Owners are, by name and the box each account was made on |
 | `last-heard` | when that box last heard the named one |
+| `in-place-of` | the accounts it copied to a box it no longer hears, for the one that takes its place |
 | `count` | a piece of numbers sieved for primes |
 | `take-account` | an account an Owner copies there |
 | `drop-account` | the same account taken away again |
