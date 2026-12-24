@@ -159,7 +159,10 @@ rm "$grubenv"
 ask update "$t/image"
 echo "$rc$out" | grep -q '^1pipeos: refused: GRUB could not be told to try slot b' \
     && [ "$(cat "$t/data/system/slots")" = '{"format":1,"good":"a","trying":null,"repairs":0}' ] && [ ! -e "$t/restarts" ] && r=ok || r=no
-row "update FILE: if GRUB cannot be told, nothing is left waiting to be tried and the box does not restart" "$r"
+# what is saved from then on is kept, and goes to no slot (#415)
+before=$(sums none); ask name later; stop; on_slot a; ask name
+[ "$out" = later ] && [ "$(sums none)" = "$before" ] || { r=no; echo "after it: $out"; }
+row "update FILE: if GRUB cannot be told, nothing is left waiting to be tried and the box does not restart; what is saved after it is kept" "$r"
 stop
 
 # the copy of GRUB's two words on the data volume (#375), which is the

@@ -212,10 +212,10 @@ impl Web {
                 Ok(Answer::go_to("/sign-in"))
             }
             ("POST", "/recovery-code/kept", Some(_)) => self.ask(&Request::RecoveryCodeKept {}).map(|_| {
-                let then = if asked.typed("then") == "setup" {
-                    "/setup/done"
-                } else {
-                    "/users"
+                let then = match asked.typed("then") {
+                    "setup" => "/setup/done",
+                    "home" => "/",
+                    _ => "/users",
                 };
                 Answer::go_to(then)
             }),
@@ -565,7 +565,7 @@ impl Web {
                 &icon("key", ""),
                 "Nobody has confirmed the recovery code",
                 "This is still open. A code is never shown twice: make a new one, and write it down",
-                r#"<form method="post" action="/users/recovery-code"><input type="hidden" name="then" value="setup"><button class="btn">Make a new code</button></form>"#,
+                r#"<form method="post" action="/users/recovery-code"><input type="hidden" name="then" value="home"><button class="btn">Make a new code</button></form>"#,
                 Warning::CodeNotConfirmed,
             );
         }
@@ -867,7 +867,10 @@ impl Web {
 
     /// `then` is "setup" from the first page, where setup is still open.
     fn new_code(&self, then: &str) -> Result<Answer, String> {
-        let then = if then == "setup" { "setup" } else { "users" };
+        let then = ["setup", "home"]
+            .into_iter()
+            .find(|one| *one == then)
+            .unwrap_or("users");
         match self.ask(&Request::NewRecoveryCode {})? {
             Response::RecoveryCode { code } => Ok(code_page(&code, then, None)),
             _ => Err(NOT_AN_ANSWER.into()),
