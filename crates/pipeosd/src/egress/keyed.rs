@@ -562,12 +562,11 @@ fn not_named(
         // without what follows a `?`, which may be long
         _ => format!("{} {path}", head.method),
     };
-    // a job has a say in these words, and could put its own word there
-    let asked: Vec<char> = keys
-        .without_words(asked)
-        .chars()
-        .filter(|c| c.is_ascii_graphic() || *c == ' ')
-        .collect();
+    // a job has a say in these words, and could put its own word there:
+    // it is looked for in what is left once every other character is gone,
+    // or a word with one of those in its middle would be whole again
+    let plain: String = asked.chars().filter(|c| c.is_ascii_graphic() || *c == ' ').collect();
+    let asked: Vec<char> = keys.without_words(plain).chars().collect();
     let asked: String = if asked.len() > MOST {
         let end = &asked[asked.len() - (MOST - BEGINNING - 3)..];
         asked[..BEGINNING].iter().chain(&['.'; 3]).chain(end).collect()
