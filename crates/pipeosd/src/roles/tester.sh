@@ -54,7 +54,16 @@ $title
 $piece
 
 See what was changed, with: git diff $base...HEAD
-Try it as somebody would who has to live with it: run its tests, and run the program itself if there is one. Change nothing, and do not merge. Say in a few plain sentences what you tried and what you found. Then end with one last line, which is exactly PASS, or FAIL: and the reason in one sentence."
+Try it as somebody would who has to live with it: run its tests, and run the program itself if there is one. Change nothing, and do not merge."
+    if [ -f CLAUDE.md ]; then
+        # a repository that says how it is worked in says how it is tested
+        prompt="$prompt
+
+How this repository is worked in, and how its tests are run, is said in its file CLAUDE.md. Read that first and keep to it."
+    fi
+    prompt="$prompt
+
+Say in a few plain sentences what you tried and what you found. Then end with one last line, which is exactly PASS, or FAIL: and the reason in one sentence."
     said=$(claude -p "$prompt" --permission-mode bypassPermissions 2>&1) || {
         say "the assistant stopped: $(printf '%s\n' "$said" | tail -n 1)"
         sleep 60
@@ -95,16 +104,18 @@ is_it_in() {
     esac
 }
 
+# Every request's first open piece is looked at, so one that waits for a
+# person holds up no other request.
 pass() {
-    for id in $(pieces); do
-        detail=$(thread "$id") || return 0
+    open=$(open_pieces) || return 0
+    for one in $(printf '%s\n' "$open" | tr ' ' ':'); do
+        # as it is now: trying the one before may have taken a while
+        detail=$(thread "${one%:*}") || return 0
         case "$(state_of "$detail")" in
-        merged | running) continue ;;
-        offered) try_it "$id" "$detail" ;;
-        passed) is_it_in "$id" "$detail" ;;
+        offered) try_it "${one%:*}" "$detail" ;;
+        passed) is_it_in "${one%:*}" "$detail" ;;
         esac
         cd "$HOME" || exit 1
-        return 0
     done
 }
 work

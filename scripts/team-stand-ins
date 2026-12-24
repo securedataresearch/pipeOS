@@ -4,7 +4,8 @@
 # GitHub is a folder of repositories with a file for each pull request. Read
 # with `.` by scripts/check-team and scripts/check-cluster, which have set $s
 # to a folder every user can reach, and have `within`. A role's job finds
-# them by their names in its own bin, before the system's.
+# them by their names in its own bin, before the system's, and a sleep
+# there too.
 mkdir -p "$s/board" && chmod 0755 "$s" && chmod 0777 "$s/board"
 # ---- the stand-ins. pipe: the board of group 7 is a folder, a thread a file
 cat > "$s/pipe" <<PIPE
@@ -41,7 +42,9 @@ PIPE
 # with a sentence around the list. What it was asked is kept to look at.
 cat > "$s/claude" <<'CLAUDE'
 #!/bin/sh
-# as Claude Code does: a key that is paid for by use is taken first
+# as Claude Code does: with --bare a subscription's token is not read
+case " $* ${ANTHROPIC_API_KEY:-}" in *" --bare "*" ") echo "Not logged in · Please run /login"; exit 1 ;; esac
+# and a key that is paid for by use is taken first
 case "${ANTHROPIC_API_KEY:-}/${CLAUDE_CODE_OAUTH_TOKEN:-}" in
 claude-key/*) echo "by use" > "$HOME/claude-was-paid" ;;
 /subscription) echo "by subscription" > "$HOME/claude-was-paid" ;;
@@ -110,7 +113,14 @@ case "\$1 \$2" in
 *) exit 2 ;;
 esac
 GH
-chmod 0755 "$s/pipe" "$s/claude" "$s/gh"
+# and a role waits a twentieth as long between its rounds as it does on a
+# box, so that a check is not mostly waiting
+cat > "$s/sleep" <<'SLEEP'
+#!/bin/sh
+if [ "$1" -ge 20 ] 2>/dev/null; then exec /bin/sleep "$(($1 / 20))"; fi
+exec /bin/sleep "$@"
+SLEEP
+chmod 0755 "$s/pipe" "$s/claude" "$s/gh" "$s/sleep"
 
 # stand_in JOB: puts them where the role's job in that folder finds them, and
 # has its run begun again: the first found none and waits a minute
@@ -118,7 +128,7 @@ stand_in() {
     job=$1
     within 30 test -d "$job/files" || return 1
     user=$(stat -c %u "$job/files")
-    mkdir -p "$job/files/bin" && cp "$s/pipe" "$s/claude" "$s/gh" "$job/files/bin/"
+    mkdir -p "$job/files/bin" && cp "$s/pipe" "$s/claude" "$s/gh" "$s/sleep" "$job/files/bin/"
     printf '[url "file://%s/remote/"]\n\tinsteadOf = https://github.com/\n[safe]\n\tdirectory = *\n' "$s" > "$job/files/.gitconfig"
     chown "$user" "$job/files/.gitconfig"
     setpriv --reuid "$user" --regid "$user" --clear-groups kill -KILL -1 2>/dev/null || true

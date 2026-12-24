@@ -377,6 +377,24 @@ pub fn set_key(data: &Path, name: &str, value: Option<&str>) -> Result<(), Strin
     write().map_err(|e| format!("the key was not kept: {e}"))
 }
 
+/// Ends the run of every job that is kept running and is handed the key
+/// `name`: a job takes its keys when it starts, so one that runs would go on
+/// with the old one, for most of an hour if it is a role's. The box starts
+/// it again as it does any kept job that ended.
+pub fn stop_kept_handed(data: &Path, name: &str) {
+    for job in names(data).unwrap_or_default() {
+        let folder = data.join("jobs").join(&job);
+        let plan = plan_of(&folder);
+        let running = || RUNNING.lock().unwrap_or_else(PoisonError::into_inner).contains(&folder);
+        if plan.kept && plan.keys.iter().any(|key| key == name) && running() {
+            eprintln!("pipeosd: the key {name} changed: the job {job} is started again with it");
+            if let Err(why) = stop(data, &job) {
+                eprintln!("pipeosd: {why}");
+            }
+        }
+    }
+}
+
 /// Sets where a job may reach on the network.
 pub fn set_egress(data: &Path, name: &str, hosts: &[String], max_bytes: Option<u64>, by: &str) -> Result<(), String> {
     let folder = folder_of(data, name)?;

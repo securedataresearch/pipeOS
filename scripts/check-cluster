@@ -53,7 +53,7 @@ switch_on() {
     rm -f "$b/door.sock"
     eval "holder=\$holder$1"
     # in the box's own network, as its jobs then are: each has its own ports
-    PATH="$t/bin:$PATH" nsenter -t "$holder" -n "$t/pipeosd-2027.03" --allow-uid "$(id -u)" --socket "$b/door.sock" --sys-root "$t/sys" \
+    PATH="$t/bin:$PATH" nsenter -t "$holder" -n "$t/pipeosd-2027.03" --allow-uid "$(id -u)" --manage-uid 802 --socket "$b/door.sock" --sys-root "$t/sys" \
         --data-volume "$d/box$1" --mounts "$b/mounts" --release-keys "$PWD/image/trial-keys" 2>>"$b/daemon.log" &
     eval "daemon$1=$!"; programs="$programs $!"
     until [ -S "$b/door.sock" ]; do sleep 0.05; done
@@ -244,11 +244,15 @@ for key in PIPE_RELAY_TOKEN ANTHROPIC_API_KEY GH_TOKEN; do get 1 /secrets/forget
 # then by every box. From the command line first, then from the page
 measured() { get 1 /cluster >/dev/null; grep -q 'Right: it is what is published' "$t/page"; }
 shares() { grep -o '[0-9][0-9]* pieces' "$t/page" | grep -vc '^0 '; }
-line=$("$bin/pipeos" --socket "$t/box1/door.sock" measure short 2>"$t/measure.log") && r=ok || r=no
+# as whoever manages the box over ssh (#440): that user is not the
+# dashboard's, and has the Cluster page measure. From the box's folder,
+# since no other user finds the way to it
+cp "$bin/pipeos" "$d/pipeos"; chmod 0755 "$d/pipeos" "$t/box1"; : > "$d/measure.log"; chmod 0666 "$d/measure.log"
+line=$(cd "$t/box1" && setpriv --reuid 802 --regid 802 --clear-groups "$d/pipeos" --socket door.sock measure short 2>"$d/measure.log") && r=ok || r=no
 echo "$line" | grep -q '^pipeOS record gaps, version [0-9]*: below 10^10, 4 boxes, alone .* right' || r=no
 measured && grep -q '455,052,511 primes and 35 record gaps below ten billion, the largest 354 after 4,302,407,359' "$t/page" \
-    && [ "$(shares)" = 4 ] || { r=no; echo "$line"; tail -n 3 "$t/measure.log"; }
-row "pipeos measure: one box and then four find the record gaps between the primes below ten billion, and they are the published ones ($(echo "$line" | sed -n 's/.*\(alone .* faster\).*/\1/p'))" "$r"
+    && [ "$(shares)" = 4 ] || { r=no; echo "$line"; tail -n 3 "$d/measure.log"; }
+row "pipeos measure, as whoever manages the box over ssh: one box and then four find the record gaps between the primes below ten billion, and they are the published ones ($(echo "$line" | sed -n 's/.*\(alone .* faster\).*/\1/p'))" "$r"
 
 get 1 /cluster/count -X POST -d below=100000000000 >/dev/null
 halfway() { get 1 /cluster >/dev/null; grep -q 'Every box together' "$t/page" && grep -Eq '>(2[0-9]|3[0-9]|4[0-9]) percent, ' "$t/page"; }

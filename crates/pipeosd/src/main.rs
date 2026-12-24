@@ -522,8 +522,10 @@ fn carry_out(request: &Request, settings: &Settings) -> Response {
         },
         Request::Keys {} | Request::SetKey { .. } | Request::RemoveKey { .. } | Request::TakeKey { .. } => {
             let done = close_directories(settings).and_then(|()| match request {
-                Request::SetKey { name, value } => jobs::set_key(&settings.data_volume, name, Some(value.text())),
-                Request::RemoveKey { name } => jobs::set_key(&settings.data_volume, name, None),
+                Request::SetKey { name, value } => jobs::set_key(&settings.data_volume, name, Some(value.text()))
+                    .map(|()| jobs::stop_kept_handed(&settings.data_volume, name)),
+                Request::RemoveKey { name } => jobs::set_key(&settings.data_volume, name, None)
+                    .map(|()| jobs::stop_kept_handed(&settings.data_volume, name)),
                 Request::TakeKey { from, name, value } => {
                     // not while that box is being removed
                     let _one = membership::one_at_a_time();
@@ -536,6 +538,7 @@ fn carry_out(request: &Request, settings: &Settings) -> Response {
                         return remote::set(&settings.state_dir, key).map(drop);
                     }
                     jobs::set_key(&settings.data_volume, name, value.as_ref().map(door::Secret::text))?;
+                    jobs::stop_kept_handed(&settings.data_volume, name);
                     let what = if value.is_some() {
                         "kept here for"
                     } else {

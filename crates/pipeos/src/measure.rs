@@ -32,6 +32,13 @@ fn place(door: &Path) -> PathBuf {
     door.parent().unwrap_or(Path::new(".")).join("dashboard/ask.sock")
 }
 
+/// Whether this user may ask there: the dashboard's own. Anyone else, as
+/// whoever manages the box over ssh, has the Cluster page measure
+/// (`commands::pages::measure`).
+pub fn is_ours(door: &Path) -> bool {
+    place(door).parent().is_some_and(|folder| fs::read_dir(folder).is_ok())
+}
+
 /// Answers `pipeos measure`, on threads of its own. Without it the pages
 /// work as they do: it is said, and no more.
 pub fn serve(boxes: Arc<Boxes>, door: &Path) {
