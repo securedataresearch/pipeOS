@@ -43,9 +43,9 @@ echo "typed-nowhere" > "$t/typed"; press 802 press /secrets/keep name=GH_TOKEN v
 press 802 show /secrets; b=$out
 press 802 press /users/add name=eve "password=four more plain words" role=owner; c="$rc $out"
 resident=$(stat -c %u "$t/data/jobs/resident/files")
-press "$resident" show /cluster; d=$rc
+press "$resident" show /; d=$rc
 web sam /secrets/resident -d go=on -o /dev/null
-press "$resident" show /cluster; e="$rc $out"
+press "$resident" show /; e="$rc $out"
 # and what a job says for itself is on its page, where an Owner reads it
 press 802 show "/jobs/one?job=resident"; f=$out
 case "$a" in "0 done"*) ;; *) a=no ;; esac

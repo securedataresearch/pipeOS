@@ -453,7 +453,7 @@ impl Web {
         body
     }
 
-    fn home(&self, who: &Account, accounts: &Accounts, why: &str) -> Answer {
+    pub(super) fn home(&self, who: &Account, accounts: &Accounts, why: &str) -> Answer {
         // why is said to an Owner only: it can name files and disks
         let well = self.health().map_err(|why| {
             if is_owner(who) {

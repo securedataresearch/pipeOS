@@ -113,6 +113,13 @@ there=$(for number in 2 3 4; do sed -n 's/.*its page shows \([0-9 ]*\)$/\1/p' "$
 get 2 /setup >/dev/null; grep -q 'Another box can take this one in' "$t/page" || r=no
 row "new boxes appear on the first box's page, and each shows the same six digits there and on itself" "$r"
 
+# the box is still by itself, with three that wait
+a=$(get 1 /cluster -D "$t/head")
+[ "$a" = 303 ] && grep -qi '^location: /.$' "$t/head" && get 1 / >/dev/null && grep -q '<h1>Home</h1>' "$t/page" \
+    && ! grep -q 'href="/cluster"' "$t/page" && r=ok || { r=no; echo "$a"; cat "$t/head"; }
+row "on a single box the page does not exist; the ordinary dashboard is shown" "$r"
+get 1 /leaving >/dev/null; cp "$t/page" "$t/leaving-alone"
+
 grep -o 'name="[0-9a-f]\{32\}"' "$t/page" | head -1 >/dev/null
 ids=$(grep -o 'name="[0-9a-f]\{32\}"' "$t/waiting" | sed 's/name="\(.*\)"/\1=on/' | tr '\n' '&')
 for number in 1 2 3 4; do
@@ -194,6 +201,33 @@ listed() {
 within 20 listed || r=no
 [ "$r" = ok ] || { cat "$t/jobs-made"; sed 's/<[^>]*>/ /g' "$t/page" | tr -s ' \n' ' ' | cut -c1-1500; }
 row "jobs, waiting reviews and notices from every box appear in one list, each marked with its box" "$r"
+
+# the same page from the first box and from box-2. Left out is what is about
+# the box itself: the sidebar, which row is "This box", that its own links
+# name no box, and that it cannot take itself out
+the_page() {
+    get "$1" /cluster >/dev/null
+    python3 -I - "$t/page" <<'PY'
+import re, sys
+page = open(sys.argv[1]).read().partition("<main>")[2]
+page = re.sub(r'<form data-sure="Take this box out.*?</form>', "", page, flags=re.S)
+page = re.sub(r'href="https://[a-z0-9-]+\.local/', 'href="/', page)
+page = page.replace('<span class="quiet">This box</span>', "").replace('<a class="btn" href="/">Open</a>', "")
+print(page.replace("><", ">\n<"))
+PY
+}
+sign_in "$second"
+alike() {
+    the_page 1 > "$t/from-1"; the_page "$second" > "$t/from-2"
+    grep -q 'report waits for approval' "$t/from-1" && cmp -s "$t/from-1" "$t/from-2"
+}
+within 20 alike && r=ok || { r=no; diff "$t/from-1" "$t/from-2" | head -n 20; }
+row "the page is the same whichever box serves it" "$r"
+
+get 1 /leaving >/dev/null
+grep -q '<h2>Shown to the other boxes</h2>' "$t/page" && grep -q 'The name and size of each file. Never what is in it.' "$t/page" \
+    && grep -q '<h2>This box</h2>' "$t/leaving-alone" && ! grep -q 'other boxes</h2>' "$t/leaving-alone" && r=ok || r=no
+row "\"What leaves this box\" also lists what this box shows to the other boxes" "$r"
 
 # what a member is told of a file, and that there is no asking for what is in it
 mkdir -p "$d/box$second/files"
