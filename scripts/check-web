@@ -20,7 +20,7 @@ if [ "${1:-}" != inside ]; then
     # on this machine, another run of this check too
     [ "$(id -u)" = 0 ] && root='' || root=-r
     # shellcheck disable=SC2086  # nothing, or one option
-    unshare $root --net sh "$0" inside; exit
+    unshare $root --mount --net sh "$0" inside; exit
 fi
 ip link set lo up
 . scripts/door-stand-ins
@@ -28,7 +28,9 @@ ip link set lo up
 secure=127.0.0.1:18443 plain=127.0.0.1:18080
 site=https://pipeos.local:18443
 web=''
-trap 'for p in $pid $other $web; do kill -KILL "$p" 2>/dev/null; done; rm -rf "$t"' EXIT
+trap 'for p in $pid $other $web; do kill -KILL "$p" 2>/dev/null; done; umount -l "$t/data" 2>/dev/null; rm -rf "$t"' EXIT
+# the data volume is a small file system of its own, so that it can be filled
+mount -t tmpfs -o size=64m,mode=0755 data "$t/data"
 open_web() {
     "$bin/pipeos" --socket "$t/door.sock" dashboard "$secure" "$plain" 2>"$t/web.log" &
     web=$!
@@ -189,6 +191,38 @@ trusting() { curl -s $names --cacert "$t/authority.$1" -o /dev/null -w '%{http_c
 [ "$(get none /trust)" = 200 ] && grep -q 'Get the file' "$t/page" && [ "$(get none /sign-in)" = 200 ] && grep -q 'href="/trust"' "$t/page" \
     && [ "$(trusting pipeos pipeos)" = 200 ] && [ "$(trusting desk desk)" = 200 ] && [ "$(trusting pipeos desk)" = 000 ] && r=ok || r=no
 row "someone not signed in is given the file that ends the browser's warning: a device that trusts it opens the box by that name, and by no other" "$r"
+
+# ---- health and notices (#394)
+again; post sam /sign-in -d 'name=Sam&password=another+good+one' >/dev/null
+health; a=$rc$out
+get sam / >/dev/null; grep -q 'Every check passed' "$t/page" || a="$a, not on Home"
+get none /ready >/dev/null; grep -qx 'health pass' "$t/page" || a="$a, not at /ready"
+# one check made to fail: the file it writes to try the saved state is taken
+mkdir "$t/data/state/.written"
+again; post sam /sign-in -d 'name=Sam&password=another+good+one' >/dev/null
+health; b=$rc
+get sam / >/dev/null; grep -qF -- "${out#fail: }" "$t/page" || b="$b, not on Home"
+get none /ready >/dev/null; grep -qx 'health fail: the saved state can be read and written' "$t/page" || b="$b, not at /ready"
+rmdir "$t/data/state/.written"
+case $a$b$out in "0pass"*"1fail: the saved state can be read and written: "*) r=ok ;; *) r=no; echo "$a / $b / $out" ;; esac
+row "the verdict is the same wherever it is shown: on the page, from pipeos health and at /ready" "$r"
+
+# each as the box keeps it: a line of a job's history, the record of tried
+# versions, and a data volume with no room left
+again; post sam /sign-in -d 'name=Sam&password=another+good+one' >/dev/null
+get sam / >/dev/null
+r=ok
+! grep -Eq 'did not work|was rejected|disk is (nearly )?full' "$t/page" || { r=no; echo "a notice with nothing wrong"; }
+mkdir -p "$t/data/jobs/payroll" "$t/working/history" "$t/data/system"
+echo '{"code":1,"problem":null,"seconds":2,"started":1798000000}' > "$t/working/history/payroll"
+echo '[{"version":"2027.05","kept":false,"reason":"a check that did not pass"}]' > "$t/data/system/tried"
+cat /dev/zero > "$t/data/filler" 2>/dev/null || true
+get sam / >/dev/null
+for notice in 'The job payroll did not work' 'Version 2027.05 was rejected' 'The disk is full'; do
+    grep -q "$notice" "$t/page" || { r=no; echo "not on Home: $notice"; }
+done
+rm -r "$t/data/filler" "$t/data/jobs/payroll" "$t/working/history/payroll" "$t/data/system/tried"
+row "a failed job, a rejected update and a full disk each produce a dashboard notice" "$r"
 
 # a right password first: the name starts with no wrong ones
 again; i=0; post first /sign-in -d 'name=Sam&password=another+good+one' >/dev/null
