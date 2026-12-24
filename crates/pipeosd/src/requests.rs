@@ -356,7 +356,7 @@ fn carried_out(request: &Request, settings: &Settings) -> Result<Response, Strin
         | Request::DropAccount { .. } => about_accounts(request, settings)?,
         Request::Health {} => {
             let verdict = health::verdict(health::checks(&places(settings)), settings.health_limit);
-            notices::verdict(settings, &verdict);
+            notices::heard(settings, &verdict);
             Response::Health { verdict }
         }
         Request::Notices { person } => the_notices(settings, person, None)?,
