@@ -32,6 +32,9 @@ PermitUserRC no
 GatewayPorts no
 PrintMotd no
 LoginGraceTime 30
+# how many may be logging in at once, in all and from one address
+MaxStartups 10:30:60
+PerSourceMaxStartups 4
 MaxAuthTries 3
 MaxSessions 4
 PidFile /run/pipeos/remote/sshd.pid

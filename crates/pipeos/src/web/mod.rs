@@ -68,6 +68,10 @@ const HEALTH_HOLDS: Duration = Duration::from_secs(10);
 const CONNECTIONS: usize = 128;
 const FROM_ONE: usize = 24;
 
+/// How many connections one address may open in a minute, signed in or not:
+/// nobody is known before they are read. A page takes a few.
+const CONNECTS: u32 = 1800;
+
 /// What may be asked for from one address in a minute, and how many
 /// passwords, codes and claims may be tried.
 const ASKS: u32 = 600;
@@ -104,7 +108,7 @@ struct Web {
     tries: Mutex<Limit>,
     /// How the data volume was found at this start.
     volume: OnceLock<Option<door::VolumeState>>,
-    open: Mutex<BTreeMap<IpAddr, usize>>,
+    room: Arc<Mutex<Room>>,
     /// How many passwords are being looked at.
     looking: Mutex<usize>,
     health: Mutex<Option<(Instant, Result<Verdict, String>)>>,
@@ -125,6 +129,44 @@ fn held<T>(lock: &Mutex<T>) -> MutexGuard<'_, T> {
     lock.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
+/// Who is connected to the two ports of the pages, and how often each address
+/// has connected.
+#[derive(Debug)]
+struct Room {
+    open: BTreeMap<IpAddr, usize>,
+    often: Limit,
+}
+
+impl Room {
+    fn new() -> Self {
+        Room {
+            open: BTreeMap::new(),
+            often: Limit::new(CONNECTS),
+        }
+    }
+
+    /// Takes a connection from `from`. No: there are too many.
+    fn enter(&mut self, from: IpAddr) -> bool {
+        let here = self.open.get(&from).copied().unwrap_or(0);
+        if !self.often.allows(from) || self.open.values().sum::<usize>() >= CONNECTIONS || here >= FROM_ONE {
+            return false;
+        }
+        self.open.insert(from, here + 1);
+        true
+    }
+
+    fn leave(&mut self, from: IpAddr) {
+        match self.open.get(&from).copied() {
+            Some(here) if here > 1 => {
+                self.open.insert(from, here - 1);
+            }
+            _ => {
+                self.open.remove(&from);
+            }
+        }
+    }
+}
+
 /// Serves until it is stopped, with this box's part in its cluster: pages at
 /// `secure`, and at `plain` only where to find them.
 pub fn serve(door: &Path, secure: SocketAddr, plain: SocketAddr) -> io::Result<()> {
@@ -135,19 +177,21 @@ pub fn serve(door: &Path, secure: SocketAddr, plain: SocketAddr) -> io::Result<(
     // port closes at once: a box that waits is not a box that is silent
     let starting = Arc::new(starting::Starting::new(door.clone()));
     let ready: Arc<OnceLock<Arc<Web>>> = Arc::default();
-    let (waits, then) = (starting.clone(), ready.clone());
+    let room = Arc::new(Mutex::new(Room::new()));
+    let (waits, then, at_80) = (starting.clone(), ready.clone(), room.clone());
     thread::spawn(move || {
         early(
             &plain,
             &then,
+            &at_80,
             move |stream| waits.answer(stream),
             move |web, stream, _| {
                 web.send_to_secure(stream, port);
             },
         );
     });
-    let then = ready.clone();
-    thread::spawn(move || early(&secure, &then, drop, Web::converse));
+    let (then, at_443) = (ready.clone(), room.clone());
+    thread::spawn(move || early(&secure, &then, &at_443, drop, Web::converse));
     let web = Arc::new(Web {
         boxes: Boxes::start(door.clone(), |why| starting.waits("its keys", why))?,
         door,
@@ -156,7 +200,7 @@ pub fn serve(door: &Path, secure: SocketAddr, plain: SocketAddr) -> io::Result<(
         asks: Mutex::new(Limit::new(ASKS)),
         tries: Mutex::new(Limit::new(STRANGER_TRIES)),
         volume: OnceLock::new(),
-        open: Mutex::default(),
+        room,
         looking: Mutex::default(),
         health: Mutex::default(),
         sending: Arc::default(),
@@ -195,6 +239,7 @@ pub fn serve(door: &Path, secure: SocketAddr, plain: SocketAddr) -> io::Result<(
 fn early(
     at: &TcpListener,
     ready: &OnceLock<Arc<Web>>,
+    room: &Arc<Mutex<Room>>,
     before: impl Fn(TcpStream) + Send + Sync + 'static,
     serve: impl Fn(&Web, TcpStream, IpAddr) + Copy + Send + 'static,
 ) {
@@ -208,8 +253,18 @@ fn early(
             web.take(stream, from.ip(), serve);
             return web.clone().listen(at, serve);
         }
-        let before = before.clone();
-        let _ = thread::Builder::new().spawn(move || before(stream));
+        let from = from.ip();
+        if !held(room).enter(from) {
+            continue;
+        }
+        let (before, then) = (before.clone(), room.clone());
+        let served = thread::Builder::new().spawn(move || {
+            before(stream);
+            held(&then).leave(from);
+        });
+        if served.is_err() {
+            held(room).leave(from);
+        }
     }
 }
 
@@ -234,38 +289,16 @@ impl Web {
         from: IpAddr,
         serve: impl Fn(&Web, TcpStream, IpAddr) + Send + 'static,
     ) {
-        if !self.room_for(from) {
+        if !held(&self.room).enter(from) {
             return;
         }
         let web = self.clone();
         let served = thread::Builder::new().spawn(move || {
             serve(&web, stream, from);
-            web.closed(from);
+            held(&web.room).leave(from);
         });
         if served.is_err() {
-            self.closed(from);
-        }
-    }
-
-    fn room_for(&self, from: IpAddr) -> bool {
-        let mut open = held(&self.open);
-        let here = open.get(&from).copied().unwrap_or(0);
-        if open.values().sum::<usize>() >= CONNECTIONS || here >= FROM_ONE {
-            return false;
-        }
-        open.insert(from, here + 1);
-        true
-    }
-
-    fn closed(&self, from: IpAddr) {
-        let mut open = held(&self.open);
-        match open.get(&from).copied() {
-            Some(here) if here > 1 => {
-                open.insert(from, here - 1);
-            }
-            _ => {
-                open.remove(&from);
-            }
+            held(&self.room).leave(from);
         }
     }
 
