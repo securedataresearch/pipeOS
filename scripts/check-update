@@ -312,7 +312,9 @@ next_list add 2027.04 "$t/image"
 # (the place for what is fetched is made by pipeosd, as root)
 mkdir -p "$t/releases/v2027.04" "$t/data/updates/incoming"
 there=$t/releases/v2027.04/pipeos-2027.04.squashfs
-cp "$t/image" "$there"; printf x | dd of="$there" bs=1 seek=1000000 conv=notrunc status=none
+# (one byte of it is another: x, or y where the image, which is random, has x)
+other=x; [ "$(dd if="$t/image" bs=1 skip=1000000 count=1 status=none)" = x ] && other=y
+cp "$t/image" "$there"; printf %s "$other" | dd of="$there" bs=1 seek=1000000 conv=notrunc status=none
 sign "$there" "$ed" "$ml"
 pipeosd=$t/pipeosd-2027.03 fresh a; look
 before=$(sums none)
