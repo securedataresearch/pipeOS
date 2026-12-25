@@ -26,6 +26,27 @@ pub use network::*;
 pub use updates::*;
 pub use wire::*;
 
+/// A device a private message came from.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PipeDevice {
+    /// The name at pipe the message came under.
+    pub name: String,
+    /// The device's key, 64 characters of 0 to 9 and a to f.
+    pub key: String,
+}
+
+/// What an Owner says of a device.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum DeviceSay {
+    /// Its messages are work from now on, those that wait included.
+    Yes,
+    /// Its messages are dropped.
+    No,
+    /// Take it off the list: it is asked about again if it writes again.
+    Forget,
+}
+
 /// Everything `pipeos` may ask `pipeosd` to do. Adding a line here is how a
 /// new privileged action comes to exist, and each one gets a test.
 ///
@@ -91,6 +112,16 @@ pub enum Request {
     SetResidentManages {
         /// Whether it may.
         on: bool,
+    },
+    /// The devices a private message to this box may come from: those
+    /// that wait for an Owner, and those an Owner said yes or no to.
+    Devices {},
+    /// An Owner's word on one of them.
+    SetDevice {
+        /// Its key, as `pipe id` prints it.
+        key: String,
+        /// Yes, no, or forget what was said.
+        say: DeviceSay,
     },
     /// Give the box a name, and save it.
     SetName {
@@ -701,6 +732,15 @@ pub enum Response {
         /// Whether the resident assistant may manage the box.
         on: bool,
     },
+    /// The answer to [`Request::Devices`] and [`Request::SetDevice`].
+    Devices {
+        /// Wrote to the box, and nobody has said yes or no.
+        waiting: Vec<PipeDevice>,
+        /// Their messages are work.
+        allowed: Vec<PipeDevice>,
+        /// Their messages are dropped.
+        refused: Vec<PipeDevice>,
+    },
     /// The answer to [`Request::Remote`] and [`Request::SetRemote`].
     Remote {
         /// The public key that may log in over ssh, or `None` if ssh is
@@ -1079,6 +1119,11 @@ mod tests {
             },
             Request::ResidentManages {},
             Request::SetResidentManages { on: true },
+            Request::Devices {},
+            Request::SetDevice {
+                key: "a".into(),
+                say: DeviceSay::Forget,
+            },
             Request::Versions {},
             Request::GoBackPlan {},
             Request::GoBack {},

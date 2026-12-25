@@ -7,7 +7,8 @@
 //! TLS checked against the site, and with the key. Nothing of the job's is
 //! decrypted, no certificate is made, and the job does not choose the site.
 //!
-//! Only the requests named here are passed on ([`route`]); all else is
+//! Only the requests named here are passed on ([`route`], and for the
+//! resident the one connection of pipe's daemon, [`relay`]); all else is
 //! refused, in words that say which request it was. The key is read
 //! from the vault for each request: a new one is used at once, and one that
 //! was forgotten is used no more. An answer is passed on with few of its
@@ -25,6 +26,8 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 use std::sync::{Mutex, OnceLock, PoisonError};
 use std::time::Duration;
+
+mod relay;
 
 use super::{
     FromJob, LONGEST_HEAD, MOST_TUNNELS, Open, ParsedHead, Place, Shared, USED_UP, base64_encode, header_value,
@@ -95,6 +98,8 @@ pub struct Keys {
     /// The folder of that socket, which also tells gh of it.
     gh: Option<PathBuf>,
     roots: OnceLock<Option<crypto::tls::Web>>,
+    /// pipe's daemon may connect: the resident's job alone.
+    relay: bool,
 }
 
 impl Keys {
@@ -113,6 +118,7 @@ impl Keys {
             socket: None,
             gh: None,
             roots: OnceLock::new(),
+            relay: false,
         })
     }
 
@@ -144,6 +150,12 @@ impl Keys {
         self.socket = Some(socket);
         self.gh = Some(folder.into());
         Ok(())
+    }
+
+    /// Lets this run's job keep pipe's daemon, with all that the box's name
+    /// may do there.
+    pub fn pass_the_relay(&mut self) {
+        self.relay = true;
     }
 
     /// Remembers the words of the run of the job in `folder`, in place of
@@ -586,6 +598,27 @@ fn not_named(
     }
 }
 
+/// A connection to `site`, over TLS checked against its name.
+fn reach(site: &str, keys: &Keys, shared: &Shared, open: &Open<'_>) -> Result<crypto::tls::ToSite, String> {
+    let roots = keys.roots.get_or_init(|| {
+        let file = shared.test.roots.as_deref().unwrap_or(Path::new(ROOTS));
+        fs::read(file).ok().and_then(|pem| crypto::tls::Web::new(&pem).ok())
+    });
+    let Some(roots) = roots else {
+        return Err("the box cannot check who a site is".into());
+    };
+    let addr = resolve_checked(site, shared.test.port.unwrap_or(443), shared)?;
+    let Ok(upstream) = TcpStream::connect_timeout(&addr, Duration::from_secs(10)) else {
+        return Err("the site was not reached".into());
+    };
+    open.add(&upstream);
+    let _ = upstream.set_read_timeout(Some(SILENT));
+    let _ = upstream.set_write_timeout(Some(SILENT));
+    roots
+        .open(site, upstream)
+        .map_err(|_| "the site did not prove who it is".into())
+}
+
 /// Answers one request that asks for a key to be used.
 pub(super) fn answer<S: FromJob>(
     job: &mut S,
@@ -599,6 +632,14 @@ pub(super) fn answer<S: FromJob>(
     let Some(keys) = &shared.keys else {
         return refuse(job, 405, "Method Not Allowed", "only CONNECT is answered here");
     };
+    // the daemon's connection has its word inside it, not in a header
+    if keys.relay
+        && via == Via::Port
+        && parts_of(&head, via, address)
+            .is_some_and(|(github, path, query)| !github && query.is_none() && relay::is_asked(&head, path))
+    {
+        return relay::pass(job, head, keys, shared, open, asking);
+    }
     let Some(key) = keys.asked_with(&head.headers) else {
         return refuse(job, 401, "Unauthorized", "this is not a word of this run of this job");
     };
@@ -631,27 +672,11 @@ pub(super) fn answer<S: FromJob>(
     let Ok(secret) = fs::read_to_string(keys.vault.join(format!("key-{}", key.name))) else {
         return refuse(job, 401, "Unauthorized", "the box holds this key no longer");
     };
-    let roots = keys.roots.get_or_init(|| {
-        let file = shared.test.roots.as_deref().unwrap_or(Path::new(ROOTS));
-        fs::read(file).ok().and_then(|pem| crypto::tls::Web::new(&pem).ok())
-    });
-    let Some(roots) = roots else {
-        return refuse(job, 502, "Bad Gateway", "the box cannot check who a site is");
-    };
-    let addr = match resolve_checked(route.site, shared.test.port.unwrap_or(443), shared) {
-        Ok(addr) => addr,
+    let mut site_side = match reach(route.site, keys, shared, open) {
+        Ok(site_side) => site_side,
         Err(why) => return refuse(job, 502, "Bad Gateway", &why),
     };
-    let Ok(upstream) = TcpStream::connect_timeout(&addr, Duration::from_secs(10)) else {
-        return refuse(job, 502, "Bad Gateway", "the site was not reached");
-    };
-    open.add(&upstream);
-    let _ = upstream.set_read_timeout(Some(SILENT));
-    let _ = upstream.set_write_timeout(Some(SILENT));
     job.silent_for(SILENT);
-    let Ok(mut site_side) = roots.open(route.site, upstream) else {
-        return refuse(job, 502, "Bad Gateway", "the site did not prove who it is");
-    };
 
     let authorization = match (key.name, via, route.site) {
         (API_KEY, ..) => format!("x-api-key: {secret}"),

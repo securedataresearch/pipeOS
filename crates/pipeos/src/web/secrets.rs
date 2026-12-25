@@ -1,13 +1,13 @@
 //! The keys the box holds for jobs (#521, #578): an Owner types one in, and
 //! it is never shown again. It can be replaced and forgotten.
 
-use door::{Account, Program, Request, Response, Secret};
+use door::{Account, DeviceSay, PipeDevice, Program, Request, Response, Secret};
 
 use super::Web;
 use super::help::Warning;
 use super::html::{
-    Look, aside, button, copy_line, empty_input, esc, group, hidden, hint_line, icon, labelled_button, press, problem,
-    row, tick_under, typed_row,
+    Look, aside, button, copy_line, empty_input, esc, group, hidden, hint_line, icon, labelled_button, link_button,
+    press, problem, row, tick_under, typed_row, warning_row,
 };
 use super::http::{Answer, Asked};
 use crate::asks::NOT_AN_ANSWER;
@@ -151,6 +151,7 @@ impl Web {
         }
         body += &hint_line("A key is handed to the jobs you choose, on each job's page, and to nothing else.");
         body += &self.resident()?;
+        body += &self.devices()?;
         body += &self.remote(&everywhere)?;
         Ok(Answer::page(200, self.page(who, "/secrets", "Secrets", &body)))
     }
@@ -174,6 +175,95 @@ impl Web {
             row(&icon("no", ""), "The assistant may not manage this box", "", &allow)
         };
         Ok(group("What this box's own assistant may do", &rows, hint))
+    }
+
+    /// The devices a private message may come from (#440): those that wait
+    /// for an Owner's yes or no, and those that had one.
+    fn devices(&self) -> Result<String, String> {
+        let Response::Devices {
+            waiting,
+            allowed,
+            refused,
+        } = self.ask(&Request::Devices {})?
+        else {
+            return Err(NOT_AN_ANSWER.into());
+        };
+        let say = |device: &PipeDevice, say: &str, look, words: &str, sure: &str| {
+            let sent = hidden("key", &device.key) + &hidden("say", say);
+            press("/secrets/device", sure, &sent, &button(look, words))
+        };
+        // as `pipe id` prints it, with the two ends for a first look
+        let code = |device: &PipeDevice| {
+            let (start, end) = (
+                device.key.get(..8),
+                device.key.get(device.key.len().saturating_sub(8)..),
+            );
+            format!("Its code begins {} and ends {}", start.unwrap_or(""), end.unwrap_or(""))
+        };
+        let mut rows = String::new();
+        for device in &waiting {
+            let name = format!("A device of {} that this box has not seen before", device.name);
+            let yes = r#" data-sure="Is this your device?" data-lost="What it writes to this box is done from now on. Say yes only if the code is the one your device shows.""#;
+            rows += &row(&icon("key", ""), &name, &code(device), "");
+            rows += &copy_line(&device.key);
+            rows += &row(
+                &icon("yes", ""),
+                "The code is the same",
+                "Do what it writes, this message too",
+                &say(device, "yes", Look::Main, "Yes, it is mine", yes),
+            );
+            rows += &row(
+                &icon("no", ""),
+                "It is not the same, or you do not know it",
+                "Its messages are thrown away",
+                &say(device, "no", Look::Soft, "No", ""),
+            );
+        }
+        for (devices, mark, is) in [(&allowed, "yes", "may write"), (&refused, "no", "is not listened to")] {
+            for device in devices {
+                let name = format!("A device of {} {is}", device.name);
+                let forget = say(device, "forget", Look::Soft, "Take off the list", "");
+                rows += &row(&icon(mark, ""), &name, &code(device), &forget);
+            }
+        }
+        if rows.is_empty() {
+            return Ok(rows);
+        }
+        let hint = "A private message to this box at pipe is done only if it comes from a device an Owner said yes to \
+                    here, under the name of whoever owns the group. To see a device's own code, type pipe id on it: the \
+                    code is the long row of letters and numbers in quotes.";
+        Ok(group("Devices that may write to this box privately", &rows, hint))
+    }
+
+    pub(super) fn set_device(&self, who: &Account, asked: &Asked) -> Result<Answer, String> {
+        let say = match asked.typed("say") {
+            "yes" => DeviceSay::Yes,
+            "no" => DeviceSay::No,
+            "forget" => DeviceSay::Forget,
+            _ => return self.secrets(who, "Say yes, no or forget."),
+        };
+        let key = asked.typed("key").to_string();
+        match self.ask(&Request::SetDevice { key, say }) {
+            Ok(_) => Ok(Answer::go_to("/secrets")),
+            Err(why) => self.secrets(who, &why),
+        }
+    }
+
+    /// The one row on Home while a device waits, for an Owner.
+    pub(super) fn waiting_devices(&self) -> String {
+        let Ok(Response::Devices { waiting, .. }) = self.ask(&Request::Devices {}) else {
+            return String::new();
+        };
+        if waiting.is_empty() {
+            return String::new();
+        }
+        warning_row(
+            &icon("key", ""),
+            "A device that this box has not seen before wrote to it",
+            "Nothing is done with its message until you say whether it is yours.",
+            &link_button(Look::Soft, "/secrets", "See it"),
+            Warning::DeviceWaits,
+        )
     }
 
     fn remote(&self, everywhere: &str) -> Result<String, String> {

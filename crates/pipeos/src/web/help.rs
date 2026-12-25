@@ -358,6 +358,7 @@ topics! {
         after: &[
             "The box never shows a key again.",
             "If turning something on did not work, check that the box can reach the internet and try again.",
+            "A device of yours that wrote privately to the box for the first time waits on the same page. Compare its code with the one pipe id shows on the device, then say yes or no.",
         ],
     }
     Clock {
@@ -539,6 +540,7 @@ warnings! {
     SiteRefused: "A job was stopped from reaching a site" => JobFailed,
     KeyMissing: "A job waits for a key" => Keys,
     KeyRefused: "A key or a program could not be set" => Keys,
+    DeviceWaits: "A new device wrote to this box" => Keys,
     JobFailed: "A job did not work" => JobFailed,
     JobRefused: "A job could not be saved or run" => AddJob,
     DiskFull: "The disk is full or nearly full" => FullDisk,

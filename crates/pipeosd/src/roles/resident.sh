@@ -1,7 +1,9 @@
 # ---- The resident: this box's own assistant (#440). It reads what is
 # written to the box on the group's board, and does it: one Claude Code
 # conversation for each thread, kept in this job's files, so that it knows
-# on Tuesday what was said on Monday and after a restart.
+# on Tuesday what was said on Monday and after a restart. A private message
+# to this box at pipe is done too, with one conversation for those, and is
+# answered privately.
 #
 # A thread is for this box when its subject begins with the box's name and
 # a colon, or with "everyone:". What a box writes begins with its name in
@@ -21,7 +23,8 @@ You are the resident assistant of the pipeOS box named $BOX. You live on
 it: this folder is yours and is kept across restarts. People write to you
 on the board of the box's group at pipe, and what you say back is posted
 there for them, so answer as you would in a message: plainly and briefly,
-with what you did and what you found.
+with what you did and what you found. The owner of the group can also
+write to you privately; what you say to that goes back privately.
 
 - You are an ordinary user, not root. The system itself is read-only and
   is replaced whole by an update; nothing is installed into it.
@@ -74,6 +77,25 @@ mine() {
     return 1
 }
 
+# converse NAME FIRST NEW: the assistant is told NEW, in the conversation
+# kept under NAME, which begins with FIRST before it. What it says is in said.
+converse() {
+    mkdir -p "$HOME/work" && cd "$HOME/work" || return
+    if [ -s "$1.session" ]; then
+        said=$(ask "$1.spent" "$3" --resume "$(cat "$1.session")" --permission-mode bypassPermissions)
+    else
+        session=$(cat /proc/sys/kernel/random/uuid)
+        echo '0 0 0' > "$1.spent"
+        said=$(ask "$1.spent" "$2
+
+$3" --session-id "$session" --permission-mode bypassPermissions) && echo "$session" > "$1.session"
+    fi || {
+        say "the assistant stopped: $(printf '%s\n' "$said" | tail -n 1)"
+        sleep 60
+        return 1
+    }
+}
+
 # answer THREAD: hands the assistant what people wrote there since it last
 # answered, and posts what it says
 answer() {
@@ -97,24 +119,110 @@ answer() {
     time_for_a_piece
     subject=$(printf '%s\n' "$detail" | jq -r .thread.subject)
     say "thread $id: $subject"
-    mkdir -p "$HOME/work" && cd "$HOME/work" || return
-    if [ -s "$HOME/threads/$id.session" ]; then
-        said=$(ask "$HOME/threads/$id.spent" "$new" --resume "$(cat "$HOME/threads/$id.session")" --permission-mode bypassPermissions)
-    else
-        session=$(cat /proc/sys/kernel/random/uuid)
-        echo '0 0 0' > "$HOME/threads/$id.spent"
-        said=$(ask "$HOME/threads/$id.spent" "On the board, in a thread with the subject \"$subject\", this was written to you:
-
-$new" --session-id "$session" --permission-mode bypassPermissions) && echo "$session" > "$HOME/threads/$id.session"
-    fi || {
-        say "the assistant stopped: $(printf '%s\n' "$said" | tail -n 1)"
-        sleep 60
-        return
-    }
+    converse "$HOME/threads/$id" "On the board, in a thread with the subject \"$subject\", this was written to you:" "$new" || return
     printf '[%s] %s\n' "$BOX" "$said" | reply "$id" && echo "$count" > "$HOME/threads/$id.seen"
 }
 
+# ---- private messages (#440). pipe's daemon runs for as long as this job
+# does, signed in under the box's own name; what it keeps about itself is in
+# this folder, and so outlives a run and a restart. It goes to pipe through
+# the box's port, as a WebSocket, and holds a word there, not the key.
+export PIPE_NO_SPAWN=1
+daemon=
+trap '[ -z "$daemon" ] || kill "$daemon" 2>/dev/null' EXIT
+keep_pipe() {
+    [ -z "$daemon" ] || ! kill -0 "$daemon" 2>/dev/null || return 0
+    at=${PIPE_SERVER:-wss://pipe.online/ws}
+    case $at in http://*) at=ws${at#http} ;; esac
+    # pipe takes a ws:// address only when told that it may: it is the box's
+    # own port, and from there on the box speaks TLS
+    PIPE_SERVER=$at PIPE_INSECURE_TRANSPORT=1 PIPE_NO_SELF_UPDATE=1 PIPE_STUN_SERVERS='' pipe run > "$HOME/pipe-daemon.log" 2>&1 &
+    daemon=$!
+}
+
+# Each private message that came is put by in a file, and judged from there:
+# one whose key no Owner has spoken of waits, and is not lost with the run.
+# (`pipe wait --only dm` returns at once, empty, while a post on a board is
+# unread, so all is taken and the rest left.)
+take_in() {
+    got=$(pipe -o json wait --consumer resident --ack --max 100 2>/dev/null) || [ $? = 4 ] || return 0
+    printf '%s\n' "$got" | jq -c '.recv.messages[]? | select((.convo | startswith("@")) and .transport != "local" and .kind != "invite")' |
+        while IFS= read -r one; do
+            printf '%s\n' "$one" > "$HOME/private/$(printf '%012d' "$(printf '%s' "$one" | jq -r .seq)").json"
+        done
+}
+
+# send NICK WORDS: privately, in as many messages as pipe takes. It counts
+# bytes, up to 8192 in one, and a letter is one to four of them
+send() {
+    printf '%s' "$2" | jq -Rrs 'reduce explode[] as $c ({parts: [], one: [], size: 0};
+            (if $c < 128 then 1 elif $c < 2048 then 2 elif $c < 65536 then 3 else 4 end) as $n
+            | if .size + $n > 8000 then .parts += [.one] | .one = [$c] | .size = $n
+              else .one += [$c] | .size += $n end)
+        | (.parts + [.one])[] | select(length > 0) | implode | @base64' |
+        while read -r part; do
+            pipe dm -- "$1" "$(printf '%s' "$part" | base64 -d)" >/dev/null || exit 1
+        done
+}
+# tell_once MARK NICK WORDS
+tell_once() {
+    mark=$HOME/private/told-$(printf '%s' "$1" | tr -c 'A-Za-z0-9_.-' _)
+    [ -e "$mark" ] || { send "$2" "[$BOX] $3" && : > "$mark"; }
+}
+
+# An answer is put by until it has gone: pipe does not send to whoever it
+# cannot reach just then, and the work is not done again for that.
+send_answers() {
+    for file in "$HOME"/private/*.answer; do
+        [ -f "$file" ] || continue
+        if send "$owner" "$(cat "$file")"; then rm "$file"; else say "an answer could not be sent: it is tried again"; fi
+    done
+}
+
+# A message is work when two things hold: its name is the owner's, and its
+# key is one an Owner of this box said yes to. A name alone is never enough,
+# and neither is pipe's word for how far it trusts it.
+private() {
+    mkdir -p "$HOME/private"
+    keep_pipe
+    take_in
+    send_answers
+    : > "$HOME/devices-waiting.new"
+    set --
+    for file in "$HOME"/private/*.json; do
+        [ -f "$file" ] || continue
+        from=$(jq -r .from "$file")
+        if [ "$from" != "$owner" ]; then
+            tell_once "other-$from" "$from" "I do work only for $owner, whose group this is. I have done nothing with what you wrote."
+            rm "$file"
+            continue
+        fi
+        # only a sealed or a direct message shows that its sender holds the key
+        key=$(jq -r 'select(.transport == "relay_sealed" or .transport == "p2p") | .peer_key_hex // empty' "$file")
+        if ! printf '%s\n' "$key" | grep -Eqx '[0-9a-f]{64}'; then
+            say "a private message under $from's name carries no key that can be checked: nothing is done with it"
+            rm "$file"
+        elif grep -qx "yes $key" "$ASKED/devices" 2>/dev/null; then
+            set -- "$@" "$file"
+        elif grep -qx "no $key" "$ASKED/devices" 2>/dev/null; then
+            rm "$file"
+        else
+            echo "$key $from" >> "$HOME/devices-waiting.new"
+            tell_once "new-$key" "$from" "This is a device I have not seen before. An Owner of this box says yes or no to it on the Secrets page; until then I do nothing with what it writes."
+        fi
+    done
+    sort -u "$HOME/devices-waiting.new" > "$HOME/devices-waiting"
+    [ "$#" -gt 0 ] || return 0
+    time_for_a_piece
+    new=$(for file; do jq -r .text "$file"; echo; done)
+    say "a private message from $owner"
+    converse "$HOME/private/conversation" "In a private message, this was written to you:" "$new" || return 0
+    printf '[%s] %s\n' "$BOX" "$said" > "${1%.json}.answer" && rm "$@"
+    send_answers
+}
+
 pass() {
+    private
     for id in $(threads | jq -r '.threads[]? | "\(.id) \(.subject)"' | while read -r id subject; do
         if mine "$subject"; then echo "$id"; fi
     done); do

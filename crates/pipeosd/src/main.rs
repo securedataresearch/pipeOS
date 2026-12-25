@@ -12,6 +12,7 @@ mod caller;
 mod certificates;
 mod chip;
 mod clock;
+mod devices;
 mod drafts;
 mod egress;
 mod fetched;
@@ -443,6 +444,7 @@ fn only_the_pages_ask(request: &Request) -> bool {
             | Request::DropAccount { .. }
             | Request::ShowDigits { .. }
             | Request::SetResidentManages { .. }
+            | Request::SetDevice { .. }
     )
 }
 
@@ -450,11 +452,14 @@ fn answer(stream: &UnixStream, settings: &Settings) {
     let _ = stream.set_read_timeout(Some(door::TIMEOUT));
     let _ = stream.set_write_timeout(Some(door::TIMEOUT));
     let mut managing = false;
+    let mut resident = false;
     match caller::who(stream) {
         Ok((uid, _)) if uid == settings.allow_uid => {}
         Ok((uid, _)) if settings.manage_uid == Some(uid) => managing = true,
         // the box's resident assistant, where an Owner let it
-        Ok((uid, _)) if resident::is_managing(&settings.data_volume, &settings.state_dir, uid) => managing = true,
+        Ok((uid, _)) if resident::is_managing(&settings.data_volume, &settings.state_dir, uid) => {
+            (managing, resident) = (true, true);
+        }
         // pipeosd asking itself, for the health verdict's first check
         Ok((_, pid)) if pid == std::process::id() => {}
         Ok((uid, _)) => {
@@ -476,6 +481,12 @@ fn answer(stream: &UnixStream, settings: &Settings) {
             reason: "that is for whoever manages this box: over ssh, or its resident assistant if an Owner let it"
                 .into(),
         },
+        // or a message that had it say yes would let another device in
+        Ok(Request::Page { path, form: Some(_) }) if resident && path.starts_with("/secrets/device") => {
+            Response::Refused {
+                reason: "whether a new device is let in is an Owner's to say, not the assistant's".into(),
+            }
+        }
         Ok(request) => carry_out(&request, settings),
         Err(DoorError::Malformed(_)) => Response::Refused {
             reason: "not a request on the list".into(),

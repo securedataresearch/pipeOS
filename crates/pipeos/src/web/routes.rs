@@ -115,6 +115,7 @@ pub const TABLE: &[(&str, &str, Who)] = &[
     ("POST", "/secrets/remote/off", Owner),
     ("POST", "/secrets/resident", Owner),
     ("POST", "/secrets/resident/off", Owner),
+    ("POST", "/secrets/device", Owner),
     ("GET", "/backup", Owner),
     ("POST", "/backup/now", Owner),
     ("POST", "/backup/time", Owner),

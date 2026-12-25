@@ -11,7 +11,7 @@ mkdir -p "$s/board" && chmod 0755 "$s" && chmod 0777 "$s/board"
 # ---- the stand-ins. pipe: the board of group 7 is a folder, a thread a file
 cat > "$s/pipe" <<PIPE
 #!/usr/bin/python3 -I
-import json, os, sys
+import json, os, sys, time
 board, args = "$s/board", sys.argv[1:]
 # a job holds a word of 64 letters in place of the key (#521); a person the key
 token = os.environ.get("PIPE_RELAY_TOKEN", "")
@@ -38,6 +38,31 @@ elif args[:4] == ["cohorts", "board", "7", "post"]:
     save(n, {"thread": {"id": n, "subject": args[args.index("-s") + 1], "text": text(), "nick": nick}, "replies": []})
 elif args[:4] == ["cohorts", "board", "7", "reply"]:
     thread = load(int(args[4])); thread["replies"].append({"nick": nick, "text": text()}); save(int(args[4]), thread)
+elif args == ["run"]:
+    # pipe's daemon, which stays. It connects as a WebSocket, and the real one
+    # (0.42.37) takes no address that begins with http for that
+    if not os.environ.get("PIPE_SERVER", "").startswith("ws://"):
+        sys.exit("Error: WebSocket connect to relay: URL scheme not supported")
+    if os.environ.get("PIPE_INSECURE_TRANSPORT") != "1":
+        sys.exit("Error: refusing to use a ws:// address: it must be wss:// or https://")
+    with open(f"{board}/daemon", "w") as f: f.write(str(os.getpid()))
+    while True: time.sleep(60)
+elif args[:1] == ["wait"] or args[:2] == ["dm", "--"]:
+    # both ask the daemon, and PIPE_NO_SPAWN has them start none
+    try: os.kill(int(open(f"{board}/daemon").read()), 0)
+    except (OSError, ValueError): sys.exit("Error: could not connect to pipe daemon")
+    if args[0] == "dm":
+        with open(f"{board}/dm-sent", "a") as f: f.write(json.dumps({"to": args[2], "text": args[3]}) + "\\n")
+        sys.exit(0)
+    # what was written privately: a line each, as `-o json` shows a message
+    # with securedataresearch/pipe#976, and past the cursor only
+    lines = open(f"{board}/dm.jsonl").read().splitlines() if os.path.exists(f"{board}/dm.jsonl") else []
+    cursor = int(open(f"{board}/dm.cursor").read()) if os.path.exists(f"{board}/dm.cursor") else 0
+    messages = [dict(json.loads(line), seq=n, convo="@" + json.loads(line)["from"]) for n, line in enumerate(lines, 1) if n > cursor]
+    if "--ack" in args:
+        with open(f"{board}/dm.cursor", "w") as f: f.write(str(len(lines)))
+    print(json.dumps({"recv": {"messages": messages, "cursor": len(lines), "more": False}}))
+    sys.exit(0 if messages else 4)
 else:
     sys.exit(2)
 PIPE

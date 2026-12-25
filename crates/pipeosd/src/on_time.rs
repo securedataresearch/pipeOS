@@ -7,7 +7,9 @@ use std::time::Duration;
 use door::{Request, Response};
 
 use crate::requests::carry_out;
-use crate::{Settings, clock, close_directories, health, jobs, membership, name, places, resident, state, team, usage};
+use crate::{
+    Settings, clock, close_directories, devices, health, jobs, membership, name, places, resident, state, team, usage,
+};
 
 /// Runs each job when its time comes, for as long as the box is on. Not by
 /// a clock that cannot be right.
@@ -37,7 +39,9 @@ pub(crate) fn run_jobs_on_time(settings: &Arc<Settings>) {
                 }
                 // each is settled, whatever became of the other
                 let team = team::settle(&settings.data_volume, role, box_name.as_deref(), &settings.working);
-                resident::settle(&settings.data_volume, box_name.as_deref(), &settings.working).and(team)
+                let resident = resident::settle(&settings.data_volume, box_name.as_deref(), &settings.working);
+                devices::tell(&settings.data_volume, &settings.state_dir);
+                resident.and(team)
             });
         match settled {
             Ok(()) => role_said.clear(),

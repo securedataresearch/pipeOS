@@ -169,6 +169,7 @@ impl Web {
         }
         if is_owner(who) {
             needs += &self.waiting_requests();
+            needs += &self.waiting_devices();
         }
         if let Ok((jobs, results)) = &jobs {
             needs += &notices::failed_jobs(who, jobs);
