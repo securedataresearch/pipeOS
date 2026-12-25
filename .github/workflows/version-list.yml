@@ -46,12 +46,14 @@ jobs:
         with:
           ref: next
           fetch-depth: 0
-      - run: cargo build --locked --release -p release --bin pipeos-sign
+      # built outside the checkout: the branch of the lists has no .gitignore,
+      # and what was built went onto it with the list of 2026.12.11
+      - run: cargo build --locked --release -p release --bin pipeos-sign --target-dir "$RUNNER_TEMP/target"
       - name: The lists in use
         run: |
           mkdir "$RUNNER_TEMP/list"
           if git rev-parse -q --verify origin/version-list; then
-            for file in $(git ls-tree --name-only origin/version-list); do
+            for file in $(git ls-tree origin/version-list | awk '$2 == "blob" { print $4 }'); do
               git show "origin/version-list:$file" > "$RUNNER_TEMP/list/$file"
             done
           fi
@@ -66,7 +68,7 @@ jobs:
           if [ -n "$ADD" ]; then set -- add "$ADD" "$RUNNER_TEMP/image/pipeos-$ADD.squashfs"
           elif [ -n "$WITHDRAW" ]; then set -- withdraw "$WITHDRAW"
           else set --; fi
-          next() { scripts/next-version-list target/release/pipeos-sign "$RUNNER_TEMP/list" "$@"; }
+          next() { scripts/next-version-list "$RUNNER_TEMP/target/release/pipeos-sign" "$RUNNER_TEMP/list" "$@"; }
           [ "$LIST" = lab ] || next "$@"
           # each month the lab's too, once there is one
           if [ "$LIST" = lab ] || { [ "$LIST" = both ] && [ -e "$RUNNER_TEMP/list/lab-version-list" ]; }; then LAB=yes next "$@"; fi
@@ -81,7 +83,9 @@ jobs:
           git config user.email "release@invalid"
           if git rev-parse -q --verify origin/version-list; then git checkout -q -B version-list origin/version-list
           else git checkout -q --orphan version-list; git rm -rfq .; fi
+          # (what was built by mistake is taken off it, once)
+          git rm -rqf --ignore-unmatch target
           cp "$RUNNER_TEMP"/list/* .
-          git add -A .
+          (cd "$RUNNER_TEMP/list" && ls) | xargs git add --
           git commit -q -m "version list signed $(date -u +%Y-%m-%d)"
           git push -q origin version-list
