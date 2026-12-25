@@ -129,10 +129,20 @@ answer() {
 # the box's port, as a WebSocket, and holds a word there, not the key.
 export PIPE_NO_SPAWN=1
 daemon=
+of=
 trap '[ -z "$daemon" ] || kill "$daemon" 2>/dev/null' EXIT
 keep_pipe() {
     begun=
+    # a daemon of the pipe that was here before pipe was fetched again is
+    # stopped: the new pipe cannot read what the old daemon answers, and no
+    # message would be taken in, with nothing to show for it (box-4,
+    # 2026-12-25)
+    if [ -n "$daemon" ] && [ "$(pipe --version 2>/dev/null)" != "$of" ]; then
+        kill "$daemon" 2>/dev/null
+        wait "$daemon" 2>/dev/null
+    fi
     [ -z "$daemon" ] || ! kill -0 "$daemon" 2>/dev/null || return 0
+    of=$(pipe --version 2>/dev/null)
     begun=now
     at=${PIPE_SERVER:-wss://pipe.online/ws}
     case $at in http://*) at=ws${at#http} ;; esac

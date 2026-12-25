@@ -78,6 +78,10 @@ another_daemon() { now=$(cat "$t/board/daemon" 2>/dev/null) && [ "$now" != "$dae
 within 120 another_daemon && again=yes || again=no
 private "And once more."
 within 120 grep -qs 'You wrote before' "$t/board/dm-sent" || true
+# pipe fetched again: the daemon of the pipe before it is not kept
+daemon=$(cat "$t/board/daemon" 2>/dev/null || echo none)
+echo 0.42.39 > "$t/board/version"
+within 120 another_daemon && again=$again || again=no
 # and a daemon that pipe did not sign in is said, not left to be wondered at
 unsigned() { grep -qs 'pipe did not take this box.s sign-in' "$t/data/jobs/resident/output"; }
 unsigned && early=said || early=

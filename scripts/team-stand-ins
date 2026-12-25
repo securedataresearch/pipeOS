@@ -17,6 +17,9 @@ board, args = "$s/board", sys.argv[1:]
 token = os.environ.get("PIPE_RELAY_TOKEN", "")
 if token != "board-key" and not (len(token) == 64 and set(token) <= set("0123456789abcdef")):
     sys.exit("Error: not signed in")
+if args == ["--version"]:
+    # the one on disk: a file named version has pipe fetched again
+    sys.exit(print("pipe " + (open(f"{board}/version").read().strip() if os.path.exists(f"{board}/version") else "0.42.38")))
 if args[:2] == ["-o", "json"]:
     args = args[2:]
 nick = os.environ.get("ROLE", "someone")
