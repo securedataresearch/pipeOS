@@ -428,7 +428,8 @@ Sam, by answering questions.
      branch's pull requests, the opening, reading and merging of one, and
      the reading of issues (nothing of GraphQL, so no `gh pr`, `gh repo`
      or `gh issue`: the roles ask with `gh api`), and reading and posting
-     on pipe's boards. A refusal says
+     on pipe's boards; and, for the box's resident alone, the one
+     connection of pipe's daemon (below). A refusal says
      which request it was. An answer comes back with few of its
      headers, never as a redirect, and is cut off if the key is in it. A
      job can still use a key for all of that while it runs. A script that
@@ -465,6 +466,29 @@ Sam, by answering questions.
      is no signature. While it is on, a job runs it by its name, `pipe`,
      with the pipe key if it was handed it, and reaches pipe's servers
      only when an Owner said yes to them.
+   - With the assistant and the board on, the box's resident (#440) keeps
+     pipe's daemon running, so that a private message to this one box
+     reaches it. It is signed in under the box's own name; its identity is
+     in the resident's folder and stays across runs and restarts. The
+     daemon holds a word like any other tool: it connects to the run's
+     port, and `pipeosd` puts the key where the word was in the daemon's
+     first message (`crates/pipeosd/src/egress/keyed/relay.rs`). After
+     that the connection is passed on as it is, so the resident can do
+     there all that pipe lets the box's name do, private messages to
+     anyone included: more than the boards, and only that job. A private
+     message is done only if it is under the name of whoever owns the
+     group and its key is one an Owner said yes to; the name alone is
+     never enough, and neither is pipe's word "known". A new key waits on
+     the Secrets page, with a notice on Home; over ssh it is
+     `pipeos press /secrets/device key=KEY say=yes` (or `no`, or `forget`),
+     and the resident cannot press that, so it cannot let a device in
+     itself. The list is `pipeosd`'s, where no job writes
+     (`crates/pipeosd/src/devices.rs`). A message with no key, or stored
+     by a pipe that did not report keys, is never work: this needs a pipe
+     that has `peer_key_hex` and `key_pinned`
+     (securedataresearch/pipe#976). The answer goes back privately. What
+     leaves the box: the messages, sealed so that pipe's servers cannot
+     read the words, which do see who wrote to whom and when.
    - A job runs on days and at a time in a time zone, read from the
      system's own zone files (`crates/pipeosd/src/when.rs`, #386). A run
      that was missed because the box was off is made up once, when it is on

@@ -1,5 +1,6 @@
 use super::*;
 
+mod relay_passed;
 mod run;
 
 fn goes(name: &str, via: Via, github: bool, method: &str, target: &str) -> bool {

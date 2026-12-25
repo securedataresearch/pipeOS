@@ -1197,6 +1197,10 @@ pub fn run(
     // its keys, which it never holds: it has a word for each, which the box
     // trades for the key on the way to the one site that key is for
     let mut keys = egress::keyed::Keys::new(data.join("vault"), &may_use(data, &plan))?;
+    // private messages come over pipe's daemon, which the resident keeps
+    if plan.role.as_deref() == Some(crate::resident::JOB) {
+        keys.pass_the_relay();
+    }
     let gh = folder.join("gh");
     keys.open_socket(&gh, user)
         .map_err(|e| format!("the job {name} has no way to GitHub: {e}"))?;

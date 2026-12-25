@@ -162,6 +162,7 @@ impl Web {
                 }
             }
             ("POST", "/secrets/remote" | "/secrets/remote/off", Some(who)) => self.set_remote(who, asked),
+            ("POST", "/secrets/device", Some(who)) => self.set_device(who, asked),
             ("POST", "/secrets/resident" | "/secrets/resident/off", Some(who)) => {
                 let on = asked.path == "/secrets/resident";
                 match self.ask(&Request::SetResidentManages { on }) {

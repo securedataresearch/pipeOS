@@ -47,6 +47,42 @@ grep -q "<b>This month</b><small>$figures</small></span><span>\$0.50</span>" "$t
     || { r=no; echo "$rc $out"; grep '<li>' "$t/usage"; cat "$t/data/jobs/resident/output" 2>/dev/null; tail -4 "$t/run/log"; }
 row "the Usage page and pipeos usage show what the assistant has cost, and give the same figures" "$r"
 
+# ---- private messages (#440). pipe stands in: its daemon stays, and hands
+# out what was written privately with the key it came with
+key=$(printf '%064d' 0 | tr 0 a)
+private() {
+    printf '{"from": "sam", "text": "%s", "peer_key_hex": "%s", "key_pinned": false, "trust": "known", "transport": "relay_sealed", "kind": "message"}\n' \
+        "$1" "$key" >> "$t/board/dm.jsonl"
+}
+was_asked() { grep -qs "$1" "$t/data/jobs/resident/files/claude-was-asked"; }
+board_before=$(cat "$t"/board/*.json)
+
+# the owner's name, with a key no Owner has said yes to: nothing is done
+private "Say hello."
+within 120 grep -qs 'not seen before' "$t/board/dm-sent" || true
+home=$(web sam /); page=$(web sam /secrets)
+early=no; was_asked 'Say hello' && early=yes
+web sam /secrets/device -d "key=$key" -d say=yes -o /dev/null
+within 120 grep -qs 'I have read it' "$t/board/dm-sent" || true
+[ "$early" = no ] && echo "$home" | grep -q 'A device that this box has not seen before' \
+    && echo "$page" | grep -q 'A device of sam that this box has not seen before' && echo "$page" | grep -qF "$key" \
+    && was_asked 'Say hello' && r=ok \
+    || { r=no; echo "$early"; cat "$t/board/dm-sent" "$t/data/jobs/resident/output" 2>/dev/null; tail -4 "$t/run/log"; }
+row "The owner's own key is checked too, which a private message carries and a post on the board does not" "$r"
+
+# the daemon is kept: stopped, it is started again, and what is written
+# privately is answered privately, in the same conversation
+daemon=$(cat "$t/board/daemon" 2>/dev/null || echo none)
+kill "$daemon" 2>/dev/null || true
+another_daemon() { now=$(cat "$t/board/daemon" 2>/dev/null) && [ "$now" != "$daemon" ] && kill -0 "$now" 2>/dev/null; }
+within 120 another_daemon && again=yes || again=no
+private "And once more."
+within 120 grep -qs 'You wrote before' "$t/board/dm-sent" || true
+[ "$again" = yes ] && grep -q '"to": "sam", "text": "\[front-desk\] You wrote before: Say hello.. And now: And once more.' "$t/board/dm-sent" \
+    && [ "$(cat "$t"/board/*.json)" = "$board_before" ] && r=ok \
+    || { r=no; echo "$again"; cat "$t/board/dm-sent" "$t/data/jobs/resident/output" 2>/dev/null; tail -4 "$t/run/log"; }
+row "pipe runs on the box as a kept service, and a private message to one box reaches that box's resident" "$r"
+
 # ---- no browser (#440): whoever manages the box presses the pages' buttons
 # with a command. That is the user the Owner's ssh key logs in as, and the
 # box's resident once an Owner let it; before that, the resident is refused

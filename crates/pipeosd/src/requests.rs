@@ -8,10 +8,10 @@ use std::time::Duration;
 use door::{Request, Response};
 
 use crate::{
-    Settings, accounts, back_up, backup, bring_back, certificates, clock, close_directories, drafts, fetched, given,
-    hardware, health, installer, job_requests, jobs, keep_backup_key, look_at_backup, make_stick, membership, name,
-    notices, offers, places, remote, resident, restart, results, run_dir, screen, state, team, the_chip, the_clock,
-    the_offer, tools, updating, usage, volume, with_code_for_volume, write_out,
+    Settings, accounts, back_up, backup, bring_back, certificates, clock, close_directories, devices, drafts, fetched,
+    given, hardware, health, installer, job_requests, jobs, keep_backup_key, look_at_backup, make_stick, membership,
+    name, notices, offers, places, remote, resident, restart, results, run_dir, screen, state, team, the_chip,
+    the_clock, the_offer, tools, updating, usage, volume, with_code_for_volume, write_out,
 };
 
 /// The whole of what `pipeosd` can do. One arm per request on the list.
@@ -75,6 +75,12 @@ fn carried_out(request: &Request, settings: &Settings) -> Result<Response, Strin
             Response::ResidentManages {
                 on: resident::set_manages(&settings.state_dir, *on)?,
             }
+        }
+        Request::Devices {} => devices_now(settings),
+        Request::SetDevice { key, say } => {
+            mounted()?;
+            devices::set(&settings.data_volume, &settings.state_dir, key, *say)?;
+            devices_now(settings)
         }
         Request::Remote {} => Response::Remote {
             key: remote::key(&settings.state_dir),
@@ -618,4 +624,13 @@ fn the_job_requests(data: &Path) -> Result<Response, String> {
     Ok(Response::JobRequests {
         requests: job_requests::all(data)?,
     })
+}
+
+fn devices_now(settings: &Settings) -> Response {
+    let (waiting, allowed, refused) = devices::list(&settings.data_volume, &settings.state_dir);
+    Response::Devices {
+        waiting,
+        allowed,
+        refused,
+    }
 }

@@ -219,7 +219,7 @@ impl Web {
         ) + &fetched(
             door::Program::Pipe,
             "The board",
-            "What a job posts on the board goes to pipe's servers, and only if an Owner allowed the job to reach them: they are among the job's sites below.",
+            "What a job posts on the board goes to pipe's servers, and only if an Owner allowed the job to reach them: they are among the job's sites below. With the assistant on as well, this box keeps a connection to pipe's servers under its own name: private messages to it, and its answers, go through them, locked so that they cannot read the words. They see who wrote to whom, and when.",
         );
         let tools = match crate::fetched::tools(&ask) {
             Ok((true, _, from)) => {
