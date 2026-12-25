@@ -15,8 +15,9 @@ Three levels and no more: a day (label `epic`), the pieces under it
   made only when no piece fits.
 - What is not for W27 goes on the one list, #551.
 - A decision goes under "Decided" in the piece, not in a comment.
-- A line that needs a person and not code goes on #159, so that it does not
-  hold a finished piece open.
+- A line that needs a person and not code goes on #551, so that it does not
+  hold a finished piece open (#159 held these until it closed, 2026-12-25;
+  the licence is #706).
 - A piece closes when its last line is ticked.
 
 ## Nothing here may reach a box running the current version
