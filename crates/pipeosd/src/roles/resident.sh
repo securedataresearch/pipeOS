@@ -143,16 +143,27 @@ keep_pipe() {
 }
 
 # The daemon says who it is to pipe through the box, which reads how pipe
-# writes that. Were a later pipe to write it otherwise, or pipe not to take
-# the key, the daemon would run and never be signed in: that is said, once
-# in a run, and not left to be wondered at. A daemon begun just now is not
-# asked: it has had a round, a minute, when it is.
+# writes that and passes nothing on before it. A daemon that is not signed in
+# is stopped, and so begun again in the next round: one that was asked to
+# send while its link was down says that first when the link is back, is
+# closed each time, and would stay so to the end of the run (box-4,
+# 2026-12-25). If the new one is not signed in either (a later pipe that
+# writes its sign-in otherwise, or a key pipe does not take), that is said,
+# once in a run, and not left to be wondered at. A daemon begun just now is
+# not asked: it has had a round, a minute, when it is.
+again=
 unsigned=
 signed_in() {
-    [ -z "$unsigned" ] && [ -z "$begun" ] || return 0
-    [ "$(pipe -o json status 2>/dev/null | jq -r '.status.authenticated' 2>/dev/null)" = false ] || return 0
-    unsigned=said
-    say "pipe did not take this box's sign-in, so private messages are not read; the board is"
+    [ -z "$begun" ] || return 0
+    if [ "$(pipe -o json status 2>/dev/null | jq -r '.status.authenticated' 2>/dev/null)" != false ]; then
+        again=
+    elif [ -z "$again" ]; then
+        again=tried
+        kill "$daemon" 2>/dev/null
+    elif [ -z "$unsigned" ]; then
+        unsigned=said
+        say "pipe did not take this box's sign-in, so private messages are not read; the board is"
+    fi
 }
 
 # Each private message that came is put by in a file, and judged from there:
