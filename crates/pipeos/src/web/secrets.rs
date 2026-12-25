@@ -231,7 +231,8 @@ impl Web {
         }
         let hint = "A private message to this box at pipe is done only if it comes from a device an Owner said yes to \
                     here, under the name of whoever owns the group. To see a device's own code, type pipe id on it: the \
-                    code is the long row of letters and numbers in quotes.";
+                    code is the long row of letters and numbers in quotes. The box can answer privately only if it can see \
+                    that name at pipe: there, type pipe quiet presence public.";
         Ok(group("Devices that may write to this box privately", &rows, hint))
     }
 
