@@ -152,9 +152,14 @@ take_in() {
         done
 }
 
-# send NICK WORDS: privately, in as many messages as pipe takes
+# send NICK WORDS: privately, in as many messages as pipe takes. It counts
+# bytes, up to 8192 in one, and a letter is one to four of them
 send() {
-    printf '%s' "$2" | jq -Rrs 'range(0; length; 4000) as $from | .[$from:$from + 4000] | @base64' |
+    printf '%s' "$2" | jq -Rrs 'reduce explode[] as $c ({parts: [], one: [], size: 0};
+            (if $c < 128 then 1 elif $c < 2048 then 2 elif $c < 65536 then 3 else 4 end) as $n
+            | if .size + $n > 8000 then .parts += [.one] | .one = [$c] | .size = $n
+              else .one += [$c] | .size += $n end)
+        | (.parts + [.one])[] | select(length > 0) | implode | @base64' |
         while read -r part; do
             pipe dm -- "$1" "$(printf '%s' "$part" | base64 -d)" >/dev/null || exit 1
         done

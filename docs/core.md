@@ -471,9 +471,13 @@ Sam, by answering questions.
      reaches it. It is signed in under the box's own name; its identity is
      in the resident's folder and stays across runs and restarts. The
      daemon holds a word like any other tool: it connects to the run's
-     port, and `pipeosd` puts the key where the word was in the daemon's
-     first message (`crates/pipeosd/src/egress/keyed/relay.rs`). After
-     that the connection is passed on as it is, so the resident can do
+     port and `pipeosd` answers it. Only when its first message is the
+     sign-in with the word does `pipeosd` connect to pipe and send it on,
+     with the key where the word was
+     (`crates/pipeosd/src/egress/keyed/relay.rs`). Before that nothing
+     reaches pipe, so another job that connects to the port gets nothing
+     by it. After that what the daemon sends is passed on as it is, and
+     what pipe sends a whole message at a time, so the resident can do
      there all that pipe lets the box's name do, private messages to
      anyone included: more than the boards, and only that job. A private
      message is done only if it is under the name of whoever owns the

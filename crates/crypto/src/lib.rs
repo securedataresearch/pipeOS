@@ -194,6 +194,15 @@ impl SigningKey {
     }
 }
 
+/// SHA-1, for one thing: the answer to a request for a WebSocket, which is
+/// written with it (RFC 6455). Nothing is protected by it.
+#[must_use]
+pub fn sha1_for_websocket(data: &[u8]) -> [u8; 20] {
+    let mut out = [0; 20];
+    out.copy_from_slice(digest::digest(&digest::SHA1_FOR_LEGACY_USE_ONLY, data).as_ref());
+    out
+}
+
 /// The SHA-256 of `data`.
 #[must_use]
 pub fn sha256(data: &[u8]) -> [u8; 32] {
