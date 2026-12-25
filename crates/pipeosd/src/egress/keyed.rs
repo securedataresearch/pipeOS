@@ -490,9 +490,15 @@ fn body(
 }
 
 /// Looks for the key in what is passed on, also where it is in two parts.
+///
+/// The end of what came is always kept until more comes or the answer is
+/// over: as much as the key is long, less one, whatever it is. Were only an
+/// end kept that looks like the key's beginning, a job that has a site say
+/// its guesses back could tell from what it gets how much of a guess was
+/// right, and have the key a character at a time (box-4, 2026-12-25).
 struct Search {
     needles: [Vec<u8>; 2],
-    /// The end of what came, which may be the beginning of the key.
+    /// The end of what came.
     held: Vec<u8>,
 }
 
@@ -518,13 +524,8 @@ impl Search {
         if self.finds(&data) {
             return None;
         }
-        let begun = |needle: &Vec<u8>| {
-            (1..needle.len().min(data.len() + 1))
-                .rev()
-                .find(|&n| data.ends_with(&needle[..n]))
-                .unwrap_or(0)
-        };
-        let keep = self.needles.iter().map(begun).max().unwrap_or(0);
+        let longest = self.needles.iter().map(Vec::len).max().unwrap_or(1);
+        let keep = data.len().min(longest.saturating_sub(1));
         self.held = data.split_off(data.len() - keep);
         Some(data)
     }

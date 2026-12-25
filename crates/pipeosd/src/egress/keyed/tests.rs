@@ -163,10 +163,19 @@ fn the_key_is_found_in_an_answer_also_in_two_parts_and_as_git_sends_it() {
             assert!(first.is_none() || search.pass(two).is_none(), "cut at {cut}");
         }
     }
-    // what only begins like it is passed on, late at most
-    let mut search = Search::for_key("stand-in-key");
-    let mut out = search.pass(b"a stand-").unwrap();
-    assert_eq!(out, b"a ");
-    out.extend(search.pass(b"up comic").unwrap());
-    assert_eq!(out, b"a stand-up comic");
+    // what only begins like it is passed on, late at most; and how much is
+    // late says nothing of the key: a guess that begins right and one that
+    // does not are held back alike
+    let passed = |parts: [&[u8]; 2]| {
+        let mut search = Search::for_key("stand-in-key");
+        let now: Vec<usize> = parts.iter().map(|part| search.pass(part).unwrap().len()).collect();
+        (now, search.held)
+    };
+    let (right, rest) = passed([b"a guess that ends in stand-", b"up comic"]);
+    let (wrong, _) = passed([b"a guess that ends in xxxxx-", b"up comic"]);
+    assert_eq!(right, wrong);
+    assert!(
+        rest.ends_with(b"up comic"),
+        "the end is there to be sent when the answer is over"
+    );
 }
