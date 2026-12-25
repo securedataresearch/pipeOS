@@ -230,8 +230,8 @@ impl Web {
             return Ok(rows);
         }
         let hint = "A private message to this box at pipe is done only if it comes from a device an Owner said yes to \
-                    here, under the name of whoever owns the group. To see a device's own code, type pipe id on it and \
-                    look for peer_key_hex.";
+                    here, under the name of whoever owns the group. To see a device's own code, type pipe id on it: the \
+                    code is the long row of letters and numbers in quotes.";
         Ok(group("Devices that may write to this box privately", &rows, hint))
     }
 

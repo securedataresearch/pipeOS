@@ -134,7 +134,9 @@ keep_pipe() {
     [ -z "$daemon" ] || ! kill -0 "$daemon" 2>/dev/null || return 0
     at=${PIPE_SERVER:-wss://pipe.online/ws}
     case $at in http://*) at=ws${at#http} ;; esac
-    PIPE_SERVER=$at PIPE_NO_SELF_UPDATE=1 PIPE_STUN_SERVERS='' pipe run > "$HOME/pipe-daemon.log" 2>&1 &
+    # pipe takes a ws:// address only when told that it may: it is the box's
+    # own port, and from there on the box speaks TLS
+    PIPE_SERVER=$at PIPE_INSECURE_TRANSPORT=1 PIPE_NO_SELF_UPDATE=1 PIPE_STUN_SERVERS='' pipe run > "$HOME/pipe-daemon.log" 2>&1 &
     daemon=$!
 }
 

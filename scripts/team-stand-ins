@@ -43,6 +43,8 @@ elif args == ["run"]:
     # (0.42.37) takes no address that begins with http for that
     if not os.environ.get("PIPE_SERVER", "").startswith("ws://"):
         sys.exit("Error: WebSocket connect to relay: URL scheme not supported")
+    if os.environ.get("PIPE_INSECURE_TRANSPORT") != "1":
+        sys.exit("Error: refusing to use a ws:// address: it must be wss:// or https://")
     with open(f"{board}/daemon", "w") as f: f.write(str(os.getpid()))
     while True: time.sleep(60)
 elif args[:1] == ["wait"] or args[:2] == ["dm", "--"]:
