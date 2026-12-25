@@ -47,6 +47,11 @@ elif args == ["run"]:
         sys.exit("Error: refusing to use a ws:// address: it must be wss:// or https://")
     with open(f"{board}/daemon", "w") as f: f.write(str(os.getpid()))
     while True: time.sleep(60)
+elif args == ["status"]:
+    # as pipe -o json status of 0.42.37 answers; a file named refused has
+    # the daemon not signed in, as when pipe did not take the key
+    print(json.dumps({"status": {"auth_error": None, "authenticated": not os.path.exists(f"{board}/refused"),
+                                 "flux": None, "focus": None, "nick": nick, "relay": os.environ.get("PIPE_SERVER", ""), "rooms": []}}))
 elif args[:1] == ["wait"] or args[:2] == ["dm", "--"]:
     # both ask the daemon, and PIPE_NO_SPAWN has them start none
     try: os.kill(int(open(f"{board}/daemon").read()), 0)
@@ -54,7 +59,7 @@ elif args[:1] == ["wait"] or args[:2] == ["dm", "--"]:
     if args[0] == "dm":
         with open(f"{board}/dm-sent", "a") as f: f.write(json.dumps({"to": args[2], "text": args[3]}) + "\\n")
         sys.exit(0)
-    # what was written privately: a line each, as `-o json` shows a message
+    # what was written privately: a line each, as -o json shows a message
     # with securedataresearch/pipe#976, and past the cursor only
     lines = open(f"{board}/dm.jsonl").read().splitlines() if os.path.exists(f"{board}/dm.jsonl") else []
     cursor = int(open(f"{board}/dm.cursor").read()) if os.path.exists(f"{board}/dm.cursor") else 0

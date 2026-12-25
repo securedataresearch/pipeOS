@@ -131,7 +131,10 @@ fn signed_with_the_key(said: &[u8], word: &str, key: &str) -> Option<Vec<u8>> {
     let mut wanted = vec![2];
     number(&mut wanted, word.len());
     wanted.extend_from_slice(word.as_bytes());
-    if rest != wanted {
+    // in the same time whatever is wrong with it: another job on the box can
+    // connect here, and is to learn nothing of the run's word from how long
+    // a no takes
+    if !crypto::same_bytes(rest, &wanted) {
         return None;
     }
     let mut out = said[..said.len() - wanted.len() + 1].to_vec();
@@ -437,6 +440,26 @@ mod tests {
         }
         assert!(signed_with_the_key(&said(&[0, 0, 2]), &"x".repeat(64), "k").is_none());
         assert!(signed_with_the_key(&[said(&[0, 0, 2]), vec![0]].concat(), &word, "k").is_none());
+    }
+
+    /// What the real pipe sends to sign in, so that a pipe that writes it
+    /// otherwise is seen here and not on a box, where the daemon would only
+    /// never sign in. Recorded from pipe 0.42.38 (the release's
+    /// `pipe-linux-x86_64-gnu`), started as `pipe run` with a home of its
+    /// own, `PIPE_SERVER=ws://127.0.0.1:PORT`, `PIPE_INSECURE_TRANSPORT=1`
+    /// and `PIPE_RELAY_TOKEN` 64 times the letter a, against a listener that
+    /// answered 101 and wrote down the first frame (2026-12-25). For a later
+    /// pipe: record again, and put what it sent here.
+    #[test]
+    fn the_sign_in_of_the_real_pipe_is_read() {
+        const SAID: [u8; 14] = [
+            0x00, 0x01, 0xfe, 0xc3, 0x80, 0xff, 0x8e, 0xf9, 0x93, 0xa3, 0xb2, 0x01, 0x02, 0x40,
+        ];
+        let word = "a".repeat(64);
+        let recorded = [&SAID[..], word.as_bytes()].concat();
+        let read = frame(&framed(2, [7, 8, 9, 10], &recorded)).unwrap().unwrap();
+        let signed = signed_with_the_key(&read.said, &word, "the-key").unwrap();
+        assert_eq!(signed, [&SAID[..13], &[7], b"the-key"].concat());
     }
 
     /// A frame as a server sends it.

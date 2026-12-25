@@ -78,8 +78,14 @@ another_daemon() { now=$(cat "$t/board/daemon" 2>/dev/null) && [ "$now" != "$dae
 within 120 another_daemon && again=yes || again=no
 private "And once more."
 within 120 grep -qs 'You wrote before' "$t/board/dm-sent" || true
+# and a daemon that pipe did not sign in is said, not left to be wondered at
+unsigned() { grep -qs 'pipe did not take this box.s sign-in' "$t/data/jobs/resident/output"; }
+unsigned && early=said || early=
+: > "$t/board/refused"
+within 120 unsigned && told=yes || told=no
+rm -f "$t/board/refused"
 [ "$again" = yes ] && grep -q '"to": "sam", "text": "\[front-desk\] You wrote before: Say hello.. And now: And once more.' "$t/board/dm-sent" \
-    && [ "$(cat "$t"/board/*.json)" = "$board_before" ] && r=ok \
+    && [ "$(cat "$t"/board/*.json)" = "$board_before" ] && [ "$early$told" = yes ] && r=ok \
     || { r=no; echo "$again"; cat "$t/board/dm-sent" "$t/data/jobs/resident/output" 2>/dev/null; tail -4 "$t/run/log"; }
 row "pipe runs on the box as a kept service, and a private message to one box reaches that box's resident" "$r"
 

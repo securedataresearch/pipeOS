@@ -131,13 +131,28 @@ export PIPE_NO_SPAWN=1
 daemon=
 trap '[ -z "$daemon" ] || kill "$daemon" 2>/dev/null' EXIT
 keep_pipe() {
+    begun=
     [ -z "$daemon" ] || ! kill -0 "$daemon" 2>/dev/null || return 0
+    begun=now
     at=${PIPE_SERVER:-wss://pipe.online/ws}
     case $at in http://*) at=ws${at#http} ;; esac
     # pipe takes a ws:// address only when told that it may: it is the box's
     # own port, and from there on the box speaks TLS
     PIPE_SERVER=$at PIPE_INSECURE_TRANSPORT=1 PIPE_NO_SELF_UPDATE=1 PIPE_STUN_SERVERS='' pipe run > "$HOME/pipe-daemon.log" 2>&1 &
     daemon=$!
+}
+
+# The daemon says who it is to pipe through the box, which reads how pipe
+# writes that. Were a later pipe to write it otherwise, or pipe not to take
+# the key, the daemon would run and never be signed in: that is said, once
+# in a run, and not left to be wondered at. A daemon begun just now is not
+# asked: it has had a round, a minute, when it is.
+unsigned=
+signed_in() {
+    [ -z "$unsigned" ] && [ -z "$begun" ] || return 0
+    [ "$(pipe -o json status 2>/dev/null | jq -r '.status.authenticated' 2>/dev/null)" = false ] || return 0
+    unsigned=said
+    say "pipe did not take this box's sign-in, so private messages are not read; the board is"
 }
 
 # Each private message that came is put by in a file, and judged from there:
@@ -185,6 +200,7 @@ send_answers() {
 private() {
     mkdir -p "$HOME/private"
     keep_pipe
+    signed_in
     take_in
     send_answers
     : > "$HOME/devices-waiting.new"
