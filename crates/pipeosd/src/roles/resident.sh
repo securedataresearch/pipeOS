@@ -131,13 +131,39 @@ export PIPE_NO_SPAWN=1
 daemon=
 trap '[ -z "$daemon" ] || kill "$daemon" 2>/dev/null' EXIT
 keep_pipe() {
+    begun=
     [ -z "$daemon" ] || ! kill -0 "$daemon" 2>/dev/null || return 0
+    begun=now
     at=${PIPE_SERVER:-wss://pipe.online/ws}
     case $at in http://*) at=ws${at#http} ;; esac
     # pipe takes a ws:// address only when told that it may: it is the box's
     # own port, and from there on the box speaks TLS
     PIPE_SERVER=$at PIPE_INSECURE_TRANSPORT=1 PIPE_NO_SELF_UPDATE=1 PIPE_STUN_SERVERS='' pipe run > "$HOME/pipe-daemon.log" 2>&1 &
     daemon=$!
+}
+
+# The daemon says who it is to pipe through the box, which reads how pipe
+# writes that and passes nothing on before it. A daemon that is not signed in
+# is stopped, and so begun again in the next round: one that was asked to
+# send while its link was down says that first when the link is back, is
+# closed each time, and would stay so to the end of the run (box-4,
+# 2026-12-25). If the new one is not signed in either (a later pipe that
+# writes its sign-in otherwise, or a key pipe does not take), that is said,
+# once in a run, and not left to be wondered at. A daemon begun just now is
+# not asked: it has had a round, a minute, when it is.
+again=
+unsigned=
+signed_in() {
+    [ -z "$begun" ] || return 0
+    if [ "$(pipe -o json status 2>/dev/null | jq -r '.status.authenticated' 2>/dev/null)" != false ]; then
+        again=
+    elif [ -z "$again" ]; then
+        again=tried
+        kill "$daemon" 2>/dev/null
+    elif [ -z "$unsigned" ]; then
+        unsigned=said
+        say "pipe did not take this box's sign-in, so private messages are not read; the board is"
+    fi
 }
 
 # Each private message that came is put by in a file, and judged from there:
@@ -185,6 +211,7 @@ send_answers() {
 private() {
     mkdir -p "$HOME/private"
     keep_pipe
+    signed_in
     take_in
     send_answers
     : > "$HOME/devices-waiting.new"
