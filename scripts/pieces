@@ -4,9 +4,16 @@
     scripts/pieces post SUBJECT < WORDS
         puts a piece on the team's board, with the mark at the end of its
         subject without which no box takes it up
+    scripts/pieces ask BOX SUBJECT < WORDS
+        asks one box for something on the board, outside the team's pieces:
+        the subject begins with the box's name, and has no mark
     scripts/pieces merge [--repair] NUMBER...
         merges pull requests into next: joins them in a worktree, runs
         scripts/ci.sh there, merges them, and tells the board
+
+A post is looked for on the board after it was made, and it is an error
+when it is not there: pipe has said "posted" of one that was lost while its
+relay was being put out (2026-12-25).
 
 A merge is refused when the last run of GitHub's on next that ran to its
 end failed (--repair: these pull requests put that right), when a team's
@@ -53,7 +60,21 @@ def post(subject):
     today = time.strftime("%Y%m%d", time.gmtime())
     used = [int(n) for t in board()["threads"] for n in re.findall(rf"\[{today}-(\d+) \d+/\d+\]$", t["subject"])]
     subject = f"{subject} [{today}-{max(used, default=0) + 1} 1/1]"
+    put(subject, words)
+
+
+def put(subject, words):
+    """Posts it, and looks that the board has it."""
     print(said("pipe", "cohorts", "board", BOARD, "post", "-s", subject, "-F", "-", given=words))
+    for wait in (2, 5, 10):
+        time.sleep(wait)
+        if any(thread["subject"] == subject for thread in board()["threads"]):
+            return
+    no(f"the board does not have it: {subject}")
+
+
+def ask(box, subject):
+    put(f"{box}: {subject}", sys.stdin.read())
 
 
 def next_is_sound(repair):
@@ -161,6 +182,8 @@ def merge(numbers, repair):
 match sys.argv[1:]:
     case ["post", subject]:
         post(subject)
+    case ["ask", box, subject]:
+        ask(box, subject)
     case ["merge", "--repair", *numbers] if numbers:
         merge(numbers, True)
     case ["merge", *numbers] if numbers and all(n.isdigit() for n in numbers):
