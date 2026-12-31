@@ -1,0 +1,139 @@
+#!/sbin/openrc-run
+# Starts machines that have no disk, over the network (#715,
+# docs/boot-and-update.md section 15). It runs only while an Owner has "Let
+# machines start from this box" on, which pipeosd keeps as one empty file
+# (crates/pipeosd/src/netboot.rs) and starts this again when that changes.
+# Without the file it starts nothing and opens nothing.
+#
+# dnsmasq answers a machine that asks the network where to start from. It
+# gives out no addresses: the office's router does that, as before, and
+# dnsmasq only adds where the first program is (its "proxy" mode). It hands
+# out that program, GRUB, with GRUB's menu, the kernel and the start-up
+# image, which are the two this box started from. The system image is the
+# slot this box runs, read through a device that cannot be written; the
+# pages hand it out on port 80 (crates/pipeos/src/web), and the machine
+# checks it against the release keys before it starts it.
+
+description="Starts machines that have no disk, if an Owner has switched that on"
+
+on=/data/state/netboot/on
+run=/run/pipeos/netboot
+pidfile=/run/pipeos/netboot/dnsmasq.pid
+
+depend() {
+	need pipeos-net
+	after pipeos-data pipeos-firewall pipeosd
+}
+
+say() { echo "pipeos-netboot: $*" > /dev/console; }
+
+# the partition this box's system runs from: by the ID of its disk and its
+# slot, as the boot loader said them, never by a name (pipeos-data)
+slot_device() {
+	disk='' slot=''
+	# shellcheck disable=SC2013  # the command line is words
+	for word in $(cat /proc/cmdline); do
+		case $word in
+			pipeos.disk=*) disk=$(echo "${word#*=}" | tr 'A-F' 'a-f') ;;
+			pipeos.slot=*) slot=${word#*=} ;;
+		esac
+	done
+	case $slot in a) number=2 ;; b) number=3 ;; *) return 1 ;; esac
+	[ -n "$disk" ] || return 1
+	for entry in /sys/class/block/*; do
+		[ -e "$entry/partition" ] || continue
+		grep -qix "PARTUUID=$disk" "$entry/uevent" 2>/dev/null || continue
+		entry=$(readlink -f "$entry")
+		for sibling in "${entry%/*}"/*; do
+			if [ -e "$sibling/partition" ] && [ "$(cat "$sibling/partition")" = "$number" ]; then
+				echo "/dev/${sibling##*/}"
+				return 0
+			fi
+		done
+	done
+	return 1
+}
+
+start() {
+	if [ ! -e "$on" ]; then
+		einfo "starting machines with no disk is off: no Owner has switched it on"
+		return 0
+	fi
+	ebegin "Starting machines that have no disk"
+	slot=$(slot_device) || { say "not serving: this box did not start from a disk of its own"; eend 1; return 1; }
+	# the card that has the box's address, and the network it is on
+	set -- $(ip -4 -o addr show scope global | awk '{ print $2, $4; exit }')
+	card=${1:-} address=${2:-}
+	if [ -z "$address" ]; then
+		# it serves when the router has given it one
+		# (/etc/udhcpc/post-bound/pipeos-netboot)
+		say "not serving yet: the box has no address"
+		eend 0
+		return 0
+	fi
+	network=$(ipcalc -n "$address" | sed 's/^NETWORK=//')
+	mask=$(ipcalc -m "$address" | sed 's/^NETMASK=//')
+
+	install -d -m 0755 -o root -g root "$run" "$run/files"
+	cp /usr/share/pipeos/netboot/grubx64.efi /boot/vmlinuz-lts /boot/initramfs-pipeos "$run/files/"
+	# GRUB is told this box's address: 15 characters, over its mark
+	at=$(grep -abo '@BOX-ADDRESS-@@' "$run/files/grubx64.efi" | cut -d: -f1)
+	case $at in
+		''|*[!0-9]*) say "not serving: the first program has no one place for this box's address"; eend 1; return 1 ;;
+	esac
+	printf '%-15s' "${address%/*}" | dd of="$run/files/grubx64.efi" bs=1 seek="$at" conv=notrunc status=none
+	# a machine started from here speaks where this box was told to speak
+	console=$(tr ' ' '\n' < /proc/cmdline | grep '^console=' | tr '\n' ' ')
+	if echo "$console" | grep -q 'console=ttyS0'; then
+		serial='serial --unit=0 --speed=115200\nterminal_output console serial'
+	else
+		serial=''
+	fi
+	sed "s/^@SERIAL@\$/$serial/; s/@CONSOLE@/$console/" /usr/share/pipeos/netboot/grub.cfg > "$run/files/grub.cfg"
+	chmod 0644 "$run/files"/*
+
+	# the system image: how long it is stands in it, and its signature
+	# file is the line after it (docs/boot-and-update.md section 4)
+	used=$(od -An -t u8 -j 40 -N 8 "$slot" | tr -d ' ')
+	size=$(( (used + 4095) / 4096 * 4096 ))
+	tail -c +$((size + 1)) "$slot" | head -c 16384 | head -n 1 > "$run/pipeos.squashfs.sig"
+	if ! grep -q '"purpose":"image"' "$run/pipeos.squashfs.sig"; then
+		say "not serving: no signature file follows the system in its slot, so no machine would start it"
+		eend 1; return 1
+	fi
+	modprobe -q loop
+	losetup -d "$(cat "$run/device" 2>/dev/null)" 2>/dev/null
+	device=$(losetup -f) && losetup -r "$device" "$slot" || { say "not serving: the slot could not be opened for reading"; eend 1; return 1; }
+	echo "$device" > "$run/device"
+	chown pipeos "$device"
+	ln -sfn "$device" "$run/pipeos.squashfs"
+	echo "$size" > "$run/size"
+	echo "${address%/*}" > "$run/address"
+	chmod 0644 "$run/pipeos.squashfs.sig" "$run/size" "$run/address"
+
+	# a machine that asks has no address yet; once it has one it asks
+	# this box for the files
+	nft add element inet pipeos udp_from_no_address '{ 67 }'
+	nft add element inet pipeos udp_open '{ 67, 69, 4011 }'
+	start-stop-daemon --start --quiet --pidfile "$pidfile" --exec /usr/sbin/dnsmasq -- \
+		--conf-file=/dev/null --pid-file="$pidfile" --user=dnsmasq --group=dnsmasq \
+		--port=0 --interface="$card" --bind-interfaces \
+		--dhcp-range="$network,proxy,$mask" \
+		--pxe-service=x86-64_EFI,pipeOS,grubx64.efi \
+		--enable-tftp --tftp-root="$run/files"
+	rc=$?
+	[ "$rc" != 0 ] || say "serving machines with no disk on $card, as $address, from $slot"
+	eend $rc
+}
+
+stop() {
+	[ -f "$pidfile" ] || return 0
+	ebegin "No longer starting machines that have no disk"
+	start-stop-daemon --stop --quiet --pidfile "$pidfile" --exec /usr/sbin/dnsmasq
+	rc=$?
+	nft delete element inet pipeos udp_from_no_address '{ 67 }' 2>/dev/null
+	nft delete element inet pipeos udp_open '{ 67, 69, 4011 }' 2>/dev/null
+	losetup -d "$(cat "$run/device" 2>/dev/null)" 2>/dev/null
+	rm -rf "$run"
+	eend $rc
+}

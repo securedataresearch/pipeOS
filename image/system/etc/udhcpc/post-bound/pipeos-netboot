@@ -1,0 +1,10 @@
+#!/bin/sh
+# The box has just been given an address. If an Owner has let machines
+# start from this box (#715), it serves them from this address from now on:
+# the first program it hands out names the box's address. Nothing is done
+# when it serves from this address already, as when an address is renewed.
+[ -e /data/state/netboot/on ] || exit 0
+# shellcheck disable=SC2154  # udhcpc says the address as $ip
+[ "$(cat /run/pipeos/netboot/address 2>/dev/null)" != "$ip" ] || exit 0
+rc-service pipeos-netboot restart >/dev/null 2>&1 &
+exit 0

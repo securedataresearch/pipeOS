@@ -148,6 +148,23 @@ SOURCE_DATE_EPOCH=$epoch TZ=UTC "$(dirname "$0")/make-boot-partition" "$work/too
     "$root/usr/share/pipeos/boot-partition" || no "the first partition was not made"
 chmod 0644 "$root/usr/share/pipeos/boot-partition"
 
+# GRUB for a machine with no disk, which a box hands out while an Owner has
+# that switched on (#715; image/system/etc/init.d/pipeos-netboot): one file
+# with the parts that fetch over the network, and its menu, whose marks the
+# box fills in
+install -d -m 0755 -o 0 -g 0 "$root/usr/share/pipeos/netboot"
+# GRUB is told the box's address in its first lines, which are inside the
+# file: it would otherwise ask the router, which answered it first. The
+# box writes its address over the 15 characters of the mark when it begins
+# to serve, as the kind of disk is written into a stick's menu
+printf 'set box=@BOX-ADDRESS-@@\nexport box\nset root=(tftp,$box)\nconfigfile /grub.cfg\n' > "$work/net-first.cfg"
+locked usr/bin/grub-mkimage -O x86_64-efi -d "$work/tools/usr/lib/grub/x86_64-efi" -p / -c "$work/net-first.cfg" \
+    -o "$root/usr/share/pipeos/netboot/grubx64.efi" \
+    efinet net tftp normal configfile linux test echo sleep reboot serial terminal efi_gop \
+    || no "GRUB for a machine with no disk was not made"
+cp "$source/image/grub/net.cfg" "$root/usr/share/pipeos/netboot/grub.cfg"
+chmod 0644 "$root/usr/share/pipeos/netboot/grubx64.efi" "$root/usr/share/pipeos/netboot/grub.cfg"
+
 # the list of build tools a box fetches when an Owner turns them on (#440;
 # crates/pipeosd/src/tools.rs)
 install -m 0644 -o 0 -g 0 "$source/image/build-tools.lock" "$root/usr/share/pipeos/build-tools.lock"

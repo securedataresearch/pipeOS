@@ -10,8 +10,8 @@ use door::{Request, Response};
 use crate::{
     Settings, accounts, back_up, backup, bring_back, certificates, clock, close_directories, devices, drafts, fetched,
     given, hardware, health, installer, job_requests, jobs, keep_backup_key, look_at_backup, make_stick, membership,
-    name, notices, offers, places, remote, resident, restart, results, run_dir, screen, started_as_installer, state,
-    team, the_chip, the_clock, the_offer, tools, updating, usage, volume, with_code_for_volume, write_out,
+    name, netboot, notices, offers, places, remote, resident, restart, results, run_dir, screen, started_as_installer,
+    state, team, the_chip, the_clock, the_offer, tools, updating, usage, volume, with_code_for_volume, write_out,
 };
 
 /// The whole of what `pipeosd` can do. One arm per request on the list.
@@ -89,6 +89,15 @@ fn carried_out(request: &Request, settings: &Settings) -> Result<Response, Strin
             mounted()?;
             Response::Remote {
                 key: remote::set(&settings.state_dir, key.as_deref())?,
+            }
+        }
+        Request::Netboot {} => Response::Netboot {
+            on: netboot::is_on(&settings.state_dir),
+        },
+        Request::SetNetboot { on } => {
+            mounted()?;
+            Response::Netboot {
+                on: netboot::set(&settings.state_dir, *on)?,
             }
         }
         Request::Name {} => name(settings),

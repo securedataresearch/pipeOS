@@ -21,6 +21,12 @@ table inet pipeos {
 	set udp_open {
 		type inet_service
 	}
+	# Ports heard from a machine that has no address yet: one that asks
+	# the network where to start from. Empty, but while this box starts
+	# machines that have no disk (pipeos-netboot, #715).
+	set udp_from_no_address {
+		type inet_service
+	}
 	# who has connections to ssh and to the runner now, and how often each
 	# has begun one
 	set ssh_at_once {
@@ -50,6 +56,7 @@ table inet pipeos {
 		iif lo accept
 		ct state established,related accept
 		ct state invalid drop
+		ip saddr 0.0.0.0 udp sport 68 udp dport @udp_from_no_address accept
 		ip saddr != @local drop
 		icmp type echo-request accept
 		# So many connections from one address at once, and so many begun

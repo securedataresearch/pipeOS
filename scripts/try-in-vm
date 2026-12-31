@@ -5,6 +5,7 @@
 #
 #   scripts/try-in-vm [options] IMAGE LOG
 #   scripts/try-in-vm [options] --stick STICK LOG
+#   scripts/try-in-vm [options] --no-disk SOCKET --tools DIR LOG
 #
 # IMAGE is a system image from scripts/build-release. This makes a disk
 # with the stick's four partitions (docs/boot-and-update.md section 3),
@@ -51,6 +52,13 @@
 #                       which is port PORT of this machine's 127.0.0.1, and
 #                       the machine reaches nothing else. IMAGE gives only
 #                       the kernel and the start-up image
+#   --cable SOCKET      the card of --net, on the network that
+#                       scripts/office-network makes at SOCKET: a switch
+#                       with the other machines plugged in there, and a
+#                       router that gives addresses and leads nowhere
+#   --no-disk SOCKET    a machine with no disk and nothing to start, on that
+#                       network, whose firmware asks it where to start from
+#                       (PXE). It starts if a box there serves it (#715)
 #   --inside FILE       attach FILE as an NVMe drive inside the machine,
 #                       beside the box's own disk: the drive an office PC has
 #   --decoy FILE        attach FILE as another USB stick, ahead of the box's
@@ -117,7 +125,7 @@
 # and with this machine's otherwise.
 set -eu
 PATH=$PATH:/usr/sbin:/sbin
-slot=a id='' decoy='' stick='' on='' tools='' run='' append='' until='' restart=no rate='' deadline=300 memory=2048 net=none cable='' heard='' answers='' clock=utc watchdog=no chip='' kind=usb inside='' fetch=''
+slot=a id='' decoy='' stick='' on='' tools='' run='' append='' until='' restart=no rate='' deadline=300 memory=2048 net=none cable='' heard='' answers='' clock=utc watchdog=no chip='' kind=usb inside='' fetch='' shared='' nodisk=''
 image='' log=''
 while [ $# -gt 0 ]; do
     case "$1" in
@@ -150,20 +158,22 @@ while [ $# -gt 0 ]; do
         --forward) net=user,restrict=on,hostfwd=tcp:127.0.0.1:$2-:443,model=e1000e,id=port; shift 2 ;;
         --net-real) net=user,model=e1000e,id=port; shift ;;
         --from) fetch=$2; shift 2 ;;
+        --cable) shared=$2; shift 2 ;;
+        --no-disk) nodisk=$2; shift 2 ;;
         -*) echo "try-in-vm: unknown option $1" >&2; exit 2 ;;
         *) if [ -z "$image" ]; then image=$1; elif [ -z "$log" ]; then log=$1
            else echo "try-in-vm: unexpected argument $1" >&2; exit 2; fi
            shift ;;
     esac
 done
-if [ -n "$stick" ] && [ -z "$log" ]; then log=$image; image=''; fi
-if [ -z "$log" ] || { [ -z "$image" ] && [ -z "$stick" ]; } || { [ -n "$image" ] && [ -n "$stick" ]; }; then
-    echo "usage: scripts/try-in-vm [options] IMAGE LOG, or [options] --stick STICK LOG" >&2; exit 2
+if [ -n "$stick$nodisk" ] && [ -z "$log" ]; then log=$image; image=''; fi
+if [ -z "$log" ] || { [ -z "$image" ] && [ -z "$stick$nodisk" ]; } || { [ -n "$image" ] && [ -n "$stick$nodisk" ]; }; then
+    echo "usage: scripts/try-in-vm [options] IMAGE LOG, or [options] --stick STICK LOG, or [options] --no-disk SOCKET LOG" >&2; exit 2
 fi
 no() { echo "try-in-vm: $*" >&2; exit 2; }
 case $slot in a) number=2 ;; b) number=3 ;; *) no "--slot is a or b" ;; esac
-[ -n "$stick" ] || [ -s "$image" ] || no "$image is not an image"
-[ -z "$run" ] || [ -z "$stick" ] || no "--run is not for --stick: GRUB loads the start-up image there"
+[ -n "$stick$nodisk" ] || [ -s "$image" ] || no "$image is not an image"
+[ -z "$run" ] || [ -z "$stick$nodisk" ] || no "--run is not for --stick: GRUB loads the start-up image there"
 # a line asked for is the line waited for; otherwise the command's end, or
 # the system's own init
 cut=no
@@ -215,6 +225,11 @@ if [ -n "$stick" ]; then
         [ -f "$ovmf/$f" ] || no "--tools must name the unpacked tool-packages: there is no UEFI firmware in $ovmf"
     done
     [ -f "$stick.firmware" ] || cp "$ovmf/OVMF_VARS.fd" "$stick.firmware"
+elif [ -n "$nodisk" ]; then
+    ovmf=$tools/usr/share/OVMF
+    [ -f "$ovmf/OVMF_CODE.fd" ] || no "--tools must name the unpacked tool-packages: there is no UEFI firmware in $ovmf"
+    [ -S "$nodisk" ] || no "--no-disk: scripts/office-network is not running at $nodisk"
+    cp "$ovmf/OVMF_VARS.fd" "$t/firmware"
 else
     # the kernel and the start-up image, out of the image itself
     packages=$(dirname "$image")/tool-packages
@@ -295,7 +310,15 @@ set -- -accel "$accel"
 # fetches, is built for a processor of the last ten years and was stopped
 # for an instruction the smallest one lacks (SIGILL, 2026-12-23)
 set -- "$@" -cpu max
-set -- "$@" -m "$memory" -display none -nic "$net" -rtc "base=$clock" -chardev "file,id=serial,path=$log,input-path=$t/typed" -serial chardev:serial -device qemu-xhci,id=usb -device usb-kbd,bus=usb.0
+set -- "$@" -m "$memory" -display none -rtc "base=$clock" -chardev "file,id=serial,path=$log,input-path=$t/typed" -serial chardev:serial -device qemu-xhci,id=usb -device usb-kbd,bus=usb.0
+if [ -n "$shared" ]; then
+    [ -S "$shared" ] || no "--cable: scripts/office-network is not running at $shared"
+    set -- "$@" -netdev "stream,id=port,server=off,addr.type=unix,addr.path=$shared" -device e1000e,netdev=port
+elif [ -n "$nodisk" ]; then
+    set -- "$@" -netdev "stream,id=port,server=off,addr.type=unix,addr.path=$nodisk" -device e1000e,netdev=port,mac=52:54:00:12:34:57,bootindex=0
+else
+    set -- "$@" -nic "$net"
+fi
 [ -z "$heard" ] || set -- "$@" -object "filter-dump,id=heard,netdev=port,file=$heard"
 if [ -z "$chip" ]; then chip=${stick:-${on:-$t/stick}}.chip; fi
 # without the locked tools there is no chip to be had, as there is no data volume
@@ -321,6 +344,10 @@ if [ -n "$stick" ]; then
     set -- "$@" -drive "if=pflash,format=raw,readonly=on,file=$ovmf/OVMF_CODE.fd" \
         -drive "if=pflash,format=raw,file=$stick.firmware"
     own=$stick
+elif [ -n "$nodisk" ]; then
+    set -- "$@" -drive "if=pflash,format=raw,readonly=on,file=$ovmf/OVMF_CODE.fd" \
+        -drive "if=pflash,format=raw,file=$t/firmware"
+    own=''
 else
     if [ "$kind" = usb ]; then word=''; else word=pipeos.kind=$kind; fi
     words="pipeos.disk=$id pipeos.slot=$slot $word"
@@ -340,7 +367,7 @@ case $kind in
     *) disk=usb-storage,bus=usb.0 ;;
 esac
 [ -z "$inside" ] || set -- "$@" -drive "if=none,id=inside,format=raw,file=$inside" -device nvme,serial=inside,drive=inside
-[ -n "$fetch" ] || set -- "$@" -drive "if=none,id=stick,format=raw,file=$own${rate:+,throttling.bps-write=$((rate * 1048576))}" -device "$disk,drive=stick$first"
+[ -n "$fetch$nodisk" ] || set -- "$@" -drive "if=none,id=stick,format=raw,file=$own${rate:+,throttling.bps-write=$((rate * 1048576))}" -device "$disk,drive=stick$first"
 : > "$log"
 mkfifo "$t/monitor" "$t/typed"
 exec 3<> "$t/monitor" 4<> "$t/typed"

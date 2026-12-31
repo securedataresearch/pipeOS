@@ -78,7 +78,7 @@ row "the image names no package repository: nothing in it can upgrade its packag
 # every file is a locked package's, or ours, or on the short list of files
 # package scripts write; links need no owner
 awk '/^F:/{d=substr($0,3)} /^R:/{print (d==""?"":d"/") substr($0,3)}' "$t/x/lib/apk/db/installed" | sort -u > "$t/owned"
-printf '%s\n' usr/bin/pipeos usr/sbin/pipeosd etc/pipeos-release boot/initramfs-pipeos usr/share/pipeos/boot-partition \
+printf '%s\n' usr/bin/pipeos usr/sbin/pipeosd etc/pipeos-release boot/initramfs-pipeos usr/share/pipeos/boot-partition usr/share/pipeos/netboot/grubx64.efi usr/share/pipeos/netboot/grub.cfg \
     usr/share/pipeos/build-tools.lock etc/pipeos/release-keys/ed25519 etc/pipeos/release-keys/ml-dsa-87 > "$t/ours"
 ( cd image/system && find . -type f | sed 's|^\./||' ) >> "$t/ours"
 strays() { # strays GENERATED-LIST: files nobody accounts for

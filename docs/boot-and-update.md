@@ -692,9 +692,9 @@ section 2 and in `docs/core.md` section 8, item 2.
 
 ## 15. Proposed: a box with no disk (#715)
 
-Not built. Written to be read and changed before any of it is. What Sam
-decided is marked; the rest is proposed, and what is still open is at the
-end.
+Partly built: the start-up, and the box that serves. Each part says below
+whether it is built. What Sam decided is marked; the rest is proposed, and
+what is still open is at the end.
 
 A machine with no disk starts pipeOS from a box of the cluster, over the
 network, and runs it wholly in memory. It is the same image. One box with a
@@ -757,13 +757,45 @@ disk starts the others, so a cluster needs one stick and not four.
 5. It mounts the image from memory, with the memory layer over it, and goes
    on as every box does.
 
-Built so far: this start-up. The boot loader's words for it are
-`pipeos.kind=net pipeos.from=http://ADDRESS`, and the two files fetched are
-`pipeos.squashfs` and `pipeos.squashfs.sig` under that address. The program
-that checks is `pipeos-check`, in the start-up image with the two release
-keys; it is about 3 MB that every box's start-up image now carries. Not
-more than 1 GB is fetched. The system that then starts does not yet know
-that it has no disk, and says that its data volume is missing.
+Built so far: this start-up, and the box that serves it. The boot loader's
+words are `pipeos.kind=net pipeos.from=http://ADDRESS/start`, and the two
+files fetched are `pipeos.squashfs` and `pipeos.squashfs.sig` under that
+address. The program that checks is `pipeos-check`, in the start-up image
+with the two release keys; it is about 3 MB that every box's start-up image
+now carries. Not more than 1 GB is fetched. The system that then starts does
+not yet know that it has no disk, and says that its data volume is missing.
+
+### What the box that serves does
+
+Built, and tried with two virtual machines on a network of their own
+(`scripts/check-start`, the group `serving`).
+
+- The switch is an Owner's, on the Cluster page, or on the first page of a
+  box that is by itself. `pipeosd` keeps it as one empty file, and the
+  service `pipeos-netboot` runs only with it. Off, the box opens nothing
+  and answers nobody.
+- `dnsmasq` answers a machine that asks the network where to start from,
+  with where and nothing else: the address in its answer is 0.0.0.0. It
+  hands out, by TFTP, GRUB, GRUB's menu, the kernel and the start-up image.
+  The last two are the files the box itself started from.
+- GRUB has to be told the box's address. It would otherwise ask the router
+  that gave the machine its address, which is where GRUB 2.14 looks. The
+  address is written into GRUB's file by the box when it begins to serve,
+  over 15 characters kept for it, as the kind of disk is written into a
+  stick's menu (section 14). So the box serves again when its address
+  changes (`/etc/udhcpc/post-bound/pipeos-netboot`).
+- The system image is handed out by the box's own pages, on port 80, as
+  `/start/pipeos.squashfs` and `/start/pipeos.squashfs.sig`, to whoever
+  asks and to four at once. No new program listens for it. The pages read
+  the running slot through a device that cannot be written, and send as
+  much of it as the image is long; the signature file is the line that
+  follows the image in its slot. A box whose slot has no signature file
+  after its image does not serve, and says so.
+- The firewall dropped everything from a machine that has no address yet,
+  which is every machine that asks where to start. While the switch is on,
+  and only then, such a machine is heard on the one port it asks on.
+- Not built: that only one box of a cluster serves at a time. Two that both
+  serve both answer, and the machine takes the first.
 
 ### What is checked and what is not
 
