@@ -20,8 +20,10 @@ read.
 
 ## 2. What is decided
 
-- The system and the data stay on a USB stick; the internal drive is not used
-  (#374, #426).
+- The system and the data are on one disk, the box's own, of any kind: a USB
+  stick, an NVMe drive, or a virtual machine's disk (#712, section 14). Until
+  2026-12-30 this said a USB stick only, with the internal drive not used
+  (#374, #426). "The stick" below means that disk, whatever it is.
 - Two system slots, and an update never writes the slot the box started from
   (#374).
 - A slot holds the released, signed file, unchanged. The same file is what the
@@ -425,6 +427,9 @@ test (#381) checks that by comparing them.
 
 ## 9. What running from a stick costs
 
+(Of a box whose disk is a USB stick. An NVMe drive wears far less and is
+faster to write; the layout and the working set are the same on it.)
+
 Stated plainly, because the decision was made knowing some of it and not all:
 
 - **Wear.** Flash sticks tolerate far fewer writes than a drive. A slot is
@@ -640,3 +645,43 @@ Sam, by answering questions.
    replaces "with the old one also plugged in" in item 2. With the old stick
    in, the new system still uses only its own partitions (section 3), and
    the old stick is only read.
+
+## 14. Decided (2026-12-30): any disk of its own (#712)
+
+Sam, in an interview. This replaces "the internal drive is not used" in
+section 2 and in `docs/core.md` section 8, item 2.
+
+1. **pipeOS is disk agnostic.** It is one image, and it runs from a USB
+   stick, an NVMe drive or a virtual machine's disk. A box behaves the same
+   on each: the four partitions of section 3, two slots, updates and going
+   back, and the encrypted data volume. It computes in memory as before.
+2. **A box uses one disk, its own**, found by its ID as before (section 3).
+3. **The start-up image loads the driver of the box's own kind of disk and
+   no other.** GRUB's menu names the kind, as `pipeos.kind=usb`, `nvme` or
+   `virtio`, and `image/startup/modules` says which drivers each kind takes.
+   A box that started from a stick therefore has no driver for the drive
+   inside its machine: it cannot see it, and so cannot read or write it.
+   That is why the NVMe driver was left out until now, and it still holds.
+   - A menu that names no kind means `usb`: a stick made before this starts
+     as it did.
+   - Whatever writes a disk writes its kind into the menu. The word is
+     always 18 characters long, so that it can be put in without rewriting
+     the partition (`scripts/make-stick --kind`).
+   - A disk copied by hand onto another kind has the wrong word. The
+     start-up waits for the named kind first (a stick takes seconds to
+     appear), then loads the others in turn, starts, and says on the console
+     which kind the disk is.
+4. **The USB drivers are loaded later on every box**, by the system
+   (`pipeos-data`): a backup's drive is on USB whatever the box's own disk
+   is. A USB drive is put in by a person, and is never used unless it is
+   named.
+5. **The installer may write pipeOS onto the drive inside a machine**, and
+   says plainly that the drive is erased (section 8 changes with that
+   piece). "Make a stick" on a running box stays USB only: offering the
+   internal drive there would mean loading its driver on a running box.
+6. **A virtual machine is a supported kind**, with the security chip
+   required as on a box.
+7. **A box with no disk at all** is wanted in a later release, for security
+   and to make a cluster easy to set up (#551). Nothing here rules it out:
+   the system already runs from memory, with the disk read only for the
+   image.

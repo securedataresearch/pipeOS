@@ -283,10 +283,12 @@ Sam accepted these for now; any of them can be overturned in review.
    once: an Owner who then turns ssh off, or gives another key, is not
    undone by a later start. Whoever can put the file there holds the
    stick, and the stick is the box.
-2. **Where the system lives.** On a USB stick, as today. Both system slots
-   (#374) and the data live on the stick; the internal drive is not used. The
-   installer (#426) and the network install (#431) write to a stick in the
-   machine.
+2. **Where the system lives.** On one disk, the box's own, of any kind: a
+   USB stick, an NVMe drive, or a virtual machine's disk (Sam, 2026-12-30,
+   #712; `docs/boot-and-update.md` section 14). Both system slots (#374) and
+   the data live on it. A box that started from a stick has no driver for
+   the drive inside its machine. Until 2026-12-30 this said a USB stick
+   only, with the internal drive not used.
 3. **The in-memory working set** (`pipeos-hot`, `pipeos-work`) stays, because
    it exists to spare the stick. It is rebuilt with its known defect (#413)
    fixed and a test for it. Sam confirmed this the same day. Built in #520

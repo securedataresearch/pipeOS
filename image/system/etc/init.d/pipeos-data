@@ -84,6 +84,10 @@ start() {
 	fi
 	grow_partition "$device"
 	modprobe ext4 2>/dev/null
+	# a drive plugged in, for a backup or to make a stick, is on USB on every
+	# box. One that started from a stick has these already; one on another
+	# kind of disk was given only that kind's by the start-up image (#712)
+	modprobe -a xhci-pci usb-storage uas sd_mod 2>/dev/null
 	# the security chip (TPM), in the firmware or beside it (#439): a box
 	# that has none, or has it switched off, starts all the same
 	modprobe -a tpm_crb tpm_tis 2>/dev/null
