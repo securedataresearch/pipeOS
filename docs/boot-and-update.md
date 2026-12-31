@@ -685,3 +685,155 @@ section 2 and in `docs/core.md` section 8, item 2.
    and to make a cluster easy to set up (#551). Nothing here rules it out:
    the system already runs from memory, with the disk read only for the
    image.
+
+## 15. Proposed: a box with no disk (#715)
+
+Not built. Written to be read and changed before any of it is. What Sam
+decided is marked; the rest is proposed, and what is still open is at the
+end.
+
+A machine with no disk starts pipeOS from a box of the cluster, over the
+network, and runs it wholly in memory. It is the same image. One box with a
+disk starts the others, so a cluster needs one stick and not four.
+
+### What is decided (Sam, 2026-12-31)
+
+1. **A box with no disk comes up blank at every start.** It keeps no name,
+   no people, no jobs and no files of its own. What lasts is on the boxes
+   that have a disk, and every cluster has at least one.
+2. **Whatever starts from the cluster's box is in the cluster.** Nobody
+   approves it. The network the box serves on is the boundary: whoever can
+   plug a machine into it has a member.
+3. **A box hands out the image only while an Owner has that switched on.**
+   It is off until then.
+4. **What a blank box is given beyond its place** (jobs, a role, keys) is
+   decided later. The first version starts, joins, and is on the Cluster
+   page.
+
+### How a machine gets it
+
+- The machine's firmware is set to start from the network (PXE). An M920q
+  does this by itself when it finds nothing else to start.
+- The office's router gives the machine its address, as it gives every
+  machine one. **The box gives out no addresses.** It adds one thing to the
+  router's answer: where the first program is. (This is what #431 asked:
+  "the box never hands out network addresses and does not interfere with
+  the office's router".)
+- The first program is GRUB, built to start from the network. It fetches
+  its menu, the kernel and the start-up image from the box, and starts
+  them. The menu names the kind `net` and the box's address.
+- On the box, the answering and the first files are `dnsmasq`'s work, from
+  Alpine, in its mode that gives no addresses. It runs only while the
+  switch is on. Proposed over writing our own: a program that reads what
+  any machine on the network sends, as root, is better one that many have
+  read.
+
+### What the start-up image does
+
+`net` is a fourth kind beside `usb`, `nvme` and `virtio` (section 14).
+
+1. It loads the drivers of network cards and of no disk. The start-up image
+   grows by those drivers: Intel's for the M920q, and a virtual machine's.
+2. It asks the router for an address.
+3. It fetches the system image, with its signature file, from the box into
+   memory. The image is the one the box runs, read from its own slot, so a
+   cluster started this way is on one version.
+4. **It checks the image against the release keys before starting it**, and
+   stops if it does not verify. This needs a small program in the start-up
+   image that it does not have today: a slot on a disk was checked when it
+   was written.
+5. It mounts the image from memory, with the memory layer over it, and goes
+   on as every box does.
+
+### What is checked and what is not
+
+Said plainly. With Secure Boot off, which is how every pipeOS box starts,
+nobody checks the first program the firmware fetches, nor the kernel and
+start-up image after it. **A machine that starts from the network trusts
+that network.** Somebody on it who answers first can start the machine on
+anything.
+
+The check in step 4 is still worth having. It catches a damaged or
+half-fetched image, and it is what a machine in a cloud will rely on, where
+the first program comes from a small disk of the machine's own and only the
+image comes over the network.
+
+### What a blank box is
+
+- No slots and no data volume. `/data` is in memory, and is gone when the
+  machine stops. The health check does not count that against it.
+- No setup page and no accounts: it is a box that joined (`docs/cluster.md`
+  section 5), which has none.
+- An update is a restart: it fetches whatever the serving box then runs.
+  Going back is the same.
+- It needs about 1 GB of memory more than a box with a disk: the image
+  (about 240 MB), and room for what would have been written to the disk.
+
+### Joining
+
+The menu the box sends a machine carries a word made for that one start,
+good once and for a few minutes. The started machine makes its keys, shows
+the word to the box that sent it, and is added to the member list by that
+box. No password crosses, and no Owner is asked (decision 2).
+
+The word crosses the network in the clear, as everything before it does.
+Somebody listening could use it first. That is inside decision 2: they are
+on the network.
+
+### The switch
+
+- On the Cluster page: "Let machines start from this box". Off by default.
+- One box of a cluster serves at a time. Switching it on on a second moves
+  it.
+- It stays on across a restart of the serving box, so that after a power
+  cut the blank boxes come back by themselves once that box is up.
+- While it is on, the firewall lets the office network reach what serves,
+  and nothing more. While it is off, a machine that asks hears nothing from
+  the box.
+- Each machine started is written to the box's log: its network card's
+  address, the name it was given, when.
+
+### How it is checked
+
+- `scripts/check-start`: a virtual machine with no disk, given the kernel
+  and start-up image as GRUB would give them, fetches the image, checks it
+  and starts; and stops, saying why, when one byte of the image is changed.
+- `scripts/check-cluster`: a virtual machine with no disk, set to start
+  from the network, beside a virtual box and a stand-in for the office's
+  router. With the switch on it starts, joins and is on the Cluster page.
+  With the switch off it gets nothing. The router's own answers are
+  unchanged.
+- On the team's four boxes, by hand, once: one keeps its stick and the
+  other three start from it. Written in `docs/hardware-tries.md`.
+
+### The pieces, in order
+
+1. The start-up image's kind `net`: network drivers, the fetch, the check.
+2. The serving box: `dnsmasq`, GRUB for the network, the image handed out,
+   the firewall, the switch.
+3. Joining with the word, and the blank box on the Cluster page.
+4. What a blank box's own pages and health check say.
+
+### Not in this
+
+- A machine in a cloud. It will use steps 3 to 5 of the start-up, with the
+  first program on a small disk of its own.
+- UEFI's start over HTTP, IPv6, and PCs other than the M920q.
+- Secure Boot.
+- What a blank box is given beyond its place (decision 4).
+
+### To decide
+
+1. **Whether a blank box is the same box after a restart.** Proposed: yes,
+   to the cluster. Its keys are worked out from its security chip, as the
+   key of a data volume is (`crates/pipeosd/src/chip.rs`), so nothing is
+   kept on the machine and it still has the same id each time. The cluster
+   then gives it back the name and the role it had. Without this each start
+   is a new box: a new record in the member list, which holds 64 and clears
+   none, and a team's role that is lost at every power cut. The cost: a
+   machine must have a security chip, and a virtual machine one of its own.
+2. **Whether the office's network lets the box answer.** Some switches drop
+   such an answer when it does not come from the router's port (#431 left
+   this open). To be tried on the lab's switch. If it is dropped, the page
+   says so and the way in is a stick.
+

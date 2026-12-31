@@ -693,3 +693,21 @@ stays on the box, is written to in plain words, and does the work there.
   again.
 
 Not yet: private messages to a box, and build tools.
+
+## 18. Proposed: boxes with no disk (#715)
+
+Not built. A member may start machines that have no disk, over the network.
+Such a box is blank at every start, joins without an Owner's word, and is
+served only while an Owner has that switched on (Sam, 2026-12-31). The
+design, with what is still to decide, is `docs/boot-and-update.md`
+section 15. What it changes here:
+
+- Section 5 gets a fourth way in: started by a member. It is the first way,
+  "installed by a member" (#431), without the install.
+- Section 4: whether a blank box keeps its record, and so its name and its
+  role, from one start to the next is the first thing to decide there.
+- Section 9: a blank box runs the version of the box that started it, and
+  changes version by being started again.
+- Section 2: nothing is kept on a blank box, so nothing on it "stays on its
+  own box". What that means for jobs, files and keys is decided later.
+
