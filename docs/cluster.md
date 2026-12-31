@@ -693,3 +693,24 @@ stays on the box, is written to in plain words, and does the work there.
   again.
 
 Not yet: private messages to a box, and build tools.
+
+## 18. Proposed: boxes with no disk (#715)
+
+Not built. A member may start machines that have no disk, over the network.
+Such a box is blank and a new box at every start, is in the cluster only
+after an Owner's yes for it, and is served only while an Owner has that
+switched on (Sam, 2026-12-31). The design is `docs/boot-and-update.md`
+section 15. What it changes here:
+
+- Section 5: a machine started by a member comes in by the second way, as a
+  new box that nobody has claimed, with two differences: it never offers a
+  setup page, and one click accepts one machine.
+- Section 4: the record of a blank box carries a time at which it ends, and
+  is dropped by every member once that is past. These are the first records
+  that go by themselves.
+- Section 9: a blank box runs the version of the box that started it, and
+  changes version by being started, and accepted, again.
+- Section 2: nothing is kept on a blank box. What it is given as a member
+  it holds in memory, and what must last is kept on a box with a disk.
+- Section 1: the boxes are no longer all alike. One with a disk carries the
+  blank ones, which cannot start while it is off.
