@@ -11,9 +11,12 @@ depend() {
 	need pipeosd
 }
 
-# a USB keyboard's drivers: a box needs no keyboard, so nothing else loads them
+# a USB keyboard's drivers: a box needs no keyboard, so nothing else loads them.
+# And those of a drive inside the machine, which only the installer may see
+# and write (#712): a box that runs from a stick never loads them
 start_pre() {
 	modprobe -a usbhid hid-generic
+	modprobe -a nvme virtio_blk
 }
 
 # in the foreground: the system has nothing else to do, and no login is

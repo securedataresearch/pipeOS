@@ -388,7 +388,9 @@ What it does, however it was started:
    named and confirmed. It never offers the disk the box is running from.
    Started as the installer (`softlevel=installer`), it also lists the drives
    inside the machine (#712), each erased only when its name is typed as
-   shown; `pipeosd` holds to both, whatever asks.
+   shown; `pipeosd` holds to both, whatever asks. Only a drive of a kind
+   the start-up image has a driver for is listed, an NVMe drive or a
+   virtual machine's disk, and the menu written to it names that kind.
 2. Checks the image against the release key before writing anything.
 3. Writes the partition table, the first partition with GRUB, the image into
    slot A, an empty slot B, and an empty data volume.

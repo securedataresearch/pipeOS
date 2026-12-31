@@ -601,6 +601,34 @@ else r=no; show "$t/n-sign.log" "$t/n-cut.log" "$t/n-make.log" "$t/n-boot.log"; 
 rm -f "$next.sig" "$trial"/next/pipeos-installer-*
 row "a machine started from the bootable installer makes the stick a running box makes, also after a power cut half way, and that stick starts by itself" "$r"
 
+# the installer and the drive inside the machine (#712): the same installer,
+# in a machine with an NVMe drive that has something on it and no second
+# stick. The drive is on the list as the one inside, and the installer's own
+# stick is not. Its name is asked for: "yes" erases nothing, and the name as
+# shown does. Then the drive is started alone, through the firmware and
+# GRUB, whose menu now says what kind of disk it is. (2 starts.)
+rm -f "$t/installer.firmware" "$t/inside.firmware"
+truncate -s 8G "$t/inside"
+echo "another system" | dd of="$t/inside" conv=notrunc status=none
+if boot "$t/installer" "$t/v-make.log" --inside "$t/inside" --until '^The drive is ready' --answer 'Press Enter when the stick is in' '' \
+        --answer '^ *1 .*' 1 --answer 'To erase it, type its name as shown here: ' yes \
+        --answer 'Press Enter when the stick is in' '' --answer '^ *1 .*' 1 \
+        --answer 'To erase it, type its name as shown here: ' 'QEMU NVMe Ctrl'; then made=yes; else made=no; show "$t/v-make.log"; fi
+tr -d '\r' < "$t/v-make.log" > "$t/v-make"
+[ "$(grep -c '^ *[0-9]  ' "$t/v-make")" = 2 ] \
+    && [ "$(grep -c '^  1  the drive inside this machine: QEMU NVMe Ctrl, 8 GB, has something on it$' "$t/v-make")" = 2 ] && r=ok || r=no
+row "the installer lists the drive inside the machine as that, with its name, its size and that it holds something, and does not list the stick it started from" "$r"
+[ "$made" = yes ] && grep -q '^That is not its name. Nothing was erased.$' "$t/v-make" \
+    && [ "$(grep -c 'pipeosd: making a stick: erasing' "$t/v-make")" = 1 ] && r=ok || r=no
+row "the installer erases the drive inside only when its name is typed as shown" "$r"
+if [ "$made" = yes ] && serial_menu "$t/inside" \
+    && boot "$t/inside" "$t/v-boot.log" --nvme --until 'pipeosd: listening' \
+    && by_grub "$t/v-boot.log" "$(locked sbin/sfdisk --part-uuid "$t/inside" 1 | tr 'A-F' 'a-f')" a 2027.04 \
+    && grep -aq 'Command line: .* pipeos\.kind=nvme ' "$t/v-boot.log" \
+    && ! grep -aq '^pipeos-startup: the disk is of the kind' "$t/v-boot.log"; then r=ok; else r=no; show "$t/v-boot.log"; fi
+rm -f "$t/inside" "$t/installer"
+row "a drive the installer made starts by itself, as the kind of disk it is" "$r"
+
 # the same stick, now on 2027.04 in slot b (#379, #377): a setting is
 # changed, the owner goes back, and the older version has the change
 # asked for on the Updates page, as an Owner's browser does (#376)
