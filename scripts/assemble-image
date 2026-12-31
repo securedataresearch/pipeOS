@@ -8,7 +8,7 @@
 #
 # SOURCE is the exported tagged commit. OUT holds packages/ (the image's
 # packages), tool-packages/ (the build's own tools), apk.static, pipeos,
-# pipeosd and pipeos-cpio. IMAGE is the file to write; it must exist already, so that it
+# pipeosd, pipeos-cpio and pipeos-check. IMAGE is the file to write; it must exist already, so that it
 # stays owned by whoever asked. Every file in the image is given the time
 # EPOCH, which is the tagged commit's.
 set -eu
@@ -107,6 +107,11 @@ chmod 0755 "$startup/init"
 cp "$source/image/startup/modules" "$startup/modules"
 chmod 0644 "$startup/modules"
 cp "$root/bin/busybox" "$startup/bin/busybox"
+# for a box with no disk (#715): the program that checks the system it
+# fetched, and the two release keys it checks against
+install -m 0755 "$out/pipeos-check" "$startup/bin/pipeos-check"
+mkdir "$startup/keys"
+install -m 0644 "$root/etc/pipeos/release-keys/ed25519" "$root/etc/pipeos/release-keys/ml-dsa-87" "$startup/keys/"
 cp -P "$root/lib/ld-musl-x86_64.so.1" "$root/lib/libc.musl-x86_64.so.1" "$startup/lib/"
 kernel=$(ls "$root/lib/modules")
 [ -f "$root/lib/modules/$kernel/modules.dep" ] || no "expected one kernel in the image, found: $kernel"

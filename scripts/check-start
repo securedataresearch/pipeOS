@@ -918,7 +918,42 @@ row "the stick's data partition is a sound ext4 volume named PIPEOS-DATA" "$r"
 
 }
 
-groups="first network clock watchdog update rejected frozen volume working kinds"
+g_no_disk() { # two starts
+# a box with no disk (#715): the machine has none, and its start-up is told
+# where the system is. It asks the network for an address, fetches the
+# image and its signature file from another machine there, checks them
+# against the release keys it carries, and runs the system from memory.
+# Then the same with one byte of the image changed. (The other machine is
+# this one, reached at an address of QEMU's; the kernel and the start-up
+# image are handed over by QEMU, as GRUB will hand them over.)
+mkdir "$t/served"
+cp "$img" "$t/served/pipeos.squashfs"
+PIPEOS_RELEASE_KEY_ED25519=$(cat "$here/image/trial-keys/ed25519.seed") \
+    PIPEOS_RELEASE_KEY_ML_DSA_87=$(cat "$here/image/trial-keys/ml-dsa-87.seed") \
+    "$trial/pipeos-sign" sign image "$t/served/pipeos.squashfs" || true
+python3 -I -u -m http.server 0 --bind 127.0.0.1 --directory "$t/served" > "$t/served.log" 2>&1 &
+server=$!
+i=0; port=''
+until [ -n "$port" ] || [ "$i" -ge 50 ]; do port=$(sed -n 's/^Serving HTTP on .* port \([0-9]*\) .*/\1/p' "$t/served.log"); i=$((i + 1)); sleep 0.1; done
+# shellcheck disable=SC2016  # the command is for the shell in the machine
+if [ -n "$port" ] && vm --from "$port" --run 'echo "disks: $(ls /sys/class/block | grep -c "^sd\|^nvme\|^vd")"' "$img" "$t/n-start.log" >/dev/null \
+    && grep -aq '^pipeos-startup: no disk: fetched from http://10.0.2.100, checked against the release keys, version 2027.03' "$t/n-start.log" \
+    && sed -n '/^pipeos-startup: no disk: /,$p' "$t/n-start.log" | grep -aEq 'OpenRC .* is starting up' \
+    && grep -aq '^disks: 0' "$t/n-start.log" && grep -aq '^pipeos-startup: mounted: /dev/loop0 /system squashfs ro,' "$t/n-start.log"; then r=ok; else r=no; show "$t/n-start.log" "$t/served.log"; fi
+# one byte in the middle of the image, made another
+at=$(($(stat -c %s "$t/served/pipeos.squashfs") / 2))
+was=$(od -An -tu1 -j "$at" -N 1 "$t/served/pipeos.squashfs" | tr -d ' ')
+# shellcheck disable=SC2059  # the byte, written as an octal escape
+printf "\\$(printf '%o' $(((was + 1) % 256)))" | dd of="$t/served/pipeos.squashfs" bs=1 seek="$at" conv=notrunc status=none
+if [ "$r" = ok ] && vm --from "$port" --until '^pipeos-startup: restarting in 5 seconds' "$img" "$t/n-changed.log" >/dev/null \
+    && grep -aq '^pipeos-startup: cannot start: what was fetched from http://10.0.2.100 is not a system of ours: ' "$t/n-changed.log" \
+    && ! grep -aEq 'OpenRC .* is starting up' "$t/n-changed.log"; then r=ok; else r=no; show "$t/n-changed.log"; fi
+kill "$server" 2>/dev/null || true
+rm -rf "$t/served"
+row "a machine with no disk asks the network for an address, fetches the system, checks it against the release keys and runs it from memory; with one byte of it changed it does not start it, and says why" "$r"
+}
+
+groups="first network clock watchdog update rejected frozen volume working kinds no_disk"
 group() { # group NAME: its rows, in a directory of its own; in a shell of its own
     g=$1 t=$top/$1
     trap 'touch "$top/$g.ended"' EXIT

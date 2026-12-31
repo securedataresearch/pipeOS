@@ -37,7 +37,7 @@ t=$(mktemp -d)
 trap 'rm -rf "$t"' EXIT
 
 if [ -n "$whole" ]; then
-    for f in source/image source/scripts/assemble-image source/scripts/as-root packages apk.static pipeos pipeosd pipeos-cpio; do
+    for f in source/image source/scripts/assemble-image source/scripts/as-root packages apk.static pipeos pipeosd pipeos-cpio pipeos-check; do
         [ -e "$out/$f" ] || no "there is no $f beside $image: it must be as scripts/build-release left it"
     done
     # only image/ is read from the source, and only this copy is changed

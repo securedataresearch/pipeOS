@@ -46,6 +46,11 @@
 #                       of a stick it is told nothing, as by a menu
 #                       written before there were kinds
 #   --virtio            the same, for a virtual machine's own kind of disk
+#   --from PORT         the machine has no disk (#715): the start-up image is
+#                       told to fetch the system from http://10.0.2.100,
+#                       which is port PORT of this machine's 127.0.0.1, and
+#                       the machine reaches nothing else. IMAGE gives only
+#                       the kernel and the start-up image
 #   --inside FILE       attach FILE as an NVMe drive inside the machine,
 #                       beside the box's own disk: the drive an office PC has
 #   --decoy FILE        attach FILE as another USB stick, ahead of the box's
@@ -112,7 +117,7 @@
 # and with this machine's otherwise.
 set -eu
 PATH=$PATH:/usr/sbin:/sbin
-slot=a id='' decoy='' stick='' on='' tools='' run='' append='' until='' restart=no rate='' deadline=300 memory=2048 net=none cable='' heard='' answers='' clock=utc watchdog=no chip='' kind=usb inside=''
+slot=a id='' decoy='' stick='' on='' tools='' run='' append='' until='' restart=no rate='' deadline=300 memory=2048 net=none cable='' heard='' answers='' clock=utc watchdog=no chip='' kind=usb inside='' fetch=''
 image='' log=''
 while [ $# -gt 0 ]; do
     case "$1" in
@@ -144,6 +149,7 @@ while [ $# -gt 0 ]; do
         --inside) inside=$2; shift 2 ;;
         --forward) net=user,restrict=on,hostfwd=tcp:127.0.0.1:$2-:443,model=e1000e,id=port; shift 2 ;;
         --net-real) net=user,model=e1000e,id=port; shift ;;
+        --from) fetch=$2; shift 2 ;;
         -*) echo "try-in-vm: unknown option $1" >&2; exit 2 ;;
         *) if [ -z "$image" ]; then image=$1; elif [ -z "$log" ]; then log=$1
            else echo "try-in-vm: unexpected argument $1" >&2; exit 2; fi
@@ -182,6 +188,25 @@ finish() {
 }
 trap finish EXIT
 trap 'exit 1' INT TERM
+
+if [ -n "$fetch" ]; then
+    # QEMU hands each connection the machine makes to 10.0.2.100 to a
+    # program of its own, which passes it on to this machine's port
+    cat > "$t/pass-on" <<'PASS_ON'
+import os, socket, sys, threading
+there = socket.create_connection(("127.0.0.1", int(sys.argv[1])))
+def back():
+    while data := there.recv(65536):
+        os.write(1, data)
+    os._exit(0)
+threading.Thread(target=back, daemon=True).start()
+while data := os.read(0, 65536):
+    there.sendall(data)
+there.shutdown(socket.SHUT_WR)
+threading.Event().wait()
+PASS_ON
+    net="user,restrict=on,guestfwd=tcp:10.0.2.100:80-cmd:python3 -I $t/pass-on $fetch,model=e1000e,id=port"
+fi
 
 if [ -n "$stick" ]; then
     [ -s "$stick" ] || no "$stick is not a stick"
@@ -238,7 +263,7 @@ STAND_IN
         own=$(sfdisk --part-uuid "$on" 1 | tr 'A-F' 'a-f')
         [ -n "$id" ] || id=$own
         echo "$own"
-    else
+    elif [ -z "$fetch" ]; then
     # the stick: four partitions, each slot just large enough for the image,
     # and a data volume of 64 MB
     size=$(( $(stat -c %s "$image") / 1048576 + 8 ))
@@ -298,8 +323,10 @@ if [ -n "$stick" ]; then
     own=$stick
 else
     if [ "$kind" = usb ]; then word=''; else word=pipeos.kind=$kind; fi
+    words="pipeos.disk=$id pipeos.slot=$slot $word"
+    [ -z "$fetch" ] || words="pipeos.kind=net pipeos.from=http://10.0.2.100"
     set -- "$@" -no-reboot -kernel "$t/x/boot/vmlinuz-lts" -initrd "$t/x/boot/initramfs-pipeos" \
-        -append "console=ttyS0 pipeos.disk=$id pipeos.slot=$slot $word $append"
+        -append "console=ttyS0 $words $append"
     own=${on:-$t/stick}
 fi
 if [ -n "$decoy" ]; then
@@ -313,7 +340,7 @@ case $kind in
     *) disk=usb-storage,bus=usb.0 ;;
 esac
 [ -z "$inside" ] || set -- "$@" -drive "if=none,id=inside,format=raw,file=$inside" -device nvme,serial=inside,drive=inside
-set -- "$@" -drive "if=none,id=stick,format=raw,file=$own${rate:+,throttling.bps-write=$((rate * 1048576))}" -device "$disk,drive=stick$first"
+[ -n "$fetch" ] || set -- "$@" -drive "if=none,id=stick,format=raw,file=$own${rate:+,throttling.bps-write=$((rate * 1048576))}" -device "$disk,drive=stick$first"
 : > "$log"
 mkfifo "$t/monitor" "$t/typed"
 exec 3<> "$t/monitor" 4<> "$t/typed"

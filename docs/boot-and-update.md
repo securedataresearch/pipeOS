@@ -753,6 +753,14 @@ disk starts the others, so a cluster needs one stick and not four.
 5. It mounts the image from memory, with the memory layer over it, and goes
    on as every box does.
 
+Built so far: this start-up. The boot loader's words for it are
+`pipeos.kind=net pipeos.from=http://ADDRESS`, and the two files fetched are
+`pipeos.squashfs` and `pipeos.squashfs.sig` under that address. The program
+that checks is `pipeos-check`, in the start-up image with the two release
+keys; it is about 3 MB that every box's start-up image now carries. Not
+more than 1 GB is fetched. The system that then starts does not yet know
+that it has no disk, and says that its data volume is missing.
+
 ### What is checked and what is not
 
 Said plainly. With Secure Boot off, which is how every pipeOS box starts,
