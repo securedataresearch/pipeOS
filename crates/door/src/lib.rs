@@ -95,6 +95,9 @@ pub enum Request {
         /// turns it off.
         key: Option<String>,
     },
+    /// Whether this machine has no disk: it was started over the network by
+    /// a box of a cluster, runs in its memory and keeps nothing.
+    NoDisk {},
     /// Whether machines that have no disk may start from this box, over the
     /// network.
     Netboot {},
@@ -760,6 +763,11 @@ pub enum Response {
         /// off.
         key: Option<String>,
     },
+    /// The answer to [`Request::NoDisk`].
+    NoDisk {
+        /// Whether it has none.
+        none: bool,
+    },
     /// The answer to [`Request::Netboot`] and [`Request::SetNetboot`].
     Netboot {
         /// Whether an Owner has let machines with no disk start from this
@@ -1132,6 +1140,7 @@ mod tests {
             Request::Name {},
             Request::Remote {},
             Request::SetRemote { key: None },
+            Request::NoDisk {},
             Request::Netboot {},
             Request::SetNetboot { on: true },
             Request::Page {

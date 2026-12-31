@@ -16,6 +16,12 @@ fn file(state_dir: &Path) -> PathBuf {
     state_dir.join("netboot").join("on")
 }
 
+/// Whether this machine itself was started that way: the start-up image was
+/// told that there is no disk (`pipeos.kind=net`, image/startup/init).
+pub fn has_no_disk(command_line: &Path) -> bool {
+    fs::read_to_string(command_line).is_ok_and(|line| line.split_whitespace().any(|word| word == "pipeos.kind=net"))
+}
+
 /// Whether an Owner has let machines start from this box.
 pub fn is_on(state_dir: &Path) -> bool {
     file(state_dir).exists()

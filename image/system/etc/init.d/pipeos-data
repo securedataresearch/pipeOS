@@ -56,6 +56,17 @@ start() {
 		eend $?
 		return
 	fi
+	# a machine with no disk (#715) has no data volume either: what it is
+	# given and what it makes are in its memory, up to half of it, and
+	# gone when it stops
+	if grep -qw pipeos.kind=net /proc/cmdline; then
+		mkdir -p /data
+		mount -t tmpfs -o nodev,nosuid,mode=0755 data /data
+		rc=$?
+		[ "$rc" != 0 ] || say "no disk: what this machine keeps is in its memory, and gone when it stops"
+		eend $rc
+		return
+	fi
 	disk=''
 	# shellcheck disable=SC2013  # the command line is words
 	for word in $(cat /proc/cmdline); do

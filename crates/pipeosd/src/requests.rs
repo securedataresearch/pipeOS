@@ -91,11 +91,17 @@ fn carried_out(request: &Request, settings: &Settings) -> Result<Response, Strin
                 key: remote::set(&settings.state_dir, key.as_deref())?,
             }
         }
+        Request::NoDisk {} => Response::NoDisk {
+            none: netboot::has_no_disk(&settings.command_line),
+        },
         Request::Netboot {} => Response::Netboot {
             on: netboot::is_on(&settings.state_dir),
         },
         Request::SetNetboot { on } => {
             mounted()?;
+            if *on && netboot::has_no_disk(&settings.command_line) {
+                return Err("this machine has no disk, so it has no system to hand to another".into());
+            }
             Response::Netboot {
                 on: netboot::set(&settings.state_dir, *on)?,
             }
@@ -550,6 +556,11 @@ fn about_accounts(request: &Request, settings: &Settings) -> Result<Response, St
     };
     match request {
         Request::FirstOwner { name, password } => {
+            // a machine with no disk is nobody's own box: it would forget
+            // its Owner when it stops. An Owner of a cluster accepts it
+            if netboot::has_no_disk(&settings.command_line) {
+                return Err("this machine has no disk and keeps nothing: an Owner accepts it into a cluster".into());
+            }
             // not while the box joins a cluster
             let _one = membership::one_at_a_time();
             // through it a stranger would be an Owner of the whole cluster

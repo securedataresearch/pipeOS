@@ -43,6 +43,9 @@ pub(super) const NEW_PASSWORD: &str = r#"autocomplete="new-password" minlength="
 impl Web {
     pub(super) fn open_page(&self, asked: &Asked, who: Option<&Account>, accounts: &Accounts) -> Answer {
         let done = match (asked.method.as_str(), asked.path.as_str(), who) {
+            // a machine with no disk is not set up: it waits to be accepted
+            ("GET", "/setup", _) if self.has_no_disk() => Ok(self.waits_to_be_accepted()),
+            (_, "/setup/name" | "/setup/you" | "/setup/back", _) if self.has_no_disk() => Ok(Answer::go_to("/setup")),
             ("GET", "/setup", _) => Ok(self.setup_name("")),
             ("POST", "/setup/name", _) => self.give_name(asked),
             ("GET", "/setup/you", _) => Ok(setup_you("", "")),

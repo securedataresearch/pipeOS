@@ -692,7 +692,8 @@ section 2 and in `docs/core.md` section 8, item 2.
 
 ## 15. Proposed: a box with no disk (#715)
 
-Partly built: the start-up, and the box that serves. Each part says below
+Partly built: the start-up, the box that serves, and the blank box until
+it is accepted. Each part says below
 whether it is built. What Sam decided is marked; the rest is proposed, and
 what is still open is at the end.
 
@@ -762,8 +763,7 @@ words are `pipeos.kind=net pipeos.from=http://ADDRESS/start`, and the two
 files fetched are `pipeos.squashfs` and `pipeos.squashfs.sig` under that
 address. The program that checks is `pipeos-check`, in the start-up image
 with the two release keys; it is about 3 MB that every box's start-up image
-now carries. Not more than 1 GB is fetched. The system that then starts does
-not yet know that it has no disk, and says that its data volume is missing.
+now carries. Not more than 1 GB is fetched.
 
 ### What the box that serves does
 
@@ -822,6 +822,14 @@ image comes over the network.
   and is confirmed again. Going back is the same.
 - It needs about 1 GB of memory more than a box with a disk: the image
   (about 240 MB), and room for what would have been written to the disk.
+
+Built: the first two, and tried in a virtual machine (`scripts/check-start`,
+the group `serving`). `/data` is in memory, up to half of the machine's.
+`pipeosd` knows by the word `pipeos.kind=net`, makes nobody its Owner, and
+says on the screen what the machine is. Its page says the same and has the
+six digits, which also come on its screen when a box asks. Not built: what
+its pages say once it is in a cluster, and that "Update every box" leaves it
+out.
 
 ### Joining
 
