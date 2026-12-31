@@ -26,7 +26,8 @@ impl VolumeState {
     }
 }
 
-/// A stick that a new one could be made on.
+/// A stick, or for the installer an internal drive, that a new one could be
+/// made on.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct BlankStick {
@@ -38,6 +39,9 @@ pub struct BlankStick {
     pub size: u64,
     /// It has no partitions. One that is not empty may hold something.
     pub empty: bool,
+    /// It is a drive inside the machine, not a USB stick.
+    #[serde(default)]
+    pub internal: bool,
 }
 
 /// How a backup went.

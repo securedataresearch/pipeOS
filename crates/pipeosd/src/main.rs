@@ -526,15 +526,22 @@ fn with_code_for_volume<T>(
     }
 }
 
-fn make_stick(id: &str, settings: &Settings) -> Result<(), String> {
+/// Whether this start is the installer's, which may write internal drives.
+fn started_as_installer(settings: &Settings) -> bool {
+    // unreadable is not the installer
+    std::fs::read_to_string(&settings.command_line).is_ok_and(|line| installer::is_installer(&line))
+}
+
+fn make_stick(id: &str, name: Option<&str>, settings: &Settings) -> Result<(), String> {
     installer::Installer {
         own: updating::own_stick(settings)?,
         mounts: &settings.mounts,
         keys: release::signature::Keys::read(&settings.release_keys)
             .map_err(|e| format!("this version's release keys cannot be read: {e}"))?,
         boot_partition: Path::new(installer::BOOT_PARTITION),
+        installer: started_as_installer(settings),
     }
-    .make(id)
+    .make(id, name)
 }
 
 fn the_offer(settings: &Settings) -> Response {
