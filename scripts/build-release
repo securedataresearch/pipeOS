@@ -114,7 +114,7 @@ target=x86_64-unknown-linux-musl
 . "$out/c-compiler/env"
 ( cd "$out/source" && cargo build --locked --release --target "$target" )
 
-for bin in pipeos pipeosd pipeos-cpio pipeos-sign; do
+for bin in pipeos pipeosd pipeos-cpio pipeos-sign pipeos-check; do
     cp "$out/target/$target/release/$bin" "$out/$bin"
 done
 # the programs must say the version they were built as

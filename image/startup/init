@@ -12,6 +12,12 @@
 #                    the kind of disk that is (default usb). Only that kind's
 #                    drivers are loaded (/modules): a box on a stick has no
 #                    driver for the drive inside its machine (#712)
+#   pipeos.kind=net  the box has no disk (#715). It names no disk and no
+#                    slot: the system is fetched over the network, checked
+#                    against the release keys, and run from memory
+#   pipeos.from=URL  with pipeos.kind=net: where the system is, by http.
+#                    URL/pipeos.squashfs and URL/pipeos.squashfs.sig are
+#                    fetched
 #   pipeos.wait=N    seconds to wait for the disk to appear (default 30)
 #   pipeos.watchdog=N
 #                    seconds without a sign of life before the machine
@@ -24,7 +30,7 @@
 # restart is what sends a box that was trying a new slot back to the old one
 # (#375).
 
-/bin/busybox mkdir -p /bin /proc /sys /dev /system /memory /newroot
+/bin/busybox mkdir -p /bin /proc /sys /dev /system /memory /newroot /fetched
 /bin/busybox --install -s /bin
 export PATH=/bin
 
@@ -56,7 +62,7 @@ load() {
 }
 load ''
 
-disk='' slot='' kind=usb wait=30
+disk='' slot='' kind=usb wait=30 from=''
 # from here to pipeosd answering, on the slowest stick, takes well under this
 watchdog=180
 # shellcheck disable=SC2013  # the command line is words
@@ -66,6 +72,7 @@ for word in $(cat /proc/cmdline); do
         pipeos.slot=*) slot=${word#*=} ;;
         pipeos.kind=*) kind=${word#*=} ;;
         pipeos.wait=*) wait=${word#*=} ;;
+        pipeos.from=*) from=${word#*=} ;;
         pipeos.watchdog=*) watchdog=${word#*=} ;;
     esac
 done
@@ -88,6 +95,45 @@ $watchdog" ] || [ "$i" -ge 50 ]; do
 else
     say "watchdog: this machine has none"
 fi
+# with_no_disk: the system, fetched from $from and checked, is at /system
+with_no_disk() {
+    case $from in http://*) ;; *) fail "the command line does not say where the system is fetched from (pipeos.from=http://...)" ;; esac
+    load net
+    # what udhcpc runs when the router has answered: the address, and the way out
+    cat > /bin/lease <<'LEASE'
+#!/bin/busybox sh
+[ "$1" = bound ] || exit 0
+ifconfig "$interface" "$ip" netmask "${subnet:-255.255.255.0}"
+for gate in $router; do route add default gw "$gate" dev "$interface"; break; done
+LEASE
+    chmod 0755 /bin/lease
+    # the first port the office's router gives an address; a port takes
+    # some seconds to say its cable is in
+    port='' waited=0
+    until [ -n "$port" ]; do
+        for entry in /sys/class/net/*; do
+            name=${entry##*/}
+            [ "$name" != lo ] || continue
+            ip link set "$name" up
+            if udhcpc -n -q -f -i "$name" -t 2 -T 1 -s /bin/lease >/dev/null 2>&1; then port=$name; break; fi
+        done
+        [ -n "$port" ] || [ "$waited" -lt "$wait" ] || fail "no port of this machine was given an address by the network"
+        [ -n "$port" ] || sleep 1
+        waited=$((waited + 3))
+    done
+    say "network: $port has the address $(ifconfig "$port" | sed -n 's/.*inet addr:\([0-9.]*\).*/\1/p')"
+    # into memory, and no more of it than a slot holds a system twice over
+    mount -t tmpfs -o mode=0700,size=1024m fetched /fetched || fail "there is no memory to fetch the system into"
+    wget -q -T 30 -O /fetched/system.sig "$from/pipeos.squashfs.sig" \
+        && wget -q -T 30 -O /fetched/system "$from/pipeos.squashfs" \
+        || fail "the system could not be fetched from $from"
+    # before anything in it is run or even mounted (section 15)
+    why=$(pipeos-check /fetched/system /keys 2>&1) || fail "what was fetched from $from is not a system of ours: $why"
+    mount -t squashfs -o ro,loop /fetched/system /system || fail "what was fetched from $from holds no system image"
+}
+
+# with_a_disk: the slot the boot loader named, of the disk it named, is at /system
+with_a_disk() {
 [ -n "$disk" ] || fail "the command line names no disk (pipeos.disk=)"
 case $slot in
     a) number=2 ;;
@@ -142,15 +188,28 @@ done
 [ -b "$device" ] || fail "the disk $disk has no partition $number for slot $slot"
 
 mount -t squashfs -o ro "$device" /system || fail "slot $slot of the disk $disk ($device) holds no system image"
+}
+
+if [ "$kind" = net ]; then
+    with_no_disk
+    whence="what was fetched from $from"
+else
+    with_a_disk
+    whence="slot $slot of the disk $disk"
+fi
 # 512 MB at most, and not the kernel's half of the machine (#520)
 mount -t tmpfs -o mode=0755,size=512m memory /memory || fail "the memory layer could not be made"
 mkdir /memory/changes /memory/work
 mount -t overlay -o lowerdir=/system,upperdir=/memory/changes,workdir=/memory/work system /newroot \
     || fail "the memory layer could not be put over the system"
-[ -x /newroot/sbin/init ] || fail "slot $slot of the disk $disk has no /sbin/init"
-version=$(cat /newroot/etc/pipeos-release 2>/dev/null) || fail "slot $slot of the disk $disk does not say its version"
+[ -x /newroot/sbin/init ] || fail "$whence has no /sbin/init"
+version=$(cat /newroot/etc/pipeos-release 2>/dev/null) || fail "$whence does not say its version"
 
-say "disk $disk slot $slot ($device) version $version"
+if [ "$kind" = net ]; then
+    say "no disk: fetched from $from, checked against the release keys, version $version"
+else
+    say "disk $disk slot $slot ($device) version $version"
+fi
 grep -E ' (/system|/memory|/newroot) ' /proc/mounts | while read -r line; do say "mounted: $line"; done
 
 for place in /dev /sys /proc; do

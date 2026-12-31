@@ -5,7 +5,8 @@
 # A name alone is loaded on every box, in this order, before the disk is
 # looked for. A name with a second word is the driver of a kind of disk, or
 # of several (usb,virtio), and is loaded only when the box's own disk is of
-# that kind: the boot loader says which, as pipeos.kind= (image/startup/init,
+# that kind; the kind net is a box with no disk, started from the network
+# (#715): the boot loader says which, as pipeos.kind= (image/startup/init,
 # #712). A box that started from a stick therefore has no driver for the
 # drive inside its machine, and cannot see it.
 
@@ -28,11 +29,19 @@ sd_mod usb,virtio
 squashfs
 overlay
 
-# a virtual machine's disk
-virtio_pci virtio
+# a virtual machine's disk, and its network card
+virtio_pci virtio,net
 virtio_blk virtio
 virtio_scsi virtio
 
 # an NVMe drive: the one inside a machine, when pipeOS was installed onto
 # it, and what many clouds give a machine for a disk
 nvme nvme
+
+# no disk: the box fetches its system over the network. Intel's card, which
+# the M920q has, and a virtual machine's; what asking for an address needs;
+# and what mounts the system from the file it was fetched into
+e1000e net
+virtio_net net
+af_packet net
+loop net
