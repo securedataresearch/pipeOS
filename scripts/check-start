@@ -931,10 +931,14 @@ cp "$img" "$t/served/pipeos.squashfs"
 PIPEOS_RELEASE_KEY_ED25519=$(cat "$here/image/trial-keys/ed25519.seed") \
     PIPEOS_RELEASE_KEY_ML_DSA_87=$(cat "$here/image/trial-keys/ml-dsa-87.seed") \
     "$trial/pipeos-sign" sign image "$t/served/pipeos.squashfs" || true
-python3 -I -u -m http.server 0 --bind 127.0.0.1 --directory "$t/served" > "$t/served.log" 2>&1 &
+# the log is there before it is read: the server, started beside this, may
+# not have made it yet (it had not once, on a busy machine, and the group
+# ended there)
+: > "$t/served.log"
+python3 -I -u -m http.server 0 --bind 127.0.0.1 --directory "$t/served" >> "$t/served.log" 2>&1 &
 server=$!
 i=0; port=''
-until [ -n "$port" ] || [ "$i" -ge 50 ]; do port=$(sed -n 's/^Serving HTTP on .* port \([0-9]*\) .*/\1/p' "$t/served.log"); i=$((i + 1)); sleep 0.1; done
+until [ -n "$port" ] || [ "$i" -ge 100 ]; do port=$(sed -n 's/^Serving HTTP on .* port \([0-9]*\) .*/\1/p' "$t/served.log"); i=$((i + 1)); sleep 0.1; done
 # shellcheck disable=SC2016  # the command is for the shell in the machine
 if [ -n "$port" ] && vm --from "$port" --run 'echo "disks: $(ls /sys/class/block | grep -c "^sd\|^nvme\|^vd")"' "$img" "$t/n-start.log" >/dev/null \
     && grep -aq '^pipeos-startup: no disk: fetched from http://10.0.2.100, checked against the release keys, version 2027.03' "$t/n-start.log" \
