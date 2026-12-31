@@ -96,7 +96,9 @@ pub fn offered(own: &Stick, mounts: &Path, installer: bool) -> Result<Vec<door::
         // inside the machine: not on USB, and with a device of its own, which
         // a loop device, a RAM disk and a mapped volume have not. A hidden
         // one (a path to an NVMe drive) cannot be opened
-        let internal = !on_usb && disk.join("device").exists() && read("hidden") != "1";
+        // and of a kind the start-up image has a driver for, or what is
+        // written could not start
+        let internal = !on_usb && disk.join("device").exists() && read("hidden") != "1" && kind_of(&name).is_some();
         let offer = on_usb || (installer && internal);
         if !offer || disk == own_disk || in_use || size < SMALLEST || read("ro") == "1" {
             continue;
@@ -125,6 +127,41 @@ pub fn offered(own: &Stick, mounts: &Path, installer: bool) -> Result<Vec<door::
     found.sort_by(|a, b| (a.internal, &a.id).cmp(&(b.internal, &b.id)));
     tell_apart(&mut found);
     Ok(found)
+}
+
+/// The kind of disk a drive inside the machine is to the start-up image
+/// (`image/startup/modules`), by what the kernel calls it: an NVMe drive, or
+/// a virtual machine's disk. Of any other kind the start-up image has no
+/// driver.
+fn kind_of(name: &str) -> Option<&'static str> {
+    if name.starts_with("nvme") {
+        Some("nvme")
+    } else if name.starts_with("vd") {
+        Some("virtio")
+    } else {
+        None
+    }
+}
+
+/// What GRUB's menu says of a stick, in the 18 characters it keeps for the
+/// kind of disk (`image/grub/grub.cfg`).
+const KIND_OF_A_STICK: &[u8; 18] = b"pipeos.kind=usb   ";
+
+/// Writes the kind of disk into the menu of a first partition, where it
+/// says the disk is a stick. The menu is found by those words, which are
+/// there once.
+fn name_kind(first_partition: &mut [u8], kind: &str) -> Result<(), String> {
+    let places: Vec<usize> = first_partition
+        .windows(KIND_OF_A_STICK.len())
+        .enumerate()
+        .filter_map(|(at, window)| (window == KIND_OF_A_STICK).then_some(at))
+        .collect();
+    let [at] = places.as_slice() else {
+        return Err("this version's menu does not name the kind of disk where it is looked for".into());
+    };
+    let word = format!("pipeos.kind={kind:<6}");
+    first_partition[*at..*at + KIND_OF_A_STICK.len()].copy_from_slice(word.as_bytes());
+    Ok(())
 }
 
 /// Whether the first MB of a disk, where a filesystem or an encrypted volume
@@ -203,8 +240,17 @@ impl Installer<'_> {
         let image = File::open(&running).map_err(at)?;
         io::copy(&mut image.take(size), &mut stick).map_err(at)?;
         stick.write_all(&signature).map_err(at)?;
+        // the first partition, its menu naming the kind of disk this is
+        let mut first = Vec::new();
+        Read::by_ref(&mut boot)
+            .take(BOOT_SIZE)
+            .read_to_end(&mut first)
+            .map_err(at)?;
+        if let Some(kind) = kind_of(name).filter(|_| chosen.internal) {
+            name_kind(&mut first, kind).map_err(|e| failed(&e))?;
+        }
         stick.seek(SeekFrom::Start(BOOT)).map_err(at)?;
-        io::copy(&mut Read::by_ref(&mut boot).take(BOOT_SIZE), &mut stick).map_err(at)?;
+        stick.write_all(&first).map_err(at)?;
         stick.sync_all().map_err(at)?;
         drop(stick);
 
@@ -438,6 +484,19 @@ mod tests {
         fs::write(&drive, &start).unwrap();
         assert!(!empty());
         fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn the_menu_is_given_the_kind_in_the_same_18_characters_and_only_where_it_is_once() {
+        let mut first = b"menu\nlinux /vmlinuz pipeos.kind=usb    panic=10\n".to_vec();
+        name_kind(&mut first, "nvme").unwrap();
+        assert_eq!(first, b"menu\nlinux /vmlinuz pipeos.kind=nvme   panic=10\n");
+        assert!(name_kind(&mut first, "virtio").is_err(), "it no longer says usb");
+        let mut twice = b"pipeos.kind=usb   pipeos.kind=usb   ".to_vec();
+        assert!(name_kind(&mut twice, "nvme").is_err());
+        assert_eq!(kind_of("nvme0n1"), Some("nvme"));
+        assert_eq!(kind_of("vda"), Some("virtio"));
+        assert_eq!(kind_of("sda"), None);
     }
 
     #[test]
