@@ -125,6 +125,14 @@ fn bring(
 const ASKS_AGAIN: Duration = Duration::from_secs(5);
 const LOOKS_AGAIN: Duration = Duration::from_millis(500);
 
+/// Pages that have only just started have not heard who is there: a box
+/// that is on would be taken for one that does not answer (#723).
+fn until_it_has_listened(boxes: &Boxes) {
+    while boxes.in_a_cluster() && !boxes.has_listened() {
+        thread::sleep(LOOKS_AGAIN);
+    }
+}
+
 /// Waits until no other box is updating or unwell, or an Owner says not to
 /// wait; true when the update may begin, and then this box is one that
 /// updates. One that another box asked for (`asked`) does not wait: why not
@@ -132,10 +140,7 @@ const LOOKS_AGAIN: Duration = Duration::from_millis(500);
 fn its_turn(boxes: &Boxes, state: &Mutex<Installing>, asked: bool) -> bool {
     static TURNS: AtomicU64 = AtomicU64::new(0);
     let turn = TURNS.fetch_add(1, Ordering::SeqCst);
-    // pages that have only just started have not heard who is there
-    while boxes.in_a_cluster() && !boxes.has_listened() {
-        thread::sleep(LOOKS_AGAIN);
-    }
+    until_it_has_listened(boxes);
     let mut waits = false;
     loop {
         // said before the others are asked: of two that begin at the same
@@ -264,12 +269,13 @@ impl Web {
             self.installing.clone(),
         );
         let began = thread::Builder::new().spawn(move || {
+            until_it_has_listened(&boxes);
             let others = boxes.members().into_iter().filter(|one| !one.is_this);
             for one in others.filter(|one| one.version != version) {
                 // one that is switched off when its turn comes is left out:
                 // it would hold back every box after it
                 let off = boxes.members().iter().any(|now| now.id == one.id && !now.up);
-                if off && boxes.has_listened() {
+                if off {
                     continue;
                 }
                 *held(&state) = Everywhere::Now(one.name.clone(), version.clone());
@@ -707,13 +713,14 @@ impl Web {
         let (boxes, door) = (self.boxes.clone(), self.door.clone());
         let (state, failed) = (self.everywhere.clone(), self.everywhere.clone());
         let began = thread::Builder::new().spawn(move || {
+            until_it_has_listened(&boxes);
             for one in boxes.members().into_iter().filter(|one| !one.is_this) {
                 let Some((_, version)) = agreed.iter().find(|(id, _)| *id == one.id) else {
                     continue;
                 };
                 // one that is switched off when its turn comes is left out
                 let off = boxes.members().iter().any(|now| now.id == one.id && !now.up);
-                if off && boxes.has_listened() {
+                if off {
                     continue;
                 }
                 *held(&state) = Everywhere::Back(one.name.clone(), version.clone());
