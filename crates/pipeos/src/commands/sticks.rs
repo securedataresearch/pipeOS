@@ -33,7 +33,9 @@ pub fn what_is_on(socket: &Path, one: &str) -> Done {
 }
 
 pub fn make(socket: &Path, stick: String) -> Done {
-    match ask_within(socket, &Request::MakeStick { stick }, door::UPDATE_LIMIT)? {
+    // no name: an internal drive is made at the installer's screen only
+    let request = Request::MakeStick { stick, name: None };
+    match ask_within(socket, &request, door::UPDATE_LIMIT)? {
         Response::StickMade {} => {
             println!("the stick is ready, and was read back and checked");
             Ok(ExitCode::SUCCESS)

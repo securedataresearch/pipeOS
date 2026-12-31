@@ -385,8 +385,10 @@ for its own version.
 What it does, however it was started:
 
 1. Lists the sticks it could write to, and refuses to go on until one is
-   named and confirmed. It never offers an internal drive, and never the stick
-   the box is running from.
+   named and confirmed. It never offers the disk the box is running from.
+   Started as the installer (`softlevel=installer`), it also lists the drives
+   inside the machine (#712), each erased only when its name is typed as
+   shown; `pipeosd` holds to both, whatever asks.
 2. Checks the image against the release key before writing anything.
 3. Writes the partition table, the first partition with GRUB, the image into
    slot A, an empty slot B, and an empty data volume.

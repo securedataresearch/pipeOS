@@ -2,8 +2,10 @@
 //! on every stick, with the version that is running in slot a
 //! (`docs/boot-and-update.md` sections 3 and 8).
 //!
-//! It writes to a USB stick that was named, never to an internal drive and
-//! never to the stick the box started from. A stick is named by what the
+//! On a running box it writes to a USB stick that was named, and never to an
+//! internal drive. A box started as the installer (`softlevel=installer`) may
+//! also write an internal drive (#712), once the drive's own name is given.
+//! Neither writes the disk the box started from. A disk is named by what the
 //! kernel calls it and a number that is new each time one is plugged in, so
 //! that a stick put in the place of another is not the one that was named.
 //!
@@ -49,10 +51,26 @@ pub struct Installer<'a> {
     pub keys: Keys,
     /// [`BOOT_PARTITION`].
     pub boot_partition: &'a Path,
+    /// The box was started as the installer: see [`is_installer`].
+    pub installer: bool,
 }
 
-/// Every stick that could be written.
+/// Whether the box was started as the installer, by its kernel command line:
+/// the word `pipeos-data` reads too.
+pub fn is_installer(command_line: &str) -> bool {
+    command_line
+        .split_whitespace()
+        .any(|word| word == "softlevel=installer")
+}
+
+/// Every USB stick that could be written.
 pub fn sticks(own: &Stick, mounts: &Path) -> Result<Vec<door::BlankStick>, String> {
+    offered(own, mounts, false)
+}
+
+/// Every disk that could be written: the USB sticks and, on a box started as
+/// the installer, after them the internal drives.
+pub fn offered(own: &Stick, mounts: &Path, installer: bool) -> Result<Vec<door::BlankStick>, String> {
     let own_disk = own.disk()?;
     let mounted = fs::read_to_string(mounts).map_err(|e| format!("what is mounted could not be read: {e}"))?;
     let blocks = own.sys_root.join("block");
@@ -75,28 +93,71 @@ pub fn sticks(own: &Stick, mounts: &Path) -> Result<Vec<door::BlankStick>, Strin
         let device = own.dev_root.join(&name).display().to_string();
         let in_use = mounted.lines().any(|line| line.starts_with(&device));
         let size = read("size").parse::<u64>().unwrap_or(0) * 512;
-        if !on_usb || disk == own_disk || in_use || size < SMALLEST || read("ro") == "1" {
+        // inside the machine: not on USB, and with a device of its own, which
+        // a loop device, a RAM disk and a mapped volume have not. A hidden
+        // one (a path to an NVMe drive) cannot be opened
+        let internal = !on_usb && disk.join("device").exists() && read("hidden") != "1";
+        let offer = on_usb || (installer && internal);
+        if !offer || disk == own_disk || in_use || size < SMALLEST || read("ro") == "1" {
             continue;
         }
-        let empty = !fs::read_dir(&disk).is_ok_and(|mut inside| {
+        let partitioned = fs::read_dir(&disk).is_ok_and(|mut inside| {
             inside.any(|inside| inside.is_ok_and(|inside| inside.path().join("partition").exists()))
         });
+        // a filesystem or an encrypted volume can be on a disk that has no
+        // partitions, so its start is looked at too
+        let empty = !partitioned && blank_at_the_start(Path::new(&device));
+        let mut what = format!("{} {}", read("device/vendor"), read("device/model"))
+            .trim()
+            .to_owned();
+        // an internal drive is erased by typing its name, so it has one
+        if internal && what.is_empty() {
+            what.clone_from(&name);
+        }
         found.push(door::BlankStick {
             id: format!("{name}-{}", read("diskseq")),
-            what: format!("{} {}", read("device/vendor"), read("device/model"))
-                .trim()
-                .into(),
+            what,
             size,
             empty,
+            internal,
         });
     }
-    found.sort_by(|a, b| a.id.cmp(&b.id));
+    found.sort_by(|a, b| (a.internal, &a.id).cmp(&(b.internal, &b.id)));
+    tell_apart(&mut found);
     Ok(found)
 }
 
+/// Whether the first MB of a disk, where a filesystem or an encrypted volume
+/// says what it is, is all zeros. One that cannot be read is not.
+fn blank_at_the_start(device: &Path) -> bool {
+    let mut start = vec![0; MB as usize];
+    File::open(device)
+        .and_then(|mut disk| disk.read_exact(&mut start))
+        .is_ok_and(|()| start.iter().all(|byte| *byte == 0))
+}
+
+/// Internal drives of one name and size get what the kernel calls each added
+/// to the name, so that the name typed says which one is meant.
+fn tell_apart(found: &mut [door::BlankStick]) {
+    let alike: Vec<bool> = found
+        .iter()
+        .map(|one| {
+            let same = |other: &&door::BlankStick| other.internal && other.what == one.what && other.size == one.size;
+            one.internal && found.iter().filter(same).count() > 1
+        })
+        .collect();
+    for (one, alike) in found.iter_mut().zip(alike) {
+        if alike {
+            let name = one.id.rsplit_once('-').map_or(one.id.as_str(), |(name, _)| name);
+            one.what = format!("{} ({name})", one.what);
+        }
+    }
+}
+
 impl Installer<'_> {
-    /// Makes the stick `id`, one of those [`sticks`] gave.
-    pub fn make(&self, id: &str) -> Result<(), String> {
+    /// Makes the disk `id`, one of those [`offered`] gave. An internal drive
+    /// is written only if `typed` is its name as that list gave it.
+    pub fn make(&self, id: &str, typed: Option<&str>) -> Result<(), String> {
         static ONE: Mutex<()> = Mutex::new(());
         let Ok(_one) = ONE.try_lock() else {
             return Err("a stick is being made already".into());
@@ -110,9 +171,17 @@ impl Installer<'_> {
         let mut boot = File::open(self.boot_partition)
             .map_err(|e| format!("this version carries no first partition for a stick: {e}"))?;
 
-        if !sticks(&self.own, self.mounts)?.iter().any(|stick| stick.id == id) {
+        let Some(chosen) = offered(&self.own, self.mounts, self.installer)?
+            .into_iter()
+            .find(|disk| disk.id == id)
+        else {
             return Err(format!(
                 "{id} is not a stick that can be written: look at the list again"
+            ));
+        };
+        if chosen.internal && typed != Some(chosen.what.as_str()) {
+            return Err(format!(
+                "{id} is a drive inside this machine: it is erased only when its name is typed as shown"
             ));
         }
         let name = id.rsplit_once('-').map_or(id, |(name, _)| name);
@@ -280,5 +349,152 @@ mod tests {
         );
         assert!(read(&image, "\n").is_err());
         fs::remove_file(&slot).unwrap();
+    }
+
+    /// A made-up box, started from the USB stick `sda`, with an internal
+    /// drive and the kernel's devices that are not drives.
+    fn made_up(name: &str) -> (std::path::PathBuf, Stick) {
+        let root = std::env::temp_dir().join(format!("installer-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let (sys, dev) = (root.join("sys"), root.join("dev"));
+        fs::create_dir_all(sys.join("block")).unwrap();
+        fs::create_dir_all(sys.join("class/block")).unwrap();
+        fs::create_dir_all(&dev).unwrap();
+        fs::write(root.join("mounts"), "tmpfs /data tmpfs rw 0 0\n").unwrap();
+        let disk = |at: &str, name: &str, model: Option<&str>| {
+            let dir = sys.join("devices").join(at).join(name);
+            fs::create_dir_all(&dir).unwrap();
+            fs::write(dir.join("size"), (SMALLEST / 512).to_string()).unwrap();
+            fs::write(dir.join("diskseq"), "7\n").unwrap();
+            if let Some(model) = model {
+                fs::create_dir_all(dir.join("device")).unwrap();
+                fs::write(dir.join("device/model"), model).unwrap();
+            }
+            std::os::unix::fs::symlink(&dir, sys.join("block").join(name)).unwrap();
+            dir
+        };
+        let own = disk("pci0/usb1/1-1", "sda", Some("Installer's"));
+        let first = own.join("sda1");
+        fs::create_dir_all(&first).unwrap();
+        fs::write(first.join("partition"), "1\n").unwrap();
+        fs::write(first.join("uevent"), "PARTUUID=abcd-01\n").unwrap();
+        std::os::unix::fs::symlink(&first, sys.join("class/block/sda1")).unwrap();
+        disk("pci0/usb2/2-1", "sdb", Some("Blank"));
+        disk("pci0/nvme/nvme0", "nvme0n1", Some("Maker Fast 1TB  "));
+        for name in ["loop0", "ram0", "dm-0"] {
+            disk("virtual/block", name, None);
+        }
+        let started = slots::started("pipeos.disk=ABCD-01 pipeos.slot=a").unwrap();
+        let own = Stick {
+            sys_root: sys,
+            dev_root: dev,
+            started,
+        };
+        (root, own)
+    }
+
+    #[test]
+    fn an_internal_drive_is_listed_only_for_the_installer_and_the_own_disk_never() {
+        let (root, mut own) = made_up("list");
+        let mounts = root.join("mounts");
+        let names = |own: &Stick, installer| {
+            offered(own, &mounts, installer)
+                .unwrap()
+                .into_iter()
+                .map(|disk| (disk.id, disk.what, disk.internal))
+                .collect::<Vec<_>>()
+        };
+        let stick = ("sdb-7".to_owned(), "Blank".to_owned(), false);
+        let drive = ("nvme0n1-7".to_owned(), "Maker Fast 1TB".to_owned(), true);
+        assert_eq!(names(&own, false), std::slice::from_ref(&stick));
+        assert_eq!(names(&own, true), [stick.clone(), drive]);
+        // started from the internal drive, that one is the box's own
+        let first = own.sys_root.join("devices/pci0/nvme/nvme0/nvme0n1/nvme0n1p1");
+        fs::create_dir_all(&first).unwrap();
+        fs::write(first.join("uevent"), "PARTUUID=ef-01\n").unwrap();
+        std::os::unix::fs::symlink(&first, own.sys_root.join("class/block/nvme0n1p1")).unwrap();
+        own.started.disk = "ef-01".into();
+        let listed = names(&own, true);
+        assert_eq!(listed.len(), 2);
+        assert!(listed.iter().all(|(_, _, internal)| !internal), "{listed:?}");
+        assert!(is_installer("quiet softlevel=installer"));
+        assert!(!is_installer("softlevel=installers"));
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn a_drive_with_data_and_no_partitions_is_not_empty() {
+        let (root, own) = made_up("empty");
+        let mounts = root.join("mounts");
+        let drive = own.dev_root.join("nvme0n1");
+        let empty = || offered(&own, &mounts, true).unwrap()[1].empty;
+        // one that cannot be read is not said to be empty
+        assert!(!empty());
+        let mut start = vec![0; MB as usize];
+        fs::write(&drive, &start).unwrap();
+        assert!(empty());
+        // where ext4 says what it is
+        start[1080] = 0x53;
+        fs::write(&drive, &start).unwrap();
+        assert!(!empty());
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn internal_drives_of_one_name_and_size_are_told_apart() {
+        let (root, own) = made_up("alike");
+        let twin = own.sys_root.join("devices/pci0/nvme/nvme1/nvme1n1");
+        fs::create_dir_all(twin.join("device")).unwrap();
+        fs::write(twin.join("device/model"), "Maker Fast 1TB").unwrap();
+        fs::write(twin.join("size"), (SMALLEST / 512).to_string()).unwrap();
+        fs::write(twin.join("diskseq"), "8\n").unwrap();
+        std::os::unix::fs::symlink(&twin, own.sys_root.join("block/nvme1n1")).unwrap();
+        let listed = offered(&own, &root.join("mounts"), true).unwrap();
+        let names: Vec<_> = listed.iter().map(|disk| disk.what.as_str()).collect();
+        assert_eq!(names, ["Blank", "Maker Fast 1TB (nvme0n1)", "Maker Fast 1TB (nvme1n1)"]);
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn an_internal_drive_is_not_written_without_its_name() {
+        let (root, own) = made_up("name");
+        let signing = [
+            SigningKey::from_seed(Algorithm::Ed25519, &[1; 32]).unwrap(),
+            SigningKey::from_seed(Algorithm::MlDsa87, &[2; 32]).unwrap(),
+        ];
+        let mut image = vec![7; 8192];
+        image[..slots::IMAGE_BEGINS.len()].copy_from_slice(slots::IMAGE_BEGINS);
+        image[40..48].copy_from_slice(&8192_u64.to_le_bytes());
+        let (size, sha512) = signature::measure(&image[..]).unwrap();
+        let signed = signature::write(Purpose::Image, size, &sha512, &signing).unwrap();
+        // the running slot, the first partition and the drive
+        let slot = own.sys_root.join("devices/pci0/usb1/1-1/sda/sda2");
+        fs::create_dir_all(&slot).unwrap();
+        fs::write(slot.join("partition"), "2\n").unwrap();
+        fs::write(own.dev_root.join("sda2"), [&image[..], signed.as_bytes()].concat()).unwrap();
+        fs::write(own.dev_root.join("nvme0n1"), "another system").unwrap();
+        fs::write(root.join("boot"), "boot").unwrap();
+        let mounts = root.join("mounts");
+        let boot = root.join("boot");
+        let mut installer = Installer {
+            own: own.clone(),
+            mounts: &mounts,
+            keys: Keys {
+                ed25519: signing[0].public_key(),
+                ml_dsa_87: signing[1].public_key(),
+            },
+            boot_partition: &boot,
+            installer: true,
+        };
+        for typed in [None, Some("yes")] {
+            let refused = installer.make("nvme0n1-7", typed).unwrap_err();
+            assert!(refused.contains("name is typed"), "{refused}");
+        }
+        // on a running box its name does not help
+        installer.installer = false;
+        let refused = installer.make("nvme0n1-7", Some("Maker Fast 1TB")).unwrap_err();
+        assert!(refused.contains("is not a stick that can be written"), "{refused}");
+        assert_eq!(fs::read(own.dev_root.join("nvme0n1")).unwrap(), b"another system");
+        fs::remove_dir_all(&root).unwrap();
     }
 }

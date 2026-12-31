@@ -325,8 +325,9 @@ pub enum Request {
     /// Write the working set, which is kept in memory, to the stick now.
     /// It is asked for when the box stops; otherwise it happens hourly.
     WriteOut {},
-    /// The USB sticks a new stick could be made on: never an internal
-    /// drive, nor the stick the box started from.
+    /// The USB sticks a new stick could be made on, and on a box started as
+    /// the installer the internal drives too. Never the disk the box started
+    /// from.
     Sticks {},
     /// Make a stick with the version that is running: everything on it is
     /// erased.
@@ -334,6 +335,10 @@ pub enum Request {
         /// Which, as [`Request::Sticks`] named it. A stick plugged in since
         /// has another name.
         stick: String,
+        /// For an internal drive, the name the person typed: it is written
+        /// only if that is its [`BlankStick::what`]. A USB stick needs none.
+        #[serde(default)]
+        name: Option<String>,
     },
     /// Whether this box can be backed up, how the last backup went, and the
     /// USB drives one could be made on.
@@ -1181,7 +1186,10 @@ mod tests {
             Request::Offer {},
             Request::LabBox { on: true },
             Request::Sticks {},
-            Request::MakeStick { stick: "sdb-9".into() },
+            Request::MakeStick {
+                stick: "sdb-9".into(),
+                name: None,
+            },
             Request::Keys {},
             Request::SetKey {
                 name: "GH_TOKEN".into(),

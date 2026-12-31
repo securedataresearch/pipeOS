@@ -10,8 +10,8 @@ use door::{Request, Response};
 use crate::{
     Settings, accounts, back_up, backup, bring_back, certificates, clock, close_directories, devices, drafts, fetched,
     given, hardware, health, installer, job_requests, jobs, keep_backup_key, look_at_backup, make_stick, membership,
-    name, notices, offers, places, remote, resident, restart, results, run_dir, screen, state, team, the_chip,
-    the_clock, the_offer, tools, updating, usage, volume, with_code_for_volume, write_out,
+    name, notices, offers, places, remote, resident, restart, results, run_dir, screen, started_as_installer, state,
+    team, the_chip, the_clock, the_offer, tools, updating, usage, volume, with_code_for_volume, write_out,
 };
 
 /// The whole of what `pipeosd` can do. One arm per request on the list.
@@ -104,10 +104,14 @@ fn carried_out(request: &Request, settings: &Settings) -> Result<Response, Strin
             Response::WrittenOut {}
         }
         Request::Sticks {} => Response::Sticks {
-            sticks: installer::sticks(&updating::own_stick(settings)?, &settings.mounts)?,
+            sticks: installer::offered(
+                &updating::own_stick(settings)?,
+                &settings.mounts,
+                started_as_installer(settings),
+            )?,
         },
-        Request::MakeStick { stick } => {
-            make_stick(stick, settings)?;
+        Request::MakeStick { stick, name } => {
+            make_stick(stick, name.as_deref(), settings)?;
             Response::StickMade {}
         }
         Request::Keys {} => {
