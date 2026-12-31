@@ -24,6 +24,15 @@ PIPEOS_PACKAGE_CACHE=${PIPEOS_PACKAGE_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/pip
 export PIPEOS_PACKAGE_CACHE
 t=$(mktemp -d)
 trap 'rm -rf "$t"' EXIT
+# The rows are in groups (g_NAME below) that share only what is made before
+# the first of them: the two images, the locked tools and the version that
+# cannot start, all under $top. A group works in a directory of its own, $t,
+# and the groups run side by side where scripts/ci.sh runs checks side by
+# side; what each says is kept and printed in its turn, so the rows come in
+# the same order, with the same numbers, either way. One at a time on a
+# small machine, with PIPEOS_CI_ONE_AT_A_TIME=1, or where the machines are
+# emulated: a slow machine runs out of the time a start is given.
+top=$t
 
 # the end of a machine's log, for a row that failed; the log may not end in a
 # new line, and the row's own line must start one
@@ -43,9 +52,9 @@ fi
 next=$trial/next/pipeos-2027.04.squashfs
 
 # the locked build tools, not this machine's
-mkdir "$t/tools"
-for p in "$trial"/tool-packages/*.apk; do tar -xzf "$p" -C "$t/tools" 2>/dev/null; done
-locked() { tool=$1; shift; "$t/tools/lib/ld-musl-x86_64.so.1" --library-path "$t/tools/lib:$t/tools/usr/lib" "$t/tools/$tool" "$@"; }
+mkdir "$top/tools"
+for p in "$trial"/tool-packages/*.apk; do tar -xzf "$p" -C "$top/tools" 2>/dev/null; done
+locked() { tool=$1; shift; "$top/tools/lib/ld-musl-x86_64.so.1" --library-path "$top/tools/lib:$top/tools/usr/lib" "$top/tools/$tool" "$@"; }
 unsq() { locked usr/bin/unsquashfs "$@"; }
 
 # started in a virtual machine, from a USB stick, as a box starts it
@@ -56,6 +65,7 @@ started() { # started LOG ID SLOT: the start-up line, then the system's own init
         && sed -n '/^pipeos-startup: disk /,$p' "$1" | grep -Eq 'OpenRC .* is starting up'
 }
 
+g_first() { # one start beside a second stick
 # a second stick, seen first, whose partitions carry the same names (and
 # today's PIPEWORK) and whose slots both hold a system that says it is
 # another version: a box that chose by name, or took the first disk, would
@@ -145,6 +155,8 @@ row "after the start the system uses no more than 256 MB of memory" "$r"
 grep -q '^limits: 524288 131072' "$log" && r=ok || { r=no; grep '^limits' "$log" || true; }
 row "the working set may use 128 MB of memory and the system's memory layer 512 MB, and not half the machine" "$r"
 
+}
+g_network() { # one long start on a network
 # on the network (#528), in one start: first with the cable out, then
 # plugged in. Another machine is a network of its own inside this one, joined
 # to it by a cable of the kernel's (veth), with an address the internet does
@@ -351,6 +363,8 @@ grep -q '^asked: pool.ntp.org$' "$t/sent" && [ "$(sort "$t/sent")" = "$(cat "$t/
 [ "$r" = ok ] || cat "$t/sent"
 row "on a network that leads out, a new box asks for the time server and for the list of versions, and sends nothing else beyond the office" "$r"
 
+}
+g_clock() { # one start
 # the clock (#525), in one start: the machine's own says 2020. First with no
 # network: it is reported, set by hand, and set too early. Then the cable is
 # plugged in and there is a time server: another machine, as above, which
@@ -403,6 +417,8 @@ after 'by the server:' 1 | grep -q '^clock     2031-02-27 .*, last set 2031-02-2
 [ "$r" = ok ] || show "$t/clock"
 row "with a network, the clock is set from a time server by itself, and when that was is kept" "$r"
 
+}
+g_watchdog() { # about 100 seconds; then g_noise
 # the watchdog (#529), told to wait 40 seconds and not three minutes: a box
 # that is well is still there after 50, and one whose pipeosd is stopped
 # where it stands restarts, with nobody asking it to. (About 100 seconds.)
@@ -420,25 +436,28 @@ grep -qx init "$t/startup.list" && ! grep -q 'switch_root\|pipeos-test' "$t/star
     && grep -q '/etc/pipeos-release$' "$t/entries" && ! grep -q '/etc/pipeos-test' "$t/entries" && r=ok || r=no
 row "the image holds nothing of the trial's: no stand-in in its start-up image, no test file in the system" "$r"
 
+}
 # the whole stick, started as a box starts it: UEFI firmware, GRUB on
 # partition 1, and GRUB's settings choosing the slot
 stick() { "$here/scripts/make-stick" --serial "$@"; }
 boot() { # boot STICK LOG [options]
     boot_stick=$1 boot_log=$2; shift 2
-    "$here/scripts/try-in-vm" --deadline "$VM_DEADLINE" --tools "$t/tools" "$@" --stick "$boot_stick" "$boot_log"
+    "$here/scripts/try-in-vm" --deadline "$VM_DEADLINE" --tools "$top/tools" "$@" --stick "$boot_stick" "$boot_log"
 }
 by_grub() { # by_grub LOG ID SLOT VERSION: GRUB passed the ID and the slot, and that slot started
     grep -aq "pipeos-grub: disk $2 slot $3" "$1" \
         && grep -aq "^pipeos-startup: disk $2 slot $3 (/dev/[a-z0-9]*) version $4" "$1"
 }
 
+g_noise() { # one start by GRUB
 rm -f "$t/stick.firmware"
 if id=$(stick --garbage "$img" "$t/stick") && boot "$t/stick" "$t/g-noise.log" && by_grub "$t/g-noise.log" "$id" a 2027.03; then r=ok; else r=no; show "$t/g-noise.log"; fi
 row "with GRUB's settings file filled with noise, GRUB starts slot a" "$r"
 
+}
 # a version made to fail: the real kernel and start-up image, and a system
 # whose init cannot run, so the kernel panics
-"$here/scripts/make-broken-image" "$img" "$t/broken.squashfs" 2027.04
+"$here/scripts/make-broken-image" "$img" "$top/broken.squashfs" 2027.04
 # an update from a file, on a whole stick (#374, #375): the box writes the
 # other slot and sets it to be tried; GRUB starts it once; the new version
 # gives its own health verdict
@@ -515,6 +534,7 @@ chmod -R a+rX /run/releases
 su -s /bin/sh pipeos -c "pipeos health && pipeos look file:///run/releases/version-list && pipeos upgrade file:///run/releases"'"${u_first:+ && sleep 90}" "$img" "$u_log" >/dev/null
 }
 versions() { vm --on "$1" --run "${3:-}"'su -s /bin/sh pipeos -c "pipeos versions"' "$img" "$2" >/dev/null; }
+g_update() { # one stick through an update, a stick made from it, the installer, going back and a backup
 rm -f "$t/stick.firmware"
 u_first=$fills
 if id=$(stick --data 512 "$img" "$t/stick") && upgrade "$t/stick" "$next" "$t/u-write.log" \
@@ -598,6 +618,7 @@ if vm --on "$t/stick" --slot b --run "$says"'holds
     && grep -aq '^running   2027.03 (slot a)' "$t/b-after.log" && grep -aq '^starts    slot a' "$t/b-after.log"; then r=ok; else r=no; show "$t/b-ask.log" "$t/b-try.log" "$t/b-after.log"; fi
 row "upgraded, given a new name, and sent back from the Updates page: the box is on the old version again, healthy, with the new name" "$r"
 held "$t/u-write.log" && held "$t/b-ask.log" && held "$t/b-after.log" && kept=yes || kept=no
+echo "$kept" > "$top/kept" # for the row in g_rejected that is about both
 
 # that box is backed up to a USB drive, and brought back from it onto a blank
 # stick with the recovery code (#243): what it had is there under its name. When
@@ -623,8 +644,10 @@ if vm --on "$t/stick" --decoy "$t/usb" --run "$says"'until_page "Sign in"; ask /
 rm -rf "$t/usb" "$t/blank"*
 row "a backup restored onto a blank stick made by the installer comes up with the same name, users, jobs and files" "$r"
 
+}
+g_rejected() { # versions that are sent back, and a power cut
 rm -f "$t/stick.firmware"
-if id=$(stick "$img" "$t/stick") && update "$t/stick" "$t/broken.squashfs" "$t/r-write.log" \
+if id=$(stick "$img" "$t/stick") && update "$t/stick" "$top/broken.squashfs" "$t/r-write.log" \
     && boot "$t/stick" "$t/r-try.log" --until 'pipeosd: slots: running slot a; DidNotLast' \
     && by_grub "$t/r-try.log" "$id" b 2027.04 && grep -aq 'Kernel panic' "$t/r-try.log" \
     && versions "$t/stick" "$t/r-after.log" \
@@ -667,9 +690,13 @@ if "$here/scripts/make-broken-image" --unhealthy "$img" "$t/unhealthy.squashfs" 
 else r=no; show "$t/unhealthy.log"; fi
 row "a box updated to a version that starts and fails its health check is back on the old one by itself, and says which was rejected and why" "$r"
 u_first=''
+until [ -e "$top/kept" ] || [ -e "$top/update.ended" ]; do sleep 1; done
+kept=$(cat "$top/kept" 2>/dev/null || echo no)
 held "$t/h-write.log" && held "$t/h-after.log" || kept=no
 row "a box with people, a job that ran and a file has them all after an update, after going back, and after a version that was rejected, with nobody touching it" "$([ "$kept" = yes ] && echo ok || echo no)"
 
+}
+g_frozen() { # about 2 minutes
 # a version that starts and then does nothing (#529): its pipeosd never
 # answers, so it gives no verdict and nothing in it restarts the box. The
 # update is written with the watchdog running and waiting 40 seconds, onto a
@@ -685,6 +712,8 @@ if "$here/scripts/make-broken-image" --frozen "$img" "$t/frozen.squashfs" 2027.0
 else r=no; show "$t/frozen.log"; fi
 row "an update to a version that freezes is written without setting the watchdog off, and the watchdog brings the old version back" "$r"
 
+}
+g_volume() { # the encrypted data volume
 # the encrypted data volume (#439). A box is claimed and given a file, a key
 # and a password; its stick is read as whoever finds it would; it is started
 # in another machine, which has another security chip, and opened there with
@@ -771,6 +800,8 @@ if vm --on "$t/stick" --until 'pipeosd: making the encrypted data volume' "$img"
 rm -f "$t/stick-before" "$t/data.ext4"
 row "a power cut while the volume is made does no harm: the next start makes it" "$r"
 
+}
+g_working() { # the working set, and the stick that grew
 # the working set (#520), on one stick over three starts: a job is run and
 # the box restarted; it is run again, and the power cut as soon as it ends;
 # then what is left is looked at. Directly and not by GRUB: 3 short starts
@@ -817,6 +848,8 @@ grep -a '^ssh: ' "$t/grow.log" | tr -d '\r' | grep -q '^ssh: on, for the key ssh
 row "a stick larger than the file it was written from: at its next start the data volume takes the rest of the stick, and keeps what was on it" "$r"
 row "a stick with one public key in a file on its first partition starts with ssh on for that key" "$s"
 
+}
+g_kinds() { # disks that are no stick
 # a box whose own disk is no stick (#712): an NVMe drive, as inside a
 # machine, and a virtual machine's disk. The disk is made as a stick is,
 # with its kind in GRUB's menu, and is started through the firmware and
@@ -841,7 +874,7 @@ for kind in nvme virtio; do
             echo "other kind: $(lsmod | grep -c "^'"$other"' ")"; su -s /bin/sh pipeos -c "pipeos hardware" | grep "^data"' "$next" "$t/k-after.log" >/dev/null \
         && held "$t/k-after.log" && grep -aq '^other kind: 0' "$t/k-after.log" && grep -aq '^data  *encrypted' "$t/k-after.log" \
         && rm -f "$t/stick.firmware" && u_first=$appears \
-        && id=$(stick --kind "$kind" "$img" "$t/stick") && update "$t/stick" "$t/broken.squashfs" "$t/k-broken.log" "--$kind" \
+        && id=$(stick --kind "$kind" "$img" "$t/stick") && update "$t/stick" "$top/broken.squashfs" "$t/k-broken.log" "--$kind" \
         && boot "$t/stick" "$t/k-back.log" "--$kind" --until 'pipeosd: slots: running slot a; DidNotLast' \
         && by_grub "$t/k-back.log" "$id" b 2027.04 && grep -aq 'Kernel panic' "$t/k-back.log"; then r=ok
     else r=no; show "$t/k-write.log" "$t/k-try.log" "$t/k-after.log" "$t/k-broken.log" "$t/k-back.log"; fi
@@ -883,5 +916,44 @@ if locked sbin/e2fsck -fn "$t/data" >"$t/fsck.log" 2>&1 \
     && [ $(( 0x${features:-0} & 0x40 )) -ne 0 ]; then r=ok; else r=no; show "$t/fsck.log"; fi
 row "the stick's data partition is a sound ext4 volume named PIPEOS-DATA" "$r"
 
+}
+
+groups="first network clock watchdog update rejected frozen volume working kinds"
+group() { # group NAME: its rows, in a directory of its own; in a shell of its own
+    g=$1 t=$top/$1
+    trap 'touch "$top/$g.ended"' EXIT
+    mkdir "$t"
+    "g_$g"
+    [ "$g" != watchdog ] || g_noise
+    exit "$fail"
+}
+# tell NAME: what the group said, its rows numbered on from the last group's
+tell() {
+    while IFS= read -r line; do
+        case $line in
+        'PASS '*|'FAIL '*) n=$((n + 1)); words=${line#* }; printf '%s\n' "${line%% *} $n ${words#* }" ;;
+        *) printf '%s\n' "$line" ;;
+        esac
+    done < "$top/$1.said"
+}
+together=no
+[ "$(nproc 2>/dev/null || echo 1)" -lt 8 ] || [ "${PIPEOS_CI_ONE_AT_A_TIME:-}" = 1 ] || [ -n "${PIPEOS_NO_KVM:-}" ] \
+    || ! [ -w /dev/kvm ] || together=yes
+# started and waited for, also one at a time: a group ends at its first
+# command that fails outside a row, as the whole check did
+for g in $groups; do
+    (group "$g") > "$top/$g.said" 2>&1 &
+    eval "pid_$g=\$!"
+    [ "$together" = yes ] || { wait "$!" || fail=1; tell "$g"; }
+done
+if [ "$together" = yes ]; then
+    for g in $groups; do
+        eval "wait \"\$pid_$g\"" || fail=1
+        tell "$g"
+    done
+fi
+
 echo "$n rows run"
+# PIPEOS_KEEP=1 leaves every machine's log of a run that failed where it is
+[ "$fail" = 0 ] || [ -z "${PIPEOS_KEEP:-}" ] || { trap - EXIT; echo "check-start: the logs are kept in $top"; }
 exit "$fail"
