@@ -44,6 +44,4 @@ update from that branch's releases.
 
 ## Licence
 
-Apache-2.0 for now, as on `main`. The next version is intended to be released
-under AGPL-3.0 once the legal questions in issue #421 are answered; the change
-will be a single commit to `LICENSE` and `NOTICE`.
+Apache-2.0, as on `main` (`LICENSE`, `NOTICE`).
