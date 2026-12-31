@@ -108,8 +108,9 @@ const USAGE: &str = "usage: pipeosd --allow-uid UID [--socket PATH] [--sys-root 
   --command-line FILE
                     read the kernel command line from FILE instead of
                     /proc/cmdline
-  --boot-dir DIR    the stick's first partition is mounted at DIR; without
-                    this pipeosd mounts it itself for as long as it needs
+  --boot-dir DIR    the first partition of the box's disk is mounted at DIR;
+                    without this pipeosd mounts it itself for as long as
+                    it needs
   --release-keys DIR
                     the two public keys a release must be signed by are in
                     DIR instead of /etc/pipeos/release-keys

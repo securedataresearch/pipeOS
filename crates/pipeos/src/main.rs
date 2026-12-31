@@ -145,7 +145,7 @@ const USAGE: &str = "usage: pipeos [--socket PATH] COMMAND
               try that out with a tenth of the numbers
   pages       every path of the dashboard, and who may ask for it
   write-out   write what is kept in memory (logs, usage, the history of
-              jobs) to the stick now, and not within the hour
+              jobs) to the box's disk now, and not within the hour
   run-job NAME
               run a job now, as its own user, and print what it printed
 

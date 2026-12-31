@@ -37,7 +37,7 @@ pub fn hardware(socket: &Path) -> Done {
             {
                 let words = match state {
                     door::VolumeState::Encrypted => "encrypted",
-                    door::VolumeState::Plain => "not encrypted: the stick is from before that",
+                    door::VolumeState::Plain => "not encrypted: the box's disk is from before that",
                     door::VolumeState::Locked => "locked: it needs the recovery code",
                     door::VolumeState::NoChip => "not made: the security chip is off or missing",
                 };
@@ -173,7 +173,7 @@ pub fn usage(socket: &Path) -> Done {
 pub fn write_out(socket: &Path) -> Done {
     match ask_within(socket, &Request::WriteOut {}, door::HEALTH_LIMIT)? {
         Response::WrittenOut {} => {
-            println!("written to the stick");
+            println!("written to the box's disk");
             Ok(ExitCode::SUCCESS)
         }
         other => Err(unexpected(other)),

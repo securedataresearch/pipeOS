@@ -268,7 +268,7 @@ topics! {
             "If it is still away, call whoever looks after your boxes.",
         ],
         after: &[
-            "If the machine is broken, its stick can go into another machine. That one then asks for the recovery code.",
+            "If the machine is broken, its disk can go into another machine. That one then asks for the recovery code.",
             "Or use a new box and its backup: see Bring a box back.",
             "An Owner takes it out on the Cluster page, only if it will not return.",
             "If a box says it needs somebody, press Open next to it and sign in there.",
@@ -277,7 +277,7 @@ topics! {
     Locked {
         slug: "locked", title: "A box says it is locked", open: true, at: None,
         does: Some(("POST", "/users/recovery-code")),
-        lead: "Your files are still there, and nobody can read them. It happens when the stick is in another machine, or the machine's security chip was cleared.",
+        lead: "Your files are still there, and nobody can read them. It happens when the disk is in another machine, or the machine's security chip was cleared.",
         steps: &[
             "Find the paper with the 24 words of this box's recovery code.",
             "Type them on the locked page, in their order.",
@@ -285,7 +285,7 @@ topics! {
         ],
         after: &[
             "After this it opens by itself on this machine, and no longer on the one it came from.",
-            "If the stick was not meant to move, put it back in its own machine.",
+            "If the disk was not meant to move, put it back in its own machine.",
             "Without the code, the files cannot be opened. A backup opens with the code the box had when it was made.",
         ],
     }
@@ -454,12 +454,12 @@ topics! {
             "If one did, switch this box off. Both would run the same jobs.",
             "If none did, press Understood on the first page and carry on.",
         ],
-        after: &["Its files are still on it. Do not give the box or its stick away: no page here erases them. Ask whoever looks after your boxes."],
+        after: &["Its files are still on it. Do not give the box or its disk away: no page here erases them. Ask whoever looks after your boxes."],
     }
     Plain {
         slug: "not-encrypted", title: "Files are not encrypted", open: false, at: Some(("/backup", "Open Backup")),
         does: None,
-        lead: "Whoever takes this box's stick can read what is on it.",
+        lead: "Whoever takes this box's disk can read what is on it.",
         steps: &[
             "Keep the box in a locked room until this is put right.",
             "Make a backup to a USB drive.",
@@ -488,7 +488,7 @@ topics! {
             "Switch the box off, wait ten seconds, switch it on.",
             "If it still says so, write down what it waits for and the serial number, and call whoever looks after the box.",
         ],
-        after: &["Do not take the stick out while the box is on."],
+        after: &["Do not take the box's disk out while the box is on."],
     }
     Refused {
         slug: "did-not-work", title: "Something did not work", open: true, at: None,
@@ -532,7 +532,7 @@ warnings! {
     CodeUsed: "The recovery code was used" => Code,
     CodeNotConfirmed: "Nobody has confirmed the recovery code" => Code,
     NoCodeForFiles: "No recovery code opens this box's files" => Code,
-    NotEncrypted: "Files on the stick are not encrypted" => Plain,
+    NotEncrypted: "Files on the box's disk are not encrypted" => Plain,
     NeverBackedUp: "This box has never been backed up" => Backup,
     BackupFailed: "The last backup did not work" => Backup,
     BackupRefused: "A backup could not be made" => Backup,

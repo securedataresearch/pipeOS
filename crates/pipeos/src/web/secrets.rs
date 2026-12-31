@@ -97,7 +97,7 @@ impl Web {
             let hint = "For a box whose assistant writes programs: a C compiler, make and Rust. Turning them on \
                         fetches about 400 MB from Alpine Linux and the Rust project, and takes each file only if \
                         it is the one this version of pipeOS names. This page waits while it does, some minutes. \
-                        They take about 1 GB of the stick.";
+                        They take about 1 GB of the box's disk.";
             body += &group("Build tools", &rows, hint);
         }
         let together = self.boxes.in_a_cluster();
