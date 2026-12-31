@@ -60,6 +60,7 @@ pub const TABLE: &[(&str, &str, Who)] = &[
     ("GET", "/cluster/removed", Owner),
     ("POST", "/cluster/removed/done", Owner),
     ("POST", "/cluster/left", Owner),
+    ("POST", "/cluster/start-others", Owner),
     ("POST", "/cluster/team", Owner),
     ("POST", "/team/ask", Owner),
     ("POST", "/cluster/role", Owner),

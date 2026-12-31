@@ -119,6 +119,11 @@ sites() { grep -o '<b>[a-z0-9.-]*\.[a-z]*</b><small>[^<]*</small>' "$1"; }
 grep -q 'What it does' "$t/done" && grep -q 'What it never does' "$t/done" && grep -q 'What leaves it' "$t/done" \
     && [ -n "$(sites "$t/done")" ] && [ "$(sites "$t/done")" = "$(sites "$t/page")" ] && r=ok || { r=no; sites "$t/done"; }
 row "the last screen says in plain words what the box does, what it never does, and what leaves it" "$r"
+# machines with no disk (#715): the switch is an Owner's, and where it is the
+# page says what depends on this box
+get sam / >/dev/null
+grep -q 'Let machines start from this box' "$t/page" && grep -q 'While this box is switched off, those machines cannot start' "$t/page" && r=ok || r=no
+row "where an Owner lets machines with no disk start from this box, the page says that they cannot start while it is off" "$r"
 
 # ---- every path, as every role, against the table
 post sam /users/add -d 'name=Ben&role=reviewer&password=four+ordinary+words' >/dev/null

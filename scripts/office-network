@@ -1,0 +1,137 @@
+#!/usr/bin/python3 -I
+"""An office's network for virtual machines, with nothing of this machine's
+on it and no rights needed: a switch, and a router that gives each machine
+an address (DHCP) and leads nowhere. A helper for scripts/check-start and
+for trying by hand; it is not a check.
+
+usage: scripts/office-network SOCKET HEARD
+
+Each machine is plugged in by scripts/try-in-vm (--cable SOCKET, or
+--no-disk SOCKET), which has QEMU connect its card to SOCKET. What one
+machine sends, every other gets, as on a switch. The router is 10.9.0.1 and
+gives each card the address that ends in the last number of the card's own
+(QEMU's 52:54:00:12:34:56 is 10.9.0.86), so the same card has the same
+address each time, whichever machine asks first. It says nothing of where a machine could start from: that is
+left to a box (#715).
+
+HEARD gets one line for each thing said about addresses, by anyone:
+
+    asked CARD                               a machine asked for an address
+    router offered CARD ADDRESS              this router's answer to that
+    router gave CARD ADDRESS                 and to the machine's taking it
+    CARD answered: address A, program P      any other machine's answer
+
+so that a check can read that a box gave out no address (0.0.0.0) and that
+the router's own answers were as they are without it. It runs until it is
+stopped, and prints "ready" when machines can be plugged in.
+"""
+import os
+import socket
+import struct
+import sys
+import threading
+
+ROUTER = "10.9.0.1"
+ROUTER_CARD = bytes.fromhex("02000a090001")
+
+
+def checksum(header):
+    total = sum(struct.unpack(f"!{len(header) // 2}H", header))
+    while total >> 16:
+        total = (total & 0xFFFF) + (total >> 16)
+    return ~total & 0xFFFF
+
+
+def options(dhcp):
+    found, at = {}, 240
+    while at < len(dhcp) and dhcp[at] != 255:
+        if dhcp[at] == 0:
+            at += 1
+            continue
+        found[dhcp[at]] = dhcp[at + 2:at + 2 + dhcp[at + 1]]
+        at += 2 + dhcp[at + 1]
+    return found
+
+
+class Network:
+    def __init__(self, heard):
+        self.plugged, self.lock = [], threading.Lock()
+        self.heard = open(heard, "a", buffering=1)
+
+    def send(self, frame, but=None):
+        with self.lock:
+            for one in self.plugged:
+                if one is not but:
+                    try:
+                        one.sendall(struct.pack("!I", len(frame)) + frame)
+                    except OSError:
+                        pass
+
+    def answer(self, dhcp):
+        """The router's own answer to a machine that asks, or nothing."""
+        card, asked = dhcp[28:34], options(dhcp).get(53, b"\0")[0]
+        if asked not in (1, 3):
+            return
+        address = f"10.9.0.{card[5] if 2 <= card[5] <= 254 else 10}"
+        us = socket.inet_aton(ROUTER)
+        said = (struct.pack("!4B", 2, 1, 6, 0) + dhcp[4:8] + bytes(8) + socket.inet_aton(address) + bytes(8)
+                + dhcp[28:44] + bytes(192) + dhcp[236:240]
+                + bytes([53, 1, 2 if asked == 1 else 5, 54, 4]) + us + bytes([51, 4]) + struct.pack("!I", 86400)
+                + bytes([1, 4, 255, 255, 255, 0, 255]))
+        udp = struct.pack("!4H", 67, 68, 8 + len(said), 0) + said
+        ip = struct.pack("!BBHHHBBH4s4s", 0x45, 0, 20 + len(udp), 0, 0, 64, 17, 0, us, bytes([255] * 4))
+        ip = ip[:10] + struct.pack("!H", checksum(ip)) + ip[12:]
+        self.heard.write(f"router {'offered' if asked == 1 else 'gave'} {card.hex(':')} {address}\n")
+        self.send(bytes([255] * 6) + ROUTER_CARD + b"\x08\x00" + ip + udp)
+
+    def listen(self, frame):
+        """Writes down what is said about addresses, and answers as the router."""
+        if len(frame) < 14 + 20 + 8 + 240 or frame[12:14] != b"\x08\x00" or frame[23] != 17:
+            return
+        at = 14 + (frame[14] & 15) * 4
+        source, to = struct.unpack("!HH", frame[at:at + 4])
+        dhcp = frame[at + 8:]
+        if len(dhcp) < 240:
+            return
+        if (source, to) == (68, 67) and dhcp[0] == 1:
+            if options(dhcp).get(53, b"\0")[0] == 1:
+                self.heard.write(f"asked {dhcp[28:34].hex(':')}\n")
+            self.answer(dhcp)
+        elif source == 67 and dhcp[0] == 2:
+            program = dhcp[108:236].split(b"\0")[0].decode("ascii", "replace") or "none"
+            self.heard.write(
+                f"{frame[6:12].hex(':')} answered: address {socket.inet_ntoa(dhcp[16:20])}, program {program}\n")
+
+    def plug(self, one):
+        with self.lock:
+            self.plugged.append(one)
+        try:
+            while True:
+                head = one.recv(4, socket.MSG_WAITALL)
+                if len(head) < 4:
+                    break
+                frame = one.recv(struct.unpack("!I", head)[0], socket.MSG_WAITALL)
+                self.send(frame, but=one)
+                self.listen(frame)
+        except OSError:
+            pass
+        with self.lock:
+            self.plugged.remove(one)
+
+
+def main():
+    if len(sys.argv) != 3:
+        sys.exit(__doc__)
+    at, network = sys.argv[1], Network(sys.argv[2])
+    if os.path.exists(at):
+        os.unlink(at)
+    server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    server.bind(at)
+    server.listen(8)
+    print("ready", flush=True)
+    while True:
+        one, _ = server.accept()
+        threading.Thread(target=network.plug, args=(one,), daemon=True).start()
+
+
+main()

@@ -95,6 +95,14 @@ pub enum Request {
         /// turns it off.
         key: Option<String>,
     },
+    /// Whether machines that have no disk may start from this box, over the
+    /// network.
+    Netboot {},
+    /// Switch that on or off.
+    SetNetboot {
+        /// Whether they may.
+        on: bool,
+    },
     /// A page of the box, or a button of one, for whoever manages the box
     /// and has no browser: over ssh, or the box's resident assistant if an
     /// Owner let it. `pipeosd` passes it to the dashboard, which takes the
@@ -752,6 +760,12 @@ pub enum Response {
         /// off.
         key: Option<String>,
     },
+    /// The answer to [`Request::Netboot`] and [`Request::SetNetboot`].
+    Netboot {
+        /// Whether an Owner has let machines with no disk start from this
+        /// box.
+        on: bool,
+    },
     /// The answer to [`Request::Name`] and [`Request::SetName`]: the name
     /// that is saved now, or `None` if the box has never been named.
     Name {
@@ -1118,6 +1132,8 @@ mod tests {
             Request::Name {},
             Request::Remote {},
             Request::SetRemote { key: None },
+            Request::Netboot {},
+            Request::SetNetboot { on: true },
             Request::Page {
                 path: "/cluster".into(),
                 form: None,

@@ -23,6 +23,7 @@ mod installer;
 mod job_requests;
 mod jobs;
 mod membership;
+mod netboot;
 mod notices;
 mod offers;
 mod on_time;

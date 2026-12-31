@@ -3,14 +3,14 @@
 
 use std::time::Duration;
 
-use door::{Account, HeardJobs};
+use door::{Account, HeardJobs, Request, Response};
 
 use super::Web;
 use super::help::{self, Warning};
 use super::html::{
-    self, Look, alone, buttons, choice, choosing_button, copy_line, field, first_in_form, form, form_of, group, hero,
-    hidden, icon, is_owner, link_button, option, page_link, problem, row, select, small_form, status, verdict,
-    warning_row,
+    self, Look, alone, button, buttons, choice, choosing_button, copy_line, field, first_in_form, form, form_of, group,
+    hero, hidden, icon, is_owner, link_button, option, page_link, press, problem, row, select, small_form, status,
+    verdict, warning_row,
 };
 use super::http::{Answer, Asked};
 use super::pages::{moment, not_now};
@@ -221,7 +221,51 @@ impl Web {
                 ),
             );
         }
+        if is_owner(who) {
+            body += &self.start_others();
+        }
         Answer::page(200, self.page(who, "/cluster", "Cluster", &body))
+    }
+
+    /// The switch that lets machines with no disk start from this box over
+    /// the network (#715), for an Owner: on the Cluster page, and on the
+    /// first page of a box that is by itself, which has no Cluster page.
+    pub(super) fn start_others(&self) -> String {
+        let Ok(Response::Netboot { on }) = self.ask(&Request::Netboot {}) else {
+            return String::new();
+        };
+        let hint = "A machine with no disk, set to start from the network, gets pipeOS from this box and runs it \
+                    in memory. It keeps nothing, and waits here to be accepted at every start. This box gives out no \
+                    network addresses: the router still does. While this box is switched off, those machines cannot \
+                    start.";
+        let rows = if on {
+            let sure = r#" data-sure="Stop starting machines from this box?" data-lost="The machines that run now go on. One that is switched on after this finds nothing to start from.""#;
+            let off = press(
+                "/cluster/start-others",
+                sure,
+                &hidden("on", "no"),
+                &button(Look::Soft, "Turn off"),
+            );
+            row(&icon("yes", "ok"), "Machines may start from this box", "", &off)
+        } else {
+            let on = press(
+                "/cluster/start-others",
+                "",
+                &hidden("on", "yes"),
+                &button(Look::Soft, "Let machines start from this box"),
+            );
+            row(&icon("no", ""), "It is off", "", &on)
+        };
+        group("Machines with no disk", &rows, hint)
+    }
+
+    pub(super) fn set_start_others(&self, who: &Account, asked: &Asked) -> Answer {
+        let on = asked.typed("on") == "yes";
+        match self.ask(&Request::SetNetboot { on }) {
+            Ok(_) if self.boxes.in_a_cluster() => Answer::go_to("/cluster"),
+            Ok(_) => Answer::go_to("/"),
+            Err(why) => self.cluster(who, &why),
+        }
     }
 
     /// The boxes that were taken out, with what each was given: names, and

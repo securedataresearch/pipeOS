@@ -1,5 +1,5 @@
 #!/bin/sh
-# inputs: @image scripts/try-in-vm scripts/make-broken-image scripts/next-version-list scripts/rows
+# inputs: @image scripts/try-in-vm scripts/office-network scripts/make-broken-image scripts/next-version-list scripts/rows
 # (Not crates/: starting machines is the slowest thing here, so a change to
 # the programs alone starts none until it is merged, when every check runs.
 # A change to how pipeosd updates, goes back or meets its slots is tried
@@ -985,7 +985,74 @@ rm -rf "$t/served"
 row "a machine with no disk asks the network for an address, fetches the system, checks it against the release keys and runs it from memory; with one byte of it changed it does not start it, and says why" "$r"
 }
 
-groups="first network clock watchdog update rejected frozen volume working kinds no_disk"
+g_serving() { # two starts of a box, two of a machine with no disk
+# a box starts machines that have no disk (#715). Two machines on an office's
+# network (scripts/office-network): a box on its stick, and a machine with
+# no disk, whose firmware asks the network where to start from. First with
+# the box as it is set up, its switch off; then the box again, an Owner
+# having pressed "Let machines start from this box". The network writes down
+# everything said about addresses, by the router and by anyone else.
+mkdir "$t/signed"
+cp "$img" "$t/signed/pipeos.squashfs"
+ln -s "$trial/tool-packages" "$t/signed/tool-packages"
+PIPEOS_RELEASE_KEY_ED25519=$(cat "$here/image/trial-keys/ed25519.seed") \
+    PIPEOS_RELEASE_KEY_ML_DSA_87=$(cat "$here/image/trial-keys/ml-dsa-87.seed") \
+    "$trial/pipeos-sign" sign image "$t/signed/pipeos.squashfs" || true
+stick "$t/signed/pipeos.squashfs" "$t/box" >/dev/null || true
+: > "$t/net.out"
+"$here/scripts/office-network" "$t/cable" "$t/heard" >> "$t/net.out" 2>&1 &
+net=$!
+i=0; until grep -q ready "$t/net.out" || [ "$i" -ge 100 ]; do i=$((i + 1)); sleep 0.1; done
+# (the machines that go on beside this are started without vm(), so that
+# they are what is stopped)
+# box_until LOG REGEX: the box, started beside this, has said so
+box_until() { i=0; until grep -aEq -e "$2" "$1" 2>/dev/null || [ "$i" -ge "$VM_DEADLINE" ]; do i=$((i + 1)); sleep 1; done; grep -aEq -e "$2" "$1"; }
+# shellcheck disable=SC2016  # the commands are for the shell in the machine
+"$here/scripts/try-in-vm" --deadline 600 --cable "$t/cable" --on "$t/box" --run "$says"'until_page "Name this box"; ask /setup/name -d name=desk >/dev/null
+ask /setup/you -d "name=Sam&password=four ordinary words" >/dev/null
+sync; echo "switch: $(ask / | grep -c "Let machines start from this box")"; sleep 600' "$img" "$t/s-off.log" >/dev/null 2>&1 &
+box=$!
+r=no
+none=52:54:00:12:34:57
+# switched off: the machine has asked twice, the router has offered it an
+# address twice, and nobody else has said anything. (Its firmware gives up
+# after a minute, which is not waited for.)
+"$here/scripts/try-in-vm" --deadline 600 --no-disk "$t/cable" --tools "$top/tools" --until 'pipeos-grub:' "$t/s-none.log" >/dev/null 2>&1 &
+asking=$!
+asked_twice() { [ "$(grep -c "^router offered $none " "$t/heard")" -ge 2 ]; }
+if box_until "$t/s-off.log" '^switch: 1'; then
+    i=0; until asked_twice || [ "$i" -ge "$VM_DEADLINE" ]; do i=$((i + 1)); sleep 1; done
+    if asked_twice && ! grep -q ' answered: ' "$t/heard" && ! grep -aq 'pipeos-grub:' "$t/s-none.log"; then r=ok; fi
+fi
+[ "$r" = ok ] || show "$t/s-off.log" "$t/s-none.log"
+kill "$box" "$asking" 2>/dev/null || true; wait "$box" "$asking" 2>/dev/null || true
+cp "$t/heard" "$t/heard.off"
+# shellcheck disable=SC2016
+"$here/scripts/try-in-vm" --deadline 600 --cable "$t/cable" --on "$t/box" --run "$says"'until_page "Sign in"; ask /sign-in -d "name=Sam&password=four ordinary words" >/dev/null
+ask /cluster/start-others -d on=yes -o /dev/null -w "pressed: %{http_code}\n"; sleep 600' "$img" "$t/s-on.log" >/dev/null 2>&1 &
+box=$!
+if [ "$r" = ok ] && box_until "$t/s-on.log" '^pipeos-netboot: serving machines with no disk on eth0, as 10\.9\.0\.86/24' \
+    && vm --no-disk "$t/cable" --tools "$top/tools" --until 'OpenRC .* is starting up|PXE-E16|^pipeos-startup: cannot start' "$t/s-started.log" >/dev/null \
+    && grep -aq 'pipeos-grub: no disk, from the box at 10\.9\.0\.86' "$t/s-started.log" \
+    && grep -aq '^pipeos-startup: no disk: fetched from http://10\.9\.0\.86/start, checked against the release keys, version 2027.03' "$t/s-started.log" \
+    && sed -n '/^pipeos-startup: no disk: /,$p' "$t/s-started.log" | grep -aEq 'OpenRC .* is starting up'; then r=ok
+else r=no; show "$t/s-on.log" "$t/s-started.log"; fi
+kill "$box" "$net" 2>/dev/null || true; wait "$box" 2>/dev/null || true
+row "with \"Let machines start from this box\" on, a machine with no disk that asks the network is started by the box; with it off it hears nothing from the box" "$r"
+# the box said where the first program is and gave no address; the router
+# answered the machine with no disk the same with the switch off and on
+if ! grep -q ' answered: ' "$t/heard.off" && grep -q '^52:54:00:12:34:56 answered: address 0\.0\.0\.0, ' "$t/heard" \
+    && ! grep ' answered: ' "$t/heard" | grep -qv 'address 0\.0\.0\.0, ' \
+    && grep -q "^router offered $none 10\.9\.0\.87\$" "$t/heard.off" \
+    && [ "$(grep "^router offered $none " "$t/heard" | sort -u | wc -l)" = 1 ] \
+    && [ "$(grep -c "^router offered $none " "$t/heard")" -gt "$(grep -c "^router offered $none " "$t/heard.off")" ] \
+    && grep -q "^router gave $none 10\.9\.0\.87\$" "$t/heard"; then r=ok
+else r=no; sort "$t/heard" | uniq -c; fi
+row "the box gives out no addresses, and the router's own answers are the same with the box serving and without" "$r"
+rm -rf "$t/signed"
+}
+
+groups="first network clock watchdog update rejected frozen volume working kinds no_disk serving"
 group() { # group NAME: its rows, in a directory of its own; in a shell of its own
     g=$1 t=$top/$1
     trap 'touch "$top/$g.ended"' EXIT

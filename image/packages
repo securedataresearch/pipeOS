@@ -73,3 +73,8 @@ zstd
 # the toolbox: version control
 git
 github-cli
+
+# tells a machine with no disk where its first program is, and hands it
+# that program; it gives out no addresses, and runs only while an Owner has
+# "Let machines start from this box" on (docs/boot-and-update.md section 15)
+dnsmasq

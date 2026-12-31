@@ -15,6 +15,7 @@ mod html;
 mod http;
 mod jobs;
 mod leaving;
+mod netboot;
 mod notices;
 mod pages;
 mod pressed;
@@ -367,13 +368,21 @@ impl Web {
         }
     }
 
-    /// Port 80: where the pages are. The address a person typed is kept, if
-    /// it is one of this box's.
+    /// Port 80: where the pages are, and the system for a machine with no
+    /// disk (`netboot.rs`). The address a person typed is kept, if it is one
+    /// of this box's.
     fn send_to_secure(&self, stream: TcpStream, port: u16) {
         let mut stream = Timed::new(stream, Instant::now() + TO_ASK);
         let Ok(asked) = Asked::read(&mut stream) else {
             return;
         };
+        // a machine with no disk fetches the system from here, if an Owner
+        // has let machines start from this box
+        if asked.method == "GET" && netboot::is_asked(&asked.path) {
+            stream.set_until(Instant::now() + netboot::TO_FETCH);
+            let _ = netboot::hand_out(Path::new(netboot::FILES), &asked.path, &mut stream);
+            return;
+        }
         let host = asked.header("host").and_then(|host| self.ours(host));
         let host = host.unwrap_or_else(|| SHARED.into());
         let port = if port == 443 { String::new() } else { format!(":{port}") };
