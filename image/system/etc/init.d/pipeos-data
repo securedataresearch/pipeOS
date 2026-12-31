@@ -41,9 +41,9 @@ grow_partition() {
 	# table at the next start
 	new=$(sfdisk -d "/dev/$whole" 2>/dev/null | sed -n 's/^.*4 : start= *[0-9]*, size= *\([0-9]*\),.*$/\1/p')
 	if [ -n "$new" ] && resizepart "/dev/$whole" 4 "$new" >/dev/null 2>&1; then
-		say "partition 4 now takes the rest of the stick"
+		say "partition 4 now takes the rest of the box's disk"
 	else
-		say "partition 4 takes the rest of the stick from the next start"
+		say "partition 4 takes the rest of the box's disk from the next start"
 	fi
 }
 
