@@ -1,7 +1,13 @@
-# The drivers the start-up image carries and loads, in this order, before it
-# looks for the disk. One name per line, as modules.dep spells it; what each
-# needs is added by the build. Everything else is loaded later, from the
-# system image.
+# The drivers the start-up image carries. One name per line, as modules.dep
+# spells it; what each needs is added by the build. Everything else is loaded
+# later, from the system image.
+#
+# A name alone is loaded on every box, in this order, before the disk is
+# looked for. A name with a second word is the driver of a kind of disk, or
+# of several (usb,virtio), and is loaded only when the box's own disk is of
+# that kind: the boot loader says which, as pipeos.kind= (image/startup/init,
+# #712). A box that started from a stick therefore has no driver for the
+# drive inside its machine, and cannot see it.
 
 # the watchdog, first: whatever freezes after it is restarted (#529).
 # Intel's, which the M920q's chipset has, is reached through i2c-i801; or
@@ -12,17 +18,21 @@ wdat_wdt
 i6300esb
 
 # a USB stick: the host controller, the stick, and the disk it presents
-xhci-pci
-usb-storage
-uas
-sd_mod
+xhci-pci usb
+usb-storage usb
+uas usb
+sd_mod usb,virtio
 
 # the slot is a squashfs image; the running system is that with a memory
 # layer over it
 squashfs
 overlay
 
-# a disk in a virtual machine, for the trials in scripts/check-start
-virtio_pci
-virtio_blk
-virtio_scsi
+# a virtual machine's disk
+virtio_pci virtio
+virtio_blk virtio
+virtio_scsi virtio
+
+# an NVMe drive: the one inside a machine, when pipeOS was installed onto
+# it, and what many clouds give a machine for a disk
+nvme nvme

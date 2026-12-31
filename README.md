@@ -1,6 +1,7 @@
 # pipeOS W27
 
-pipeOS is a small office server that runs from a USB stick. The site,
+pipeOS is a small office server that runs from a USB stick, or from any
+other disk of its own. The site,
 <https://pipe.online/pipeos>, says what it does and how to get it.
 
 This branch (`next`) is where the next version of pipeOS is built. It is named

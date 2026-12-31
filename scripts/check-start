@@ -493,7 +493,8 @@ su -s /bin/sh pipeos -c "pipeos health && pipeos update /run/new.img"'"${u_first
 # the same from the web (#376): the box is given a version list that names
 # the image, and fetches the image itself from where releases are, here a
 # directory of its own; the stick's data volume has room for it
-upgrade() { # upgrade STICK FILE LOG: as update, with nobody naming a file
+u_disk=''
+upgrade() { # upgrade STICK FILE LOG: as update, with nobody naming a file; u_disk is the stick's kind, when it is no stick (--nvme)
     u_stick=$1 u_file=$2 u_log=$3
     cp "$u_file" "$t/signed"
     mkdir -p "$t/list"
@@ -503,7 +504,7 @@ upgrade() { # upgrade STICK FILE LOG: as update, with nobody naming a file
         - "$trial/pipeos-sign" "$t/signed" "$here" "$t/list" >/dev/null || return 1
     u_size=$(stat -c %s "$t/signed")
     cat "$t/signed.sig" >> "$t/signed"
-    vm --on "$u_stick" --decoy "$t/signed" ${u_first:+--until-restart} --run "$u_first"'for d in /dev/sd?; do [ "$(head -c 4 "$d")" = hsqs ] && from=$d; done
+    vm --on "$u_stick" --decoy "$t/signed" ${u_first:+--until-restart} ${u_disk:+"$u_disk"} --run "$u_first"'for d in /dev/sd?; do [ "$(head -c 4 "$d")" = hsqs ] && from=$d; done
 there=/run/releases/v2027.04/pipeos-2027.04.squashfs
 mkdir -p /run/releases/v2027.04
 head -c '"$u_size"' "$from" > $there
@@ -815,6 +816,58 @@ grep -a '^ssh: ' "$t/grow.log" | tr -d '\r' | grep -q '^ssh: on, for the key ssh
     && grep -a '^answers: ' "$t/grow.log" | grep -q 'started' && s=ok || { s=no; grep -a '^ssh: \|^answers: \|pipeos-ssh-key' "$t/grow.log"; }
 row "a stick larger than the file it was written from: at its next start the data volume takes the rest of the stick, and keeps what was on it" "$r"
 row "a stick with one public key in a file on its first partition starts with ssh on for that key" "$s"
+
+# a box whose own disk is no stick (#712): an NVMe drive, as inside a
+# machine, and a virtual machine's disk. The disk is made as a stick is,
+# with its kind in GRUB's menu, and is started through the firmware and
+# GRUB. One disk is updated as a box updates itself, with people, a job and
+# a file on it; a second is given the version that cannot start. (Five
+# starts for each kind: about 2 minutes for both.)
+# the USB stick the update is handed over on is there some seconds after
+# the start on these boxes: its drivers are loaded by the system, not before
+# shellcheck disable=SC2016
+appears='i=0; until [ -b /dev/sda ] || [ "$i" -ge 30 ]; do i=$((i + 1)); sleep 1; done
+'
+for kind in nvme virtio; do
+    if [ "$kind" = nvme ]; then name="an NVMe drive" other=virtio_blk; else name="a virtual machine's disk" other=nvme; fi
+    rm -rf "$t/stick.firmware" "$t/list"
+    u_first=$fills u_disk=--$kind
+    # shellcheck disable=SC2016
+    if id=$(stick --kind "$kind" --data 512 "$img" "$t/stick") && upgrade "$t/stick" "$next" "$t/k-write.log" \
+        && boot "$t/stick" "$t/k-try.log" "--$kind" --until 'pipeosd: update: version 2027.04 passed its health check; slot b is now' \
+        && by_grub "$t/k-try.log" "$id" b 2027.04 && grep -aq "Command line: .* pipeos\.kind=$kind " "$t/k-try.log" \
+        && ! grep -aq '^pipeos-startup: the disk is of the kind' "$t/k-try.log" \
+        && vm --on "$t/stick" --slot b "--$kind" --run "$says"'holds
+            echo "other kind: $(lsmod | grep -c "^'"$other"' ")"; su -s /bin/sh pipeos -c "pipeos hardware" | grep "^data"' "$next" "$t/k-after.log" >/dev/null \
+        && held "$t/k-after.log" && grep -aq '^other kind: 0' "$t/k-after.log" && grep -aq '^data  *encrypted' "$t/k-after.log" \
+        && rm -f "$t/stick.firmware" && u_first=$appears \
+        && id=$(stick --kind "$kind" "$img" "$t/stick") && update "$t/stick" "$t/broken.squashfs" "$t/k-broken.log" "--$kind" \
+        && boot "$t/stick" "$t/k-back.log" "--$kind" --until 'pipeosd: slots: running slot a; DidNotLast' \
+        && by_grub "$t/k-back.log" "$id" b 2027.04 && grep -aq 'Kernel panic' "$t/k-back.log"; then r=ok
+    else r=no; show "$t/k-write.log" "$t/k-try.log" "$t/k-after.log" "$t/k-broken.log" "$t/k-back.log"; fi
+    rm -f "$t"/k-*.log
+    row "a box on $name starts with that kind's driver and not the other's, is set up, has an encrypted data volume, updates itself keeping what it had, and is back by itself from a version that cannot start" "$r"
+done
+u_first='' u_disk=''
+
+# the drive inside an office's machine, beside the stick the box started
+# from: the box has no driver for it, so it is not there to be read
+truncate -s 64M "$t/inside"
+echo "the office's own" | dd of="$t/inside" conv=notrunc status=none
+before=$(sha256sum "$t/inside" | cut -d' ' -f1)
+# shellcheck disable=SC2016
+if vm --inside "$t/inside" --run 'echo "nvme: $(lsmod | grep -c "^nvme") $(ls /sys/class/block | grep -c "^nvme")"
+        su -s /bin/sh pipeos -c "pipeos health"' "$img" "$t/inside.log" >/dev/null \
+    && grep -aq '^nvme: 0 0' "$t/inside.log" && grep -aq '^pass' "$t/inside.log" \
+    && [ "$(sha256sum "$t/inside" | cut -d' ' -f1)" = "$before" ]; then r=ok; else r=no; show "$t/inside.log"; fi
+rm -f "$t/inside"
+row "a box started from a stick in a machine with an NVMe drive inside has no driver for that drive, does not see it, and leaves it unchanged byte for byte" "$r"
+
+# a disk copied by hand onto another kind: its menu names the wrong one
+if id=$(vm --nvme --append "pipeos.kind=usb pipeos.wait=5" --run 'su -s /bin/sh pipeos -c "pipeos health"' "$img" "$t/wrong.log") \
+    && started "$t/wrong.log" "$id" a && grep -aq '^pass' "$t/wrong.log" \
+    && grep -aq '^pipeos-startup: the disk is of the kind nvme, and its menu says usb' "$t/wrong.log"; then r=ok; else r=no; show "$t/wrong.log"; fi
+row "a disk whose menu names another kind than it is still starts, and the start-up says which kind it is" "$r"
 
 rm -f "$t/stick.firmware"
 stick "$img" "$t/stick" >/dev/null

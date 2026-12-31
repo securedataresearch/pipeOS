@@ -8,6 +8,10 @@
 #   pipeos.disk=ID   the unique ID of partition 1 of the disk started from
 #                    (its GPT PARTUUID)
 #   pipeos.slot=a|b  the slot to start: partition 2 or 3 of that same disk
+#   pipeos.kind=usb|nvme|virtio
+#                    the kind of disk that is (default usb). Only that kind's
+#                    drivers are loaded (/modules): a box on a stick has no
+#                    driver for the drive inside its machine (#712)
 #   pipeos.wait=N    seconds to wait for the disk to appear (default 30)
 #   pipeos.watchdog=N
 #                    seconds without a sign of life before the machine
@@ -41,12 +45,18 @@ mount -t sysfs sysfs /sys || fail "/sys could not be mounted"
 mount -t devtmpfs devtmpfs /dev || fail "/dev could not be mounted"
 exec < /dev/console > /dev/console 2>&1
 
-while read -r module _; do
-    case $module in ''|'#'*) continue ;; esac
-    modprobe "$module" || fail "the driver $module did not load"
-done < /modules
+# load KIND: the drivers of that kind of disk; of none, the ones every box
+# needs (/modules: a name, and the kinds it is for)
+load() {
+    while read -r module kinds; do
+        case $module in ''|'#'*) continue ;; esac
+        case ",$kinds," in *",$1,"*) ;; *) continue ;; esac
+        modprobe "$module" || fail "the driver $module did not load"
+    done < /modules
+}
+load ''
 
-disk='' slot='' wait=30
+disk='' slot='' kind=usb wait=30
 # from here to pipeosd answering, on the slowest stick, takes well under this
 watchdog=180
 # shellcheck disable=SC2013  # the command line is words
@@ -54,6 +64,7 @@ for word in $(cat /proc/cmdline); do
     case $word in
         pipeos.disk=*) disk=$(echo "${word#*=}" | tr 'A-F' 'a-f') ;;
         pipeos.slot=*) slot=${word#*=} ;;
+        pipeos.kind=*) kind=${word#*=} ;;
         pipeos.wait=*) wait=${word#*=} ;;
         pipeos.watchdog=*) watchdog=${word#*=} ;;
     esac
@@ -96,12 +107,33 @@ our_disk() {
     done
     return 1
 }
-waited=0
-until found=$(our_disk); do
-    [ "$waited" -lt "$wait" ] || fail "no disk with the ID $disk appeared in $wait seconds"
-    sleep 1
-    waited=$((waited + 1))
+# among KIND SECONDS: its drivers are loaded, and the disk is there in time
+among() {
+    load "$1"
+    until found=$(our_disk); do
+        [ "$waited" -lt "$2" ] || return 1
+        sleep 1
+        waited=$((waited + 1))
+    done
+}
+# First the kind the boot loader named, and no other: that is every start
+# but one. A disk that was copied onto another kind by hand is still this
+# box's, so the others are tried after, and it is said. A stick takes
+# seconds to appear and the others do not: those get ten at most.
+case $kind in usb|nvme|virtio) ;; *) fail "the command line names a kind of disk this version does not know (pipeos.kind=$kind)" ;; esac
+short=$wait
+[ "$short" -le 10 ] || short=10
+named=$kind found='' waited=0 total=0
+for kind in "$named" usb virtio nvme; do
+    [ "$kind" != "$named" ] || [ "$total" = 0 ] || continue
+    [ "$total" = 0 ] || say "looking among the $kind disks: the menu says $named, and no disk with the ID $disk is one"
+    if [ "$kind" = usb ]; then limit=$wait; else limit=$short; fi
+    waited=0
+    if among "$kind" "$limit"; then break; fi
+    total=$((total + waited + 1))
 done
+[ -n "$found" ] || fail "no disk with the ID $disk appeared, on USB, in a virtual machine or as an NVMe drive"
+[ "$kind" = "$named" ] || say "the disk is of the kind $kind, and its menu says $named"
 
 device=''
 for entry in "$found"/*; do

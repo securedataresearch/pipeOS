@@ -40,6 +40,14 @@
 #                       written to.
 #   --slot a|b          the slot IMAGE is written to and started from (a)
 #   --disk-id ID        tell the start-up image this ID, not the disk's own
+#   --nvme              the box's disk is an NVMe drive inside the machine
+#                       and not a stick on USB (#712). Without --stick the
+#                       start-up image is told so, as GRUB would tell it;
+#                       of a stick it is told nothing, as by a menu
+#                       written before there were kinds
+#   --virtio            the same, for a virtual machine's own kind of disk
+#   --inside FILE       attach FILE as an NVMe drive inside the machine,
+#                       beside the box's own disk: the drive an office PC has
 #   --decoy FILE        attach FILE as another USB stick, ahead of the box's
 #   --append WORDS      more words for the kernel command line
 #   --until REGEX       the line to wait for (default: the system's own
@@ -75,6 +83,9 @@
 #                       the real internet through this machine: for a
 #                       trial by hand of what a box fetches, never for a
 #                       check
+#   --forward PORT      the same card on a network that leads nowhere, but for
+#                       one way in: PORT on this machine's 127.0.0.1 is the
+#                       box's 443, as a tunnel into a private network is
 #   --cable-at REGEX    with --net: its cable is out, and is plugged in
 #                       when a line matching this is in LOG
 #   --net-out FILE      the same card on a network as an office has: its
@@ -101,7 +112,7 @@
 # and with this machine's otherwise.
 set -eu
 PATH=$PATH:/usr/sbin:/sbin
-slot=a id='' decoy='' stick='' on='' tools='' run='' append='' until='' restart=no rate='' deadline=300 memory=2048 net=none cable='' heard='' answers='' clock=utc watchdog=no chip=''
+slot=a id='' decoy='' stick='' on='' tools='' run='' append='' until='' restart=no rate='' deadline=300 memory=2048 net=none cable='' heard='' answers='' clock=utc watchdog=no chip='' kind=usb inside=''
 image='' log=''
 while [ $# -gt 0 ]; do
     case "$1" in
@@ -128,6 +139,10 @@ while [ $# -gt 0 ]; do
 "; shift 3 ;;
         --cable-at) cable=$2; shift 2 ;;
         --net-out) net=user,model=e1000e,id=port heard=$2; shift 2 ;;
+        --nvme) kind=nvme; shift ;;
+        --virtio) kind=virtio; shift ;;
+        --inside) inside=$2; shift 2 ;;
+        --forward) net=user,restrict=on,hostfwd=tcp:127.0.0.1:$2-:443,model=e1000e,id=port; shift 2 ;;
         --net-real) net=user,model=e1000e,id=port; shift ;;
         -*) echo "try-in-vm: unknown option $1" >&2; exit 2 ;;
         *) if [ -z "$image" ]; then image=$1; elif [ -z "$log" ]; then log=$1
@@ -282,8 +297,9 @@ if [ -n "$stick" ]; then
         -drive "if=pflash,format=raw,file=$stick.firmware"
     own=$stick
 else
+    if [ "$kind" = usb ]; then word=''; else word=pipeos.kind=$kind; fi
     set -- "$@" -no-reboot -kernel "$t/x/boot/vmlinuz-lts" -initrd "$t/x/boot/initramfs-pipeos" \
-        -append "console=ttyS0 pipeos.disk=$id pipeos.slot=$slot $append"
+        -append "console=ttyS0 pipeos.disk=$id pipeos.slot=$slot $word $append"
     own=${on:-$t/stick}
 fi
 if [ -n "$decoy" ]; then
@@ -291,7 +307,13 @@ if [ -n "$decoy" ]; then
 fi
 # the firmware is told which stick to start; a kernel QEMU loads itself needs no telling
 if [ -n "$stick" ]; then first=,bootindex=0; else first=''; fi
-set -- "$@" -drive "if=none,id=stick,format=raw,file=$own${rate:+,throttling.bps-write=$((rate * 1048576))}" -device "usb-storage,bus=usb.0,drive=stick$first"
+case $kind in
+    nvme) disk=nvme,serial=stick ;;
+    virtio) disk=virtio-blk-pci ;;
+    *) disk=usb-storage,bus=usb.0 ;;
+esac
+[ -z "$inside" ] || set -- "$@" -drive "if=none,id=inside,format=raw,file=$inside" -device nvme,serial=inside,drive=inside
+set -- "$@" -drive "if=none,id=stick,format=raw,file=$own${rate:+,throttling.bps-write=$((rate * 1048576))}" -device "$disk,drive=stick$first"
 : > "$log"
 mkfifo "$t/monitor" "$t/typed"
 exec 3<> "$t/monitor" 4<> "$t/typed"
