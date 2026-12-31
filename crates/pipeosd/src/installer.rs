@@ -101,9 +101,12 @@ pub fn offered(own: &Stick, mounts: &Path, installer: bool) -> Result<Vec<door::
         if !offer || disk == own_disk || in_use || size < SMALLEST || read("ro") == "1" {
             continue;
         }
-        let empty = !fs::read_dir(&disk).is_ok_and(|mut inside| {
+        let partitioned = fs::read_dir(&disk).is_ok_and(|mut inside| {
             inside.any(|inside| inside.is_ok_and(|inside| inside.path().join("partition").exists()))
         });
+        // a filesystem or an encrypted volume can be on a disk that has no
+        // partitions, so its start is looked at too
+        let empty = !partitioned && blank_at_the_start(Path::new(&device));
         let mut what = format!("{} {}", read("device/vendor"), read("device/model"))
             .trim()
             .to_owned();
@@ -120,7 +123,35 @@ pub fn offered(own: &Stick, mounts: &Path, installer: bool) -> Result<Vec<door::
         });
     }
     found.sort_by(|a, b| (a.internal, &a.id).cmp(&(b.internal, &b.id)));
+    tell_apart(&mut found);
     Ok(found)
+}
+
+/// Whether the first MB of a disk, where a filesystem or an encrypted volume
+/// says what it is, is all zeros. One that cannot be read is not.
+fn blank_at_the_start(device: &Path) -> bool {
+    let mut start = vec![0; MB as usize];
+    File::open(device)
+        .and_then(|mut disk| disk.read_exact(&mut start))
+        .is_ok_and(|()| start.iter().all(|byte| *byte == 0))
+}
+
+/// Internal drives of one name and size get what the kernel calls each added
+/// to the name, so that the name typed says which one is meant.
+fn tell_apart(found: &mut [door::BlankStick]) {
+    let alike: Vec<bool> = found
+        .iter()
+        .map(|one| {
+            let same = |other: &&door::BlankStick| other.internal && other.what == one.what && other.size == one.size;
+            one.internal && found.iter().filter(same).count() > 1
+        })
+        .collect();
+    for (one, alike) in found.iter_mut().zip(alike) {
+        if alike {
+            let name = one.id.rsplit_once('-').map_or(one.id.as_str(), |(name, _)| name);
+            one.what = format!("{} ({name})", one.what);
+        }
+    }
 }
 
 impl Installer<'_> {
@@ -388,6 +419,39 @@ mod tests {
         assert!(listed.iter().all(|(_, _, internal)| !internal), "{listed:?}");
         assert!(is_installer("quiet softlevel=installer"));
         assert!(!is_installer("softlevel=installers"));
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn a_drive_with_data_and_no_partitions_is_not_empty() {
+        let (root, own) = made_up("empty");
+        let mounts = root.join("mounts");
+        let drive = own.dev_root.join("nvme0n1");
+        let empty = || offered(&own, &mounts, true).unwrap()[1].empty;
+        // one that cannot be read is not said to be empty
+        assert!(!empty());
+        let mut start = vec![0; MB as usize];
+        fs::write(&drive, &start).unwrap();
+        assert!(empty());
+        // where ext4 says what it is
+        start[1080] = 0x53;
+        fs::write(&drive, &start).unwrap();
+        assert!(!empty());
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn internal_drives_of_one_name_and_size_are_told_apart() {
+        let (root, own) = made_up("alike");
+        let twin = own.sys_root.join("devices/pci0/nvme/nvme1/nvme1n1");
+        fs::create_dir_all(twin.join("device")).unwrap();
+        fs::write(twin.join("device/model"), "Maker Fast 1TB").unwrap();
+        fs::write(twin.join("size"), (SMALLEST / 512).to_string()).unwrap();
+        fs::write(twin.join("diskseq"), "8\n").unwrap();
+        std::os::unix::fs::symlink(&twin, own.sys_root.join("block/nvme1n1")).unwrap();
+        let listed = offered(&own, &root.join("mounts"), true).unwrap();
+        let names: Vec<_> = listed.iter().map(|disk| disk.what.as_str()).collect();
+        assert_eq!(names, ["Blank", "Maker Fast 1TB (nvme0n1)", "Maker Fast 1TB (nvme1n1)"]);
         fs::remove_dir_all(&root).unwrap();
     }
 

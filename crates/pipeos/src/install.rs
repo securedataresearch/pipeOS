@@ -15,7 +15,7 @@ pub fn ask(socket: &Path) -> ExitCode {
     println!("pipeOS can be put on a second USB stick, or on a drive inside this machine,");
     println!("of 8 GB or more. What you choose is erased, and nothing before you have said so.");
     loop {
-        let Some(answer) = typed("\nPress Enter when the stick is in: ") else {
+        let Some(answer) = typed("\nPress Enter when the stick is in (the drive inside needs none): ") else {
             return ExitCode::SUCCESS;
         };
         drop(answer);
@@ -46,7 +46,7 @@ pub fn ask(socket: &Path) -> ExitCode {
             continue;
         };
         let name = if stick.internal {
-            println!("\nThis is the drive inside this machine: {}", describe(stick));
+            println!("\nYou are about to erase {}", describe(stick));
             println!("Everything on it will be lost: any other system on it, and all its files.");
             println!("To erase it, type its name as shown here: {}", stick.what);
             match typed("Name: ") {
