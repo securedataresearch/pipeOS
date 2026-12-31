@@ -58,7 +58,7 @@ impl Web {
 
     /// The first page's lines about it: what needs somebody, and what is well.
     pub(super) fn volume_rows(&self, who: &Account) -> (String, String) {
-        let well = |text: &str| row(&icon("yes", "ok"), "Files on the stick", text, "");
+        let well = |text: &str| row(&icon("yes", "ok"), "Files on the box's disk", text, "");
         match self.volume() {
             Ok((Some(VolumeState::Encrypted), code)) => {
                 let needs = if code || !is_owner(who) {
@@ -81,8 +81,8 @@ impl Web {
                 String::new(),
                 warning_row(
                     &icon("key", ""),
-                    "Files on the stick",
-                    "Not encrypted: whoever takes the stick can read them. A box started from a new stick encrypts them",
+                    "Files on the box's disk",
+                    "Not encrypted: whoever takes the disk can read them. A box started from a new stick encrypts them",
                     "",
                     Warning::NotEncrypted,
                 ),
@@ -96,7 +96,7 @@ fn locked(why: &str) -> Answer {
     let body = hero(
         &icon("key", "big"),
         "This box is locked",
-        "Its stick is from another machine, or this machine's security chip was cleared. Its files are there, and encrypted.",
+        "Its disk is from another machine, or this machine's security chip was cleared. Its files are there, and encrypted.",
     ) + &form(
         "/volume/open",
         &(problem(why, Warning::Locked)

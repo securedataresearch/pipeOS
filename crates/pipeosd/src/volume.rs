@@ -197,7 +197,7 @@ impl Volume {
         name_part(disk, MADE)?;
         // or whatever is kept there from now on would be formatted next time
         if part_name(disk)? != MADE {
-            return Err("the stick did not take the name of its data partition".into());
+            return Err("the box's disk did not take the name of its data partition".into());
         }
         eprintln!("pipeosd: the data volume is new, and encrypted");
         Ok(at)
@@ -364,7 +364,7 @@ impl Volume {
     pub fn take_over(&self, code: &str) -> Result<(), String> {
         let _one = ONE_AT_A_TIME.lock().unwrap_or_else(PoisonError::into_inner);
         self.opens(code.as_bytes())
-            .map_err(|_| "that is not the recovery code of the box this stick is from")?;
+            .map_err(|_| "that is not the recovery code of the box this disk is from")?;
         let question = Question::new()?;
         let secret = self
             .chip

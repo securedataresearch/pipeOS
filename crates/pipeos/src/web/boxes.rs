@@ -40,7 +40,7 @@ impl Web {
             let hint = if members.iter().all(|one| one.up) {
                 "Each keeps its own people, jobs and files."
             } else {
-                "If a box that does not answer has its stick in another machine now, that machine is locked until it is \
+                "If a box that does not answer has its disk in another machine now, that machine is locked until it is \
                  given the box’s recovery code. Plug a screen into it: it says where to type the code."
             };
             now += &group("Boxes", &rows, hint);

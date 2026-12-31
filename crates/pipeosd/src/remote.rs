@@ -85,7 +85,7 @@ pub const ON_THE_STICK: &str = "pipeos-ssh-key.pub";
 pub fn take_from_stick(state_dir: &Path, on_stick: &str) {
     let key = match one_key(on_stick) {
         Ok(key) => key,
-        Err(why) => return eprintln!("pipeosd: {ON_THE_STICK} on the stick was not taken: {why}"),
+        Err(why) => return eprintln!("pipeosd: {ON_THE_STICK} on the box's disk was not taken: {why}"),
     };
     let taken = file(state_dir).with_file_name("from-the-stick");
     if fs::read_to_string(&taken).is_ok_and(|before| before.trim() == key) {
@@ -93,8 +93,10 @@ pub fn take_from_stick(state_dir: &Path, on_stick: &str) {
     }
     let kept = keep(state_dir, &key).and_then(|()| fs::write(&taken, format!("{key}\n")).map_err(|e| e.to_string()));
     match kept {
-        Ok(()) => eprintln!("pipeosd: managing this box over ssh is on, for the key in {ON_THE_STICK} on the stick"),
-        Err(why) => eprintln!("pipeosd: {ON_THE_STICK} on the stick was not taken: {why}"),
+        Ok(()) => {
+            eprintln!("pipeosd: managing this box over ssh is on, for the key in {ON_THE_STICK} on the box's disk")
+        }
+        Err(why) => eprintln!("pipeosd: {ON_THE_STICK} on the box's disk was not taken: {why}"),
     }
 }
 

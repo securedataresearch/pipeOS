@@ -101,7 +101,7 @@ impl Working {
         File::create(self.memory.join(FILLED)).map_err(|e| format!("the memory cannot be used: {e}"))?;
         self.remember(&read);
         *known = Some(read);
-        report("not read from the stick, and left there as they are", failed)
+        report("not read from the box's disk, and left there as they are", failed)
     }
 
     /// Writes what has changed to the stick. One file that cannot be
@@ -113,10 +113,10 @@ impl Working {
             failed.push(why);
         }
         let Some(known) = guard.as_mut() else {
-            return report("the working set was not written to the stick", failed);
+            return report("the working set was not written to the box's disk", failed);
         };
         if !self.memory.join(FILLED).exists() {
-            return Err("the working set's memory was emptied: nothing on the stick was changed".into());
+            return Err("the working set's memory was emptied: nothing on the box's disk was changed".into());
         }
         let here = files(&self.memory)?;
         for name in &here {
@@ -142,7 +142,7 @@ impl Working {
             }
         }
         self.remember(known);
-        report("not written to the stick", failed)
+        report("not written to the box's disk", failed)
     }
 
     fn write_one(&self, name: &str, known: bool) -> io::Result<()> {
