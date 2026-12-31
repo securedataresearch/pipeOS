@@ -698,17 +698,25 @@ disk starts the others, so a cluster needs one stick and not four.
 
 ### What is decided (Sam, 2026-12-31)
 
-1. **A box with no disk comes up blank at every start.** It keeps no name,
-   no people, no jobs and no files of its own. What lasts is on the boxes
+1. **A box with no disk comes up blank at every start, and is a new box
+   each time.** It keeps no name, no people, no jobs and no files of its
+   own, and the cluster does not know it again. What lasts is on the boxes
    that have a disk, and every cluster has at least one.
-2. **Whatever starts from the cluster's box is in the cluster.** Nobody
-   approves it. The network the box serves on is the boundary: whoever can
-   plug a machine into it has a member.
-3. **A box hands out the image only while an Owner has that switched on.**
+2. **An Owner confirms each one.** A machine that started from the
+   cluster's box waits, and is in the cluster only after an Owner's yes for
+   that machine. This holds at every start: after a power cut or a new
+   version, each blank box waits for an Owner again. (This replaces "whatever
+   starts from the cluster's box is in the cluster", said the night before.)
+3. **The yes is asked after the machine has started and before it joins.**
+   The image is public, so handing it out gives nothing away.
+4. **A confirmed blank box is given everything a member is**: the member
+   list, jobs, a role, and the keys shared with every box. It holds them in
+   memory, and they are gone when it stops.
+5. **A box hands out the image only while an Owner has that switched on.**
    It is off until then.
-4. **What a blank box is given beyond its place** (jobs, a role, keys) is
-   decided later. The first version starts, joins, and is on the Cluster
-   page.
+6. **One box carries the rest.** While the box that serves is off, no blank
+   box can start. The Cluster page says so. A cluster in a cloud will have
+   the same shape: one box with a disk, the rest blank.
 
 ### How a machine gets it
 
@@ -762,23 +770,32 @@ image comes over the network.
 
 - No slots and no data volume. `/data` is in memory, and is gone when the
   machine stops. The health check does not count that against it.
-- No setup page and no accounts: it is a box that joined (`docs/cluster.md`
-  section 5), which has none.
-- An update is a restart: it fetches whatever the serving box then runs.
-  Going back is the same.
+- No setup page and no accounts, from its first moment. A new box with a
+  disk offers its setup page to whoever opens it first; a blank box never
+  does, or anybody on the network could make it theirs. It shows its six
+  digits and waits.
+- An update is a restart: it fetches whatever the serving box then runs,
+  and is confirmed again. Going back is the same.
 - It needs about 1 GB of memory more than a box with a disk: the image
   (about 240 MB), and room for what would have been written to the disk.
 
 ### Joining
 
-The menu the box sends a machine carries a word made for that one start,
-good once and for a few minutes. The started machine makes its keys, shows
-the word to the box that sent it, and is added to the member list by that
-box. No password crosses, and no Owner is asked (decision 2).
+Nothing new is built for it. A blank box comes in by the second way of
+`docs/cluster.md` section 5, as a new box that nobody has claimed does: its
+screen and the Cluster page of every member show the same six digits, and
+an Owner accepts it. No password crosses. One click is for one machine.
 
-The word crosses the network in the clear, as everything before it does.
-Somebody listening could use it first. That is inside decision 2: they are
-on the network.
+**Its record ends by itself.** Proposed, since each start is a new box: the
+record of a blank box in the member list carries a time at which it ends.
+The box that accepted it renews that time while it hears the blank box, and
+once the time is past every member drops the record. Without this the list,
+which holds 64 and clears none, is full after about twenty restarts of
+three boxes. A record that has ended cannot be brought back by an old copy
+of the list, because the time is in the record.
+
+A role an Owner gave a blank box is lost when it stops. The Owner gives it
+again to the box that takes its place.
 
 ### The switch
 
@@ -786,7 +803,8 @@ on the network.
 - One box of a cluster serves at a time. Switching it on on a second moves
   it.
 - It stays on across a restart of the serving box, so that after a power
-  cut the blank boxes come back by themselves once that box is up.
+  cut the blank boxes start again once that box is up. They then wait for
+  an Owner (decision 2).
 - While it is on, the firewall lets the office network reach what serves,
   and nothing more. While it is off, a machine that asks hears nothing from
   the box.
@@ -800,18 +818,21 @@ on the network.
   and starts; and stops, saying why, when one byte of the image is changed.
 - `scripts/check-cluster`: a virtual machine with no disk, set to start
   from the network, beside a virtual box and a stand-in for the office's
-  router. With the switch on it starts, joins and is on the Cluster page.
-  With the switch off it gets nothing. The router's own answers are
-  unchanged.
-- On the team's four boxes, by hand, once: one keeps its stick and the
-  other three start from it. Written in `docs/hardware-tries.md`.
+  router. With the switch on it starts, shows its digits and waits; once
+  accepted it is on the Cluster page; once stopped its record goes by
+  itself. With the switch off it gets nothing. The router's own answers
+  are unchanged.
+- On the team's four boxes, by hand, once: one keeps its stick, the other
+  three start from it and are accepted. Written in
+  `docs/hardware-tries.md`.
 
 ### The pieces, in order
 
 1. The start-up image's kind `net`: network drivers, the fetch, the check.
 2. The serving box: `dnsmasq`, GRUB for the network, the image handed out,
    the firewall, the switch.
-3. Joining with the word, and the blank box on the Cluster page.
+3. The blank box in the cluster: no setup page, accepted by its digits,
+   and a record that ends.
 4. What a blank box's own pages and health check say.
 
 ### Not in this
@@ -820,20 +841,13 @@ on the network.
   first program on a small disk of its own.
 - UEFI's start over HTTP, IPv6, and PCs other than the M920q.
 - Secure Boot.
-- What a blank box is given beyond its place (decision 4).
+- A second box that serves, and blank boxes that start each other
+  (decision 6).
+- Knowing a blank box again after a restart (decision 1).
 
 ### To decide
 
-1. **Whether a blank box is the same box after a restart.** Proposed: yes,
-   to the cluster. Its keys are worked out from its security chip, as the
-   key of a data volume is (`crates/pipeosd/src/chip.rs`), so nothing is
-   kept on the machine and it still has the same id each time. The cluster
-   then gives it back the name and the role it had. Without this each start
-   is a new box: a new record in the member list, which holds 64 and clears
-   none, and a team's role that is lost at every power cut. The cost: a
-   machine must have a security chip, and a virtual machine one of its own.
-2. **Whether the office's network lets the box answer.** Some switches drop
+1. **Whether the office's network lets the box answer.** Some switches drop
    such an answer when it does not come from the router's port (#431 left
    this open). To be tried on the lab's switch. If it is dropped, the page
    says so and the way in is a stick.
-
