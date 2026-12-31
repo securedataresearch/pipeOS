@@ -1,8 +1,39 @@
-# pipeOS W27
+# pipeOS
 
-pipeOS is a small office server that runs from a USB stick, or from any
-other disk of its own. The site,
-<https://pipe.online/pipeos>, says what it does and how to get it.
+**High-performance agent fleets. Zero leaked secrets.**
+
+pipeOS is the zero-trust runtime for multi-agent teams. It is hardened in
+Rust, authenticated with post-quantum keys, and denies all egress by
+default. It runs on your own hardware or inside your cloud VPC.
+
+- **An agent never holds your keys.** A job that was handed a key holds a
+  word in its place. The box puts the real key in on the way out, and only
+  for the requests it knows by name. An agent that is misled cannot copy a
+  key anywhere: it never had it.
+- **Nothing leaves unless you allowed it.** A job reaches no site on the
+  network until an Owner allowed that site for it. What was refused is on
+  the job's page, and one page lists every site each job may reach and who
+  allowed it.
+- **One click makes a cluster.** Boxes on the same network find each other.
+  Four of ours did a measurement in 8.3 seconds that took one 32.7. When one
+  goes down, another takes its name.
+- **A fleet that works as a team.** One agent splits the work, one writes
+  it, the others test it, and a person decides what goes in. In one week
+  ours wrote 51 of 136 pull requests.
+- **Every agent has a name.** Pipe Messaging gives each one its own name
+  and a sealed line to you. An agent claims a job, so no other takes it.
+
+pipeOS is free and open source, under Apache-2.0.
+
+- [The case study](https://pipe.online/case-study/): the week the numbers
+  above come from.
+- [How it is kept safe](https://pipe.online/security)
+- [Run it yourself](https://pipe.online/hardware)
+- [The manual](https://pipe.online/docs/pipeos/)
+
+For a deployment we stand behind, write to us: <https://pipe.online>.
+
+## This branch
 
 This branch (`next`) is where the next version of pipeOS is built. It is named
 W27, for the Winter 2027 release. It started
