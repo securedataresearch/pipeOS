@@ -556,7 +556,10 @@ mv "$t/mounts" "$t/mounts.kept"; : > "$t/mounts"
 "$bin/pipeos" --socket "$t/door.sock" dashboard "$secure" "$plain" 2>"$t/web.log" &
 web=$!
 r=no i=0
-until a=$(curl -s -m 2 "http://$plain/ready") && [ -n "$a" ]; do i=$((i + 1)); [ "$i" -lt 100 ] || break; sleep 0.05; done
+# its first answer is that it has only just started: the reason comes after
+until a=$(curl -s -m 2 "http://$plain/ready") && case "$a" in *"is not mounted"*) true ;; *) false ;; esac; do
+    i=$((i + 1)); [ "$i" -lt 100 ] || break; sleep 0.05
+done
 b=$(curl -s -m 2 -o "$t/page" -w '%{http_code}' "http://$plain/")
 c=$(curl -sk -m 2 -o /dev/null -w '%{http_code}' --resolve "pipeos.local:18443:127.0.0.1" "$site/") || true
 seen "$b" /
