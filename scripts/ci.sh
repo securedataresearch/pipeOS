@@ -13,7 +13,7 @@
 # and is left out of a run before a merge, which is this script with no
 # option: that run is to take minutes, and a merge waits for it. The long
 # ones run after the merge, where nobody waits: --long runs them alone,
-# and --all and --unchecked, which GitHub runs on `next` after each merge,
+# those that have not passed on these files, as --unchecked does; and --all and --unchecked, which GitHub runs on `next` after each merge,
 # run both kinds. --only runs the check it names, long or not. A check
 # made short enough loses the line (CLAUDE.md).
 #
@@ -102,7 +102,7 @@ while [ $# -gt 0 ]; do
     case $1 in
     --all) all=yes; again=yes; long=yes ;;
     --unchecked) all=yes; long=yes ;;
-    --long) long=only ;;
+    --long) long=only; all=yes ;;
     --only) [ $# -ge 2 ] && [ -z "$only$not" ] || usage; only=$2; long=yes; shift ;;
     --not) [ $# -ge 2 ] && [ -z "$only$not" ] || usage; not=$2; shift ;;
     *) usage ;;
