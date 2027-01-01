@@ -665,28 +665,31 @@ row "a box is never treated as an Owner, and can do nothing that is not listed f
 # with. The pass's hour is made a minute, which no page offers: a real
 # timer, and what these two rows cost
 get 1 /cluster/start-others -X POST -d on=yes >/dev/null
-a=$(get 1 /cluster/pass -X POST -d 'machines=1&hours=1')
+a=$(get 1 /cluster/pass -X POST -d 'machines=2&hours=1')
 pass=$t/box1/data/state/netboot/pass
 sed -i "4s/.*/$(($(date +%s) + 60))/" "$pass"
 printf 'pipeos.kind=net pipeos.pass=%s\n' "$(sed -n 1p "$pass")" > "$t/line6"
 off=$(wc -l < "$t/off")
-make_box 6; drive_options="--command-line $t/line6"; switch_on 6; unset drive_options
-within 30 page_has 1 /cluster 'no disk, work only, until' 1 && r=ok || { r=no; echo "$a"; cat "$pass"; tail -n 5 "$t/box1/web.log" "$t/box6/web.log" "$t/box6/daemon.log"; }
+# two at the same moment, as machines switched on together come: each gets
+# a name of its own (of three, one came in, 2027-01-01)
+drive_options="--command-line $t/line6"
+make_box 6; make_box 7; switch_on 6; switch_on 7
+within 30 page_has 1 /cluster 'no disk, work only, until' 2 && r=ok || { r=no; echo "$a"; cat "$pass"; tail -n 5 "$t/box1/web.log" "$t/box6/web.log" "$t/box6/daemon.log"; }
 only='answered {"no":{"why":"this machine came in by a pass: it is given work, and may ask for nothing"}}'
 for members in '{"authority":{}}' '{"take-key":{"name":"GH_TOKEN","value":"x"}}' '{"owners":{}}' '{"work":{}}' '{"power":{"how":"off"}}'; do
     b=$(asks 6 1 "$members") || true
     [ "$b" = "$only" ] || { r=no; echo "a machine that came in by a pass asked $members: $b"; }
 done
-[ "$(sed -n 3p "$pass")" = 1 ] || { r=no; echo "the pass counted $(sed -n 3p "$pass")"; }
-# the pass was for one machine: a second that has it waits to be accepted
-make_box 7; drive_options="--command-line $t/line6"; switch_on 7; unset drive_options
-second_waits() { page_has 1 /cluster 'A machine with no disk is waiting' 1 && page_has 1 /cluster 'no disk, work only, until' 1; }
-within 30 second_waits || { r=no; echo "the second machine does not wait"; tail -n 3 "$t/box1/web.log"; }
-row "a machine that was started with a box's pass is in the list with no Owner's yes, and a second one past the pass's number waits; what the first asks for, the shared keys among it, is refused" "$r"
+[ "$(sed -n 3p "$pass")" = 2 ] || { r=no; echo "the pass counted $(sed -n 3p "$pass")"; }
+# the pass was for two machines: a third that has it waits to be accepted
+make_box 8; switch_on 8; unset drive_options
+third_waits() { page_has 1 /cluster 'A machine with no disk is waiting' 1 && page_has 1 /cluster 'no disk, work only, until' 2; }
+within 30 third_waits || { r=no; echo "the third machine does not wait"; tail -n 3 "$t/box1/web.log"; }
+row "machines that were started with a box's pass are in the list with no Owner's yes, two at once, and one past the pass's number waits; what the first asks for, the shared keys among it, is refused" "$r"
 
-gone() { page_has 1 /cluster 'work only' 0 && [ "$(wc -l < "$t/off")" = $((off + 1)) ] && ! list 1 | grep -q works_until; }
+gone() { page_has 1 /cluster 'work only' 0 && [ "$(wc -l < "$t/off")" = $((off + 2)) ] && ! list 1 | grep -q works_until; }
 within 120 gone && r=ok || { r=no; list 1; tail -n 5 "$t/box6/web.log"; }
-row "at the pass's end the machine says that it leaves and switches off, and it is gone from the list" "$r"
+row "at the pass's end the machines say that they leave and switch off, and they are gone from the list" "$r"
 
 echo "$((n))/$n rows run"
 exit "$fail"
