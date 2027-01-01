@@ -58,7 +58,10 @@
 #                       router that gives addresses and leads nowhere
 #   --no-disk SOCKET    a machine with no disk and nothing to start, on that
 #                       network, whose firmware asks it where to start from
-#                       (PXE). It starts if a box there serves it (#715)
+#                       (PXE). It starts if a box there serves it (#715).
+#                       As tap:NAME:MAC the network is the tap device NAME,
+#                       which is there already, and the card has that
+#                       address (scripts/try-cluster --blank)
 #   --inside FILE       attach FILE as an NVMe drive inside the machine,
 #                       beside the box's own disk: the drive an office PC has
 #   --decoy FILE        attach FILE as another USB stick, ahead of the box's
@@ -228,7 +231,7 @@ if [ -n "$stick" ]; then
 elif [ -n "$nodisk" ]; then
     ovmf=$tools/usr/share/OVMF
     [ -f "$ovmf/OVMF_CODE.fd" ] || no "--tools must name the unpacked tool-packages: there is no UEFI firmware in $ovmf"
-    [ -S "$nodisk" ] || no "--no-disk: scripts/office-network is not running at $nodisk"
+    case $nodisk in tap:*:*) ;; *) [ -S "$nodisk" ] || no "--no-disk: scripts/office-network is not running at $nodisk" ;; esac
     cp "$ovmf/OVMF_VARS.fd" "$t/firmware"
 else
     # the kernel and the start-up image, out of the image itself
@@ -315,7 +318,12 @@ if [ -n "$shared" ]; then
     [ -S "$shared" ] || no "--cable: scripts/office-network is not running at $shared"
     set -- "$@" -netdev "stream,id=port,server=off,addr.type=unix,addr.path=$shared" -device e1000e,netdev=port
 elif [ -n "$nodisk" ]; then
-    set -- "$@" -netdev "stream,id=port,server=off,addr.type=unix,addr.path=$nodisk" -device e1000e,netdev=port,mac=52:54:00:12:34:57,bootindex=0
+    case $nodisk in
+    tap:*:*)
+        on_tap=${nodisk#tap:}
+        set -- "$@" -netdev "tap,id=port,ifname=${on_tap%%:*},script=no,downscript=no" -device "e1000e,netdev=port,mac=${on_tap#*:},bootindex=0" ;;
+    *) set -- "$@" -netdev "stream,id=port,server=off,addr.type=unix,addr.path=$nodisk" -device e1000e,netdev=port,mac=52:54:00:12:34:57,bootindex=0 ;;
+    esac
 else
     set -- "$@" -nic "$net"
 fi
