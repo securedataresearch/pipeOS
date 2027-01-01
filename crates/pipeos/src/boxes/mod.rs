@@ -142,6 +142,9 @@ pub struct Shown {
     pub role: Option<cluster::Role>,
     /// A machine with no disk: its record is one that ends (#715).
     pub no_disk: bool,
+    /// A program on a computer that is not a box: it holds the cluster
+    /// and does none of its work (#715).
+    pub no_work: bool,
 }
 
 #[derive(Debug)]
@@ -413,6 +416,7 @@ impl Boxes {
                 },
                 role: member.role,
                 no_disk: member.ends.is_some(),
+                no_work: member.no_work,
             }
         };
         state.members.now().into_iter().map(show).collect()

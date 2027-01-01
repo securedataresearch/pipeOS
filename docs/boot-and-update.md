@@ -901,8 +901,13 @@ cluster's work (Sam, 2027-01-01).
   was, and each machine that starts waits for an Owner as a new one.
 - A new version: the command is stopped and started with it, and the
   machines are started again.
-- Not built: that this member is left out of what is shared out among the
-  boxes ("Make a team", the measurement, "Update every box").
+- It says in the member list that it is a program and does no work
+  (`no_work`, which `pipeosd --no-work` writes for itself and nothing takes
+  back). "Make a team" gives its roles to the boxes and never to it, the
+  measurement hands it nothing, "Update every box" leaves it out, and its
+  Cluster row says what it is. Asked to run a job or to update itself, it
+  refuses and says why. A release up to 2026.12.14 does not know the word,
+  and run by this command is a member like any other.
 
 ### How it is checked
 
