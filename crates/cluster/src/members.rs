@@ -130,9 +130,19 @@ pub struct Member {
     /// How many times its role was set: of two, the one set last.
     #[serde(default)]
     pub roled: u32,
+    /// When the record ends, in seconds since 1970: once that is past, every
+    /// box drops it. With none it lasts. Not written when there is none, so
+    /// that a box on the version before still reads a list without one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ends: Option<u64>,
 }
 
 impl Member {
+    /// Whether the record's end is past.
+    fn ended(&self, now: u64) -> bool {
+        self.ends.is_some_and(|ends| ends < now)
+    }
+
     /// What two copies of one box's record come to.
     fn merge(self, other: Self) -> Self {
         match self.joining.cmp(&other.joining) {
@@ -156,6 +166,8 @@ impl Member {
             place: self.place.min(other.place),
             joining: self.joining,
             removed: self.removed || other.removed,
+            // the later end, and to last is the latest of all
+            ends: self.ends.zip(other.ends).map(|(one, two)| one.max(two)),
         }
     }
 }
@@ -177,6 +189,8 @@ pub enum NotDone {
     TooFew,
     /// The record has been changed as often as a record may be.
     TooOften,
+    /// The box's record lasts, and is never given an end.
+    Lasts,
 }
 
 impl fmt::Display for NotDone {
@@ -187,6 +201,7 @@ impl fmt::Display for NotDone {
             Self::NameTaken => "another box in the cluster has that name",
             Self::TooFew => "a team is three boxes or four, and this cluster has fewer",
             Self::TooOften => "that box has been changed too often",
+            Self::Lasts => "that box's record lasts, and is given no end",
         })
     }
 }
@@ -240,6 +255,53 @@ impl Members {
 
     /// Adds a box, at the end of the join order.
     pub fn add(&mut self, id: &str, name: &str, authority: Authority) -> Result<(), NotDone> {
+        self.join(id, name, authority, None)
+    }
+
+    /// Adds a box whose record ends at `ends`, in seconds since 1970, unless
+    /// it is renewed. A box that was removed and whose record lasts is not
+    /// added so: its removal would be dropped with the record, and an old
+    /// copy of the list could then bring the box back.
+    pub fn add_until(&mut self, id: &str, name: &str, authority: Authority, ends: u64) -> Result<(), NotDone> {
+        if self
+            .0
+            .get(id)
+            .is_some_and(|there| there.removed && there.ends.is_none())
+        {
+            return Err(NotDone::Lasts);
+        }
+        self.join(id, name, authority, Some(ends))
+    }
+
+    /// Moves the end of a box's record to `ends`, if that is later than the
+    /// end it has.
+    pub fn renew(&mut self, id: &str, ends: u64) -> Result<(), NotDone> {
+        let member = self
+            .0
+            .get_mut(id)
+            .filter(|member| !member.removed)
+            .ok_or(NotDone::NotAMember)?;
+        let had = member.ends.ok_or(NotDone::Lasts)?;
+        member.ends = Some(had.max(ends));
+        Ok(())
+    }
+
+    /// Takes out the records whose end is past, those of removed boxes too,
+    /// and says whose they were. Their places among the most are free again.
+    pub fn drop_ended(&mut self, now: u64) -> Vec<String> {
+        let ended: Vec<String> = self
+            .0
+            .iter()
+            .filter(|(_, member)| member.ended(now))
+            .map(|(id, _)| id.clone())
+            .collect();
+        for id in &ended {
+            self.0.remove(id);
+        }
+        ended
+    }
+
+    fn join(&mut self, id: &str, name: &str, authority: Authority, ends: Option<u64>) -> Result<(), NotDone> {
         if self
             .now()
             .iter()
@@ -259,6 +321,7 @@ impl Members {
             removed: false,
             role: None,
             roled: 0,
+            ends,
         };
         match self.0.entry(id.into()) {
             Entry::Occupied(there) if !there.get().removed => return Err(NotDone::Already),
@@ -350,8 +413,19 @@ impl Members {
     /// not know are left out; what it knows is merged always, so a removal
     /// reaches a full list too.
     pub fn merge(&mut self, other: Self, most: usize) -> bool {
+        // at the start of 1970 no record's end is past
+        self.merge_at(other, most, 0)
+    }
+
+    /// As [`Self::merge`], at the time `now`, in seconds since 1970: a record
+    /// of the other copy whose end is past is not taken in, so that an old
+    /// copy cannot bring back one that was dropped.
+    pub fn merge_at(&mut self, other: Self, most: usize, now: u64) -> bool {
         let mut changed = false;
         for (id, theirs) in other.0 {
+            if theirs.ended(now) {
+                continue;
+            }
             if self.0.len() >= most && !self.0.contains_key(&id) {
                 continue;
             }
@@ -531,6 +605,80 @@ mod tests {
         }
         assert_eq!(ids(&first), ["b", "c", "d"]);
         assert_eq!(first.get("c").unwrap().name, "cellar");
+    }
+
+    #[test]
+    fn an_ended_record_is_dropped_and_its_place_is_free() {
+        let mut list = cluster(&["a"]);
+        list.add_until("b", "blank", authority("b"), 100).unwrap();
+        list.add_until("c", "gone", authority("c"), 100).unwrap();
+        list.remove("c").unwrap();
+        assert!(list.drop_ended(100).is_empty(), "its end is not past yet");
+        let mut other = Members::default();
+        other.add("d", "box-d", authority("d")).unwrap();
+        assert!(!list.merge_at(other.clone(), 3, 101), "the list is full");
+        assert_eq!(list.drop_ended(101), ["b", "c"]);
+        assert_eq!(list.all().count(), 1, "taken out, not marked removed");
+        assert!(list.merge_at(other, 3, 101));
+        assert_eq!(ids(&list), ["a", "d"]);
+    }
+
+    #[test]
+    fn an_old_copy_does_not_bring_an_ended_record_back() {
+        let mut list = cluster(&["a"]);
+        list.add_until("b", "blank", authority("b"), 100).unwrap();
+        let old = list.clone();
+        list.drop_ended(101);
+        assert!(!list.merge_at(old.clone(), 64, 101));
+        assert_eq!(ids(&list), ["a"]);
+        // nor is it taken in by a box that never had it
+        let mut never = cluster(&["a"]);
+        assert!(!never.merge_at(old, 64, 101));
+        assert_eq!(ids(&never), ["a"]);
+    }
+
+    #[test]
+    fn a_renewal_made_on_one_box_reaches_another() {
+        let mut one = cluster(&["a"]);
+        one.add_until("b", "blank", authority("b"), 100).unwrap();
+        let mut two = one.clone();
+        one.renew("b", 200).unwrap();
+        one.renew("b", 150).unwrap();
+        assert_eq!(one.get("b").unwrap().ends, Some(200), "an end only moves later");
+        assert_eq!(merged(&one, &two).get("b").unwrap().ends, Some(200));
+        // even to a box whose own copy has ended and is not dropped yet
+        assert!(two.merge_at(one, 64, 150));
+        assert!(two.drop_ended(150).is_empty());
+        assert_eq!(two.renew("z", 300), Err(NotDone::NotAMember));
+        two.remove("b").unwrap();
+        assert_eq!(two.renew("b", 300), Err(NotDone::NotAMember));
+    }
+
+    #[test]
+    fn a_record_that_lasts_is_given_no_end() {
+        let mut list = cluster(&["a", "b"]);
+        let before = list.clone();
+        assert_eq!(list.renew("a", 100), Err(NotDone::Lasts));
+        assert!(list.drop_ended(u64::MAX).is_empty());
+        assert_eq!(list, before);
+        // a copy that gives it an end changes nothing, whichever way round
+        let mut ending = cluster(&["b"]);
+        ending.add_until("a", "box-a", authority("a"), 100).unwrap();
+        assert_eq!(merged(&list, &ending).get("a").unwrap().ends, None);
+        // and a removal that lasts is not made into one that ends
+        list.remove("a").unwrap();
+        assert_eq!(list.add_until("a", "box-a", authority("a"), 100), Err(NotDone::Lasts));
+    }
+
+    #[test]
+    fn a_list_with_no_end_times_is_written_as_before() {
+        let text = r#"{"a":{"name":"desk","renamed":0,"authority":{"ed25519":"x","ml_dsa_87":"y"},"place":1,"joining":1,"removed":false,"role":null,"roled":0}}"#;
+        let mut list: Members = serde_json::from_str(text).unwrap();
+        assert_eq!(serde_json::to_string(&list).unwrap(), text);
+        list.add_until("b", "blank", authority("b"), 100).unwrap();
+        let with = serde_json::to_string(&list).unwrap();
+        assert!(with.contains(r#""ends":100"#));
+        assert_eq!(serde_json::from_str::<Members>(&with).unwrap(), list);
     }
 
     #[test]
