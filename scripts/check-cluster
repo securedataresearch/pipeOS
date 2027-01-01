@@ -199,6 +199,12 @@ refused_as() {
 # heard every other box yet
 sign_in "$second"
 within 40 page_has "$second" /cluster 'Working\|Here' 4 || echo "box-2 does not hear every box"
+# an Owner shuts every box down from the first box's page: the stand-in for
+# poweroff leaves a note for each box and stops none
+get 1 /cluster/power -X POST -d 'id=every&how=off' >/dev/null
+[ "$(grep -o 'is shutting down' "$t/page" | wc -l)" = 4 ] && [ "$(wc -l < "$t/off")" = 4 ] && r=ok \
+    || { r=no; sed 's/<[^>]*>/ /g' "$t/page" | tr -s ' \n' ' ' | cut -c1-600; }
+row "an Owner shuts down every box of the cluster from one box's page, and each box does it" "$r"
 refused_as Ben; refused_as Nobody
 r=ok
 cmp -s "$t/refused-Ben" "$t/refused-Nobody" \
@@ -640,7 +646,7 @@ done
 a=$(asks "$member" 1 "$files_for") || true
 case $a in 'answered {"files":'*) ;; *) r=no; echo "a member asked for files: $a" ;; esac
 for members in '{"authority":{}}' '{"work":{}}' "$files_for" '{"owners":{}}' '{"update":{}}' '{"drop-account":{"name":"Sam"}}' '{"given":{"id":"x"}}' \
-        '{"take-key":{"name":"GH_TOKEN","value":"x"}}'; do
+        '{"take-key":{"name":"GH_TOKEN","value":"x"}}' '{"power":{"how":"off"}}'; do
     a=$(asks "$fourth" 1 "$members") || true
     [ "$a" = 'answered {"no":{"why":"that is not something this box may ask"}}' ] || { r=no; echo "a box that was taken out asked $members: $a"; }
 done

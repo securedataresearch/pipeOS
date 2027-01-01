@@ -27,6 +27,7 @@ mod netboot;
 mod notices;
 mod offers;
 mod on_time;
+mod power;
 mod remote;
 mod requests;
 mod resident;

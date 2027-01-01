@@ -52,7 +52,13 @@ document.addEventListener('submit', (event) => {
   no.className = 'btn';
   yes.className = 'btn main';
   no.addEventListener('click', () => dialog.close());
-  yes.addEventListener('click', () => { yes.disabled = true; form.submit(); });
+  // sent as the button that was pressed would have sent it: a form with
+  // several buttons says which one
+  yes.addEventListener('click', () => {
+    yes.disabled = true;
+    delete form.dataset.sure;
+    form.requestSubmit(event.submitter);
+  });
   dialog.addEventListener('close', () => dialog.remove());
   document.body.append(dialog);
   dialog.showModal();

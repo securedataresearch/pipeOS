@@ -10,15 +10,20 @@ use door::{Request, Response};
 use crate::{
     Settings, accounts, back_up, backup, bring_back, certificates, clock, close_directories, devices, drafts, fetched,
     given, hardware, health, installer, job_requests, jobs, keep_backup_key, look_at_backup, make_stick, membership,
-    name, netboot, notices, offers, places, remote, resident, restart, results, run_dir, screen, started_as_installer,
-    state, team, the_chip, the_clock, the_offer, tools, updating, usage, volume, with_code_for_volume, write_out,
+    name, netboot, notices, offers, places, power, remote, resident, restart, results, run_dir, screen,
+    started_as_installer, state, team, the_chip, the_clock, the_offer, tools, updating, usage, volume,
+    with_code_for_volume, write_out,
 };
 
-/// The whole of what `pipeosd` can do. One arm per request on the list.
+/// What a program on a computer says when it is asked to shut down or
+/// restart.
+const NOT_A_BOX: &str = "this member of the cluster is a program on a computer and not a box: it is stopped on that \
+                         computer, where it was started";
 /// What a program on a computer says to work it is asked to do.
 const NO_WORK: &str = "this member of the cluster is a program on a computer and not a box: it holds the cluster and \
                        starts machines, and does no work. Jobs run on the boxes, and its version is the one it was started with";
 
+/// The whole of what `pipeosd` can do. One arm per request on the list.
 pub fn carry_out(request: &Request, settings: &Settings) -> Response {
     carried_out(request, settings).unwrap_or_else(|reason| Response::Refused { reason })
 }
@@ -46,6 +51,9 @@ fn carried_out(request: &Request, settings: &Settings) -> Result<Response, Strin
         )
     {
         return Err(NO_WORK.into());
+    }
+    if settings.no_work && matches!(request, Request::Power { .. }) {
+        return Err(NOT_A_BOX.into());
     }
     Ok(match request {
         Request::Version {} => Response::Version {
@@ -83,6 +91,10 @@ fn carried_out(request: &Request, settings: &Settings) -> Result<Response, Strin
                 slot: slot.letter().into(),
                 version,
             }
+        }
+        Request::Power { how } => {
+            power::go(*how, &settings.sys_root)?;
+            Response::PowerGoing {}
         }
         Request::Versions {} => updating::versions(settings),
         Request::Page { path, form } => Response::Page {

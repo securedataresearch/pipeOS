@@ -18,6 +18,7 @@ mod leaving;
 mod netboot;
 mod notices;
 mod pages;
+mod power;
 mod pressed;
 mod requests;
 mod routes;

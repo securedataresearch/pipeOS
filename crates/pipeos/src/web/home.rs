@@ -224,6 +224,7 @@ impl Web {
         }
         if is_owner(who) && !self.boxes.in_a_cluster() {
             body += &self.start_others();
+            body += &self.power_form();
         }
         body += &Self::all_notices_link();
         Answer::page(200, self.page(who, "/", "Home", &body))
