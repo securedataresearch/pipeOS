@@ -53,6 +53,12 @@ install -m 0755 -o 0 -g 0 "$out/pipeosd" "$root/usr/sbin/pipeosd"
 echo "$version" > "$root/etc/pipeos-release"
 chmod 0644 "$root/etc/pipeos-release"
 
+# a package that makes a user (chrony, dnsmasq, tss) writes the day it was
+# installed beside it, as the day its password was last changed: the image
+# built the next day was another file (2027-01-01, #726). No user here has
+# a password, so no day is kept
+sed -i 's/^\([^:]*:[^:]*\):[0-9]*:/\1::/' "$root/etc/shadow" || no "the days in /etc/shadow were not cleared"
+
 # the one user pipeosd answers, and the user pipeos runs as: no password, no
 # shell, no home of its own. The number is fixed, so that it is the same on
 # every box and in every version.
