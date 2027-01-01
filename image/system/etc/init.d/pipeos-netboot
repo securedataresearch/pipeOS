@@ -74,28 +74,14 @@ start() {
 	network=$(ipcalc -n "$address" | sed 's/^NETWORK=//')
 	mask=$(ipcalc -m "$address" | sed 's/^NETMASK=//')
 
-	install -d -m 0755 -o root -g root "$run" "$run/files"
-	cp /usr/share/pipeos/netboot/grubx64.efi /boot/vmlinuz-lts /boot/initramfs-pipeos "$run/files/"
-	# GRUB is told this box's address: 15 characters, over its mark
-	at=$(grep -abo '@BOX-ADDRESS-@@' "$run/files/grubx64.efi" | cut -d: -f1)
-	case $at in
-		''|*[!0-9]*) say "not serving: the first program has no one place for this box's address"; eend 1; return 1 ;;
-	esac
-	printf '%-15s' "${address%/*}" | dd of="$run/files/grubx64.efi" bs=1 seek="$at" conv=notrunc status=none
 	# a machine started from here speaks where this box was told to speak
-	console=$(tr ' ' '\n' < /proc/cmdline | grep '^console=' | tr '\n' ' ')
-	if echo "$console" | grep -q 'console=ttyS0'; then
-		serial='serial --unit=0 --speed=115200\nterminal_output console serial'
-	else
-		serial=''
-	fi
-	sed "s/^@SERIAL@\$/$serial/; s/@CONSOLE@/$console/" /usr/share/pipeos/netboot/grub.cfg > "$run/files/grub.cfg"
-	chmod 0644 "$run/files"/*
+	# shellcheck disable=SC2046  # one word for each
+	why=$(/usr/libexec/pipeos-start-files "" "$run" "${address%/*}" "$slot" $(tr ' ' '\n' < /proc/cmdline | grep '^console=') 2>&1) \
+		|| { say "not serving: $why"; eend 1; return 1; }
 
-	# the system image: how long it is stands in it, and its signature
-	# file is the line after it (docs/boot-and-update.md section 4)
-	used=$(od -An -t u8 -j 40 -N 8 "$slot" | tr -d ' ')
-	size=$(( (used + 4095) / 4096 * 4096 ))
+	# the signature file is the line after the image in its slot
+	# (docs/boot-and-update.md section 4)
+	size=$(cat "$run/size")
 	tail -c +$((size + 1)) "$slot" | head -c 16384 | head -n 1 > "$run/pipeos.squashfs.sig"
 	if ! grep -q '"purpose":"image"' "$run/pipeos.squashfs.sig"; then
 		say "not serving: no signature file follows the system in its slot, so no machine would start it"
@@ -107,9 +93,7 @@ start() {
 	echo "$device" > "$run/device"
 	chown pipeos "$device"
 	ln -sfn "$device" "$run/pipeos.squashfs"
-	echo "$size" > "$run/size"
-	echo "${address%/*}" > "$run/address"
-	chmod 0644 "$run/pipeos.squashfs.sig" "$run/size" "$run/address"
+	chmod 0644 "$run/pipeos.squashfs.sig"
 
 	# a machine that asks has no address yet; once it has one it asks
 	# this box for the files

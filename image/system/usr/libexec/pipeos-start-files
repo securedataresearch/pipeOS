@@ -1,0 +1,50 @@
+#!/bin/sh
+# Sets out what a machine with no disk fetches before it starts (#715,
+# docs/boot-and-update.md section 15), for whoever hands it out: a box, by
+# its service pipeos-netboot, or a computer that runs the two programs
+# without being a box (scripts/start-machines).
+#
+#   pipeos-start-files ROOT RUN ADDRESS IMAGE [CONSOLE WORD...]
+#
+# ROOT is where the system's own files are: nothing on a box, and the
+# folder a release was unpacked in elsewhere. RUN is where the files are
+# set out. ADDRESS is the address machines reach this one at. IMAGE is the
+# system image, or the slot or device that begins with it. The words after
+# that are where a started machine is to speak (console=...), as this one
+# was told itself.
+#
+# In RUN/files, for TFTP: GRUB told the address, its menu, the kernel and
+# the start-up image. In RUN: `size`, how much of IMAGE is the image, and
+# `address`. Why it could not is said on standard error, in words that
+# follow "not serving: ".
+set -eu
+[ $# -ge 4 ] || { echo "usage: pipeos-start-files ROOT RUN ADDRESS IMAGE [CONSOLE WORD...]" >&2; exit 2; }
+root=$1 run=$2 address=$3 image=$4
+shift 4
+console=$*
+
+mkdir -p "$run/files"
+chmod 0755 "$run" "$run/files"
+cp "$root/usr/share/pipeos/netboot/grubx64.efi" "$root/boot/vmlinuz-lts" "$root/boot/initramfs-pipeos" "$run/files/"
+# GRUB is told the address: 15 characters, over its mark
+at=$(grep -abo '@BOX-ADDRESS-@@' "$run/files/grubx64.efi" | cut -d: -f1)
+case $at in
+	''|*[!0-9]*) echo "the first program has no one place for this machine's address" >&2; exit 1 ;;
+esac
+printf '%-15s' "$address" | dd of="$run/files/grubx64.efi" bs=1 seek="$at" conv=notrunc status=none
+# a machine started from here speaks where this one was told to speak
+case " $console " in
+	*' console=ttyS0'*) serial='serial --unit=0 --speed=115200\nterminal_output console serial' ;;
+	*) serial='' ;;
+esac
+sed "s/^@SERIAL@\$/$serial/; s/@CONSOLE@/$console/" "$root/usr/share/pipeos/netboot/grub.cfg" > "$run/files/grub.cfg"
+chmod 0644 "$run/files"/*
+
+# how long the image is stands in it (docs/boot-and-update.md section 4)
+used=$(od -An -t u8 -j 40 -N 8 "$image" | tr -d ' ')
+case $used in
+	''|*[!0-9]*) echo "$image does not begin with a system image" >&2; exit 1 ;;
+esac
+echo $(( (used + 4095) / 4096 * 4096 )) > "$run/size"
+echo "$address" > "$run/address"
+chmod 0644 "$run/size" "$run/address"

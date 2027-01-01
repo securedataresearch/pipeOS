@@ -717,3 +717,8 @@ section 15. What it changes here:
   it holds in memory, and what must last is kept on a box with a disk.
 - Section 1: the boxes are no longer all alike. One with a disk carries the
   blank ones, which cannot start while it is off.
+- The member with a disk need not be a box. A computer that runs the two
+  programs of a release under its own system (`scripts/start-machines`) is
+  a member as any other to the rest: it holds the list and the people,
+  starts the machines and accepts them, and does no work. A cluster may
+  then have no box with a disk at all.

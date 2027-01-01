@@ -1,0 +1,259 @@
+#!/bin/sh
+# A cluster whose boxes have no disk, started from this computer (#715,
+# docs/boot-and-update.md section 15). This computer need not run pipeOS:
+# the two programs of a release run here as ordinary programs, and are the
+# cluster's one member with a disk. It keeps the cluster (its people, its
+# settings, its list of members) in a folder, starts machines that have no
+# disk over the network, and does none of the cluster's work.
+#
+#   sudo scripts/start-machines VERSION [--card NAME] [--folder DIR]
+#                               [--image FILE --keys DIR]
+#
+# VERSION is a release, such as 2026.12.14. Its image is fetched once, and
+# served only if the release keys signed it (pipeos-check, built here: a
+# release cannot vouch for itself). Everything else that runs is taken out
+# of that image: pipeosd, the pages, and dnsmasq. Nothing is installed.
+#
+#   --card NAME    the network card the machines are on (the one this
+#                  computer reaches the internet through)
+#   --folder DIR   where the releases and the cluster are kept
+#                  (~/.local/share/pipeos). DIR/cluster is the cluster:
+#                  while it is kept, the cluster is.
+#   --image FILE   serve this image, with FILE.sig beside it, and fetch
+#                  nothing; --keys DIR are then the keys it is checked
+#                  against. For scripts/check-start, whose image the
+#                  trial's keys signed.
+#
+# Root is needed for the ports a machine asks on (67, 69, 4011) and the
+# pages' (80, 443). The two programs run as the person who ran sudo.
+#
+# It runs until it is stopped (Ctrl-C), and then stops all it started. It
+# says what it does on the terminal, and each machine that asks.
+#
+# First time: open the page it names, name the cluster, make yourself its
+# Owner, and switch "Let machines start from this box" on. A machine set to
+# start from the network then starts, shows six digits, and waits for
+# "Accept this machine" on that page.
+set -eu
+say() { echo "start-machines: $*"; }
+no() { echo "start-machines: $*" >&2; exit 1; }
+
+version='' card='' folder='' image='' keys=''
+while [ $# -gt 0 ]; do
+    case $1 in
+        --card) card=$2; shift 2 ;;
+        --folder) folder=$2; shift 2 ;;
+        --image) image=$2; shift 2 ;;
+        --keys) keys=$2; shift 2 ;;
+        -*) no "usage: sudo scripts/start-machines VERSION [--card NAME] [--folder DIR]" ;;
+        *) version=$1; shift ;;
+    esac
+done
+[ -n "$version" ] || no "usage: sudo scripts/start-machines VERSION [--card NAME] [--folder DIR]"
+case $version in *[!0-9.]*) no "$version is not a version: one is written as 2026.12.14" ;; esac
+[ "$(id -u)" = 0 ] || no "the ports a machine asks on need root: sudo scripts/start-machines $version"
+here=$(cd "$(dirname "$0")/.." && pwd)
+
+# the person the programs run as: whoever ran sudo
+person=${SUDO_USER:-}
+if [ -n "$person" ] && [ "$person" != root ]; then
+    uid=$(id -u "$person") home=$(getent passwd "$person" | cut -d: -f6)
+else
+    person='' uid=0 home=${HOME:-/root}
+fi
+# become plain|ports COMMAND: this shell becomes COMMAND, run as that
+# person. With `ports` it may listen on 443 and 80, which the pages do, and
+# has nothing else of root's.
+become() {
+    kind=$1; shift
+    [ -n "$person" ] || exec "$@"
+    if [ "$kind" = ports ]; then set -- --inh-caps +net_bind_service --ambient-caps +net_bind_service env HOME="$home" "$@"; else set -- env HOME="$home" "$@"; fi
+    exec setpriv --reuid "$person" --regid "$(id -g "$person")" --init-groups "$@"
+}
+as_person() { ( become plain "$@" ); }
+folder=${folder:-$home/.local/share/pipeos}
+keys=${keys:-$here/image/system/etc/pipeos/release-keys}
+run=/run/pipeos
+[ ! -e "$run" ] || no "$run is there already: pipeOS runs on this computer, or this command does. Stop it first"
+
+# the image, checked before anything in it is used
+as_person mkdir -p "$folder/releases" "$folder/cluster"
+if [ -z "$image" ]; then
+    image=$folder/releases/pipeos-$version.squashfs
+    from=https://github.com/securedataresearch/pipeOS/releases/download/v$version
+    for name in "pipeos-$version.squashfs.sig" "pipeos-$version.squashfs"; do
+        [ -s "$folder/releases/$name" ] && continue
+        say "fetching $name"
+        as_person curl -fL --progress-bar -o "$folder/releases/$name.part" "$from/$name" \
+            || no "$name could not be fetched from $from"
+        as_person mv "$folder/releases/$name.part" "$folder/releases/$name"
+    done
+fi
+if [ ! -s "$image" ] || [ ! -s "$image.sig" ]; then no "$image and $image.sig are not both there"; fi
+# beside the image, where a build leaves it; or built here before
+check=$(dirname "$image")/pipeos-check
+[ -x "$check" ] || check=$here/target/x86_64-unknown-linux-musl/release/pipeos-check
+if [ ! -x "$check" ]; then
+    say "building the program that checks a release (once)"
+    # the C library is compiled by the locked compiler, as for a release
+    as_person sh -c "cd '$here' && . \"\$(scripts/c-compiler --kept)\" && CARGO_NET_OFFLINE=true cargo build --locked --release --target x86_64-unknown-linux-musl -p release --bin pipeos-check" >/dev/null 2>&1 \
+        || no "pipeos-check could not be built: cargo build -p release --bin pipeos-check says why"
+fi
+as_person "$check" "$image" "$keys" || no "$image is not a release the release keys signed, and is not served"
+root=$folder/releases/$version
+if [ ! -e "$root/.whole" ]; then
+    say "unpacking $version"
+    as_person rm -rf "$root.part"
+    command -v unsquashfs >/dev/null || no "unsquashfs is needed to unpack a release (Debian package squashfs-tools)"
+    said=$(as_person unsquashfs -no-xattrs -d "$root.part" "$image" 2>&1) \
+        || no "$image could not be unpacked: $(echo "$said" | grep -v '^$' | tail -n 1)"
+    as_person touch "$root.part/.whole"
+    as_person rm -rf "$root"
+    as_person mv "$root.part" "$root"
+fi
+
+# the card the machines are on, and this computer's address there
+[ -n "$card" ] || card=$(ip -4 route show default | awk '{ for (i = 1; i < NF; i++) if ($i == "dev") { print $(i + 1); exit } }')
+[ -n "$card" ] || no "this computer has no way out to a network: name the card with --card"
+address=$(ip -4 -o addr show dev "$card" scope global | awk '{ print $4; exit }')
+[ -n "$address" ] || no "the card $card has no address"
+# shellcheck disable=SC2046  # two words
+set -- $(python3 -I -c 'import ipaddress, sys; n = ipaddress.ip_interface(sys.argv[1]).network; print(n.network_address, n.netmask)' "$address")
+network=$1 mask=$2
+
+pids=''
+# any_of PID...: whether one of them still runs
+any_of() {
+    for one; do
+        # one that ended and was not asked after is still in the list
+        if [ -e "/proc/$one/stat" ] && ! grep -q '^[0-9]* (.*) Z ' "/proc/$one/stat" 2>/dev/null; then return 0; fi
+    done
+    return 1
+}
+# shellcheck disable=SC2329  # run by the trap
+finish() {
+    [ ! -s /run/pipeos/dnsmasq.pid ] || pids="$pids $(cat /run/pipeos/dnsmasq.pid)"
+    # the pages say to the others that they stop, which takes a moment;
+    # nothing is left behind when this returns
+    # shellcheck disable=SC2086  # one word for each
+    if [ -n "$pids" ]; then
+        kill $pids 2>/dev/null
+        n=0
+        while any_of $pids; do
+            n=$((n + 1)); [ "$n" -lt 100 ] || { kill -KILL $pids 2>/dev/null; break; }
+            sleep 0.1
+        done
+    fi
+    rm -rf /run/pipeos
+    say "stopped. The cluster is kept in $folder/cluster"
+}
+# shellcheck disable=SC2154  # set in the trap itself
+trap 'ended=$?; set +e; trap - EXIT INT TERM; finish; exit "$ended"' EXIT
+trap 'exit 0' INT TERM
+
+mkdir -m 0755 "$run"
+mkdir "$run/bin" "$run/dev" "$run/boot" "$run/door"
+chown "$uid" "$run/door"
+echo "/dev/disk $folder/cluster ext4 rw,nosuid,nodev,noatime 0 0" > "$run/mounts"
+switch=$folder/cluster/state/netboot/on
+
+# pipeosd runs a few programs of a box. Here, in their place: the switch is
+# answered by this command, which is root; and this computer is not
+# restarted, its firewall not changed, and nothing mounted, by a program
+# that takes it for a box.
+cat > "$run/bin/rc-service" <<EOF
+#!/bin/sh
+[ "\$1" = pipeos-netboot ] || { echo "that is not done on a computer that is not a box" >&2; exit 1; }
+n=0
+while [ \$n -lt 100 ]; do
+    if [ -e "$switch" ]; then [ ! -e $run/serving ] || exit 0; else [ -e $run/serving ] || exit 0; fi
+    [ ! -s $run/why ] || { cat $run/why >&2; exit 1; }
+    sleep 0.1; n=\$((n + 1))
+done
+echo "scripts/start-machines did not answer" >&2
+exit 1
+EOF
+for name in reboot nft mount umount; do
+    printf '#!/bin/sh\necho "%s: not done on a computer that is not a box" >&2\nexit 1\n' "$name" > "$run/bin/$name"
+done
+chmod 0755 "$run/bin"/*
+
+( PATH="$run/bin:$PATH" become plain "$root/usr/sbin/pipeosd" --allow-uid "$uid" --socket "$run/door/door.sock" \
+    --data-volume "$folder/cluster" --mounts "$run/mounts" --dev-root "$run/dev" --boot-dir "$run/boot" \
+    --release-keys "$keys" ) 2>>"$folder/pipeosd.log" &
+pids="$pids $!"
+n=0
+until [ -S "$run/door/door.sock" ]; do
+    n=$((n + 1)); [ "$n" -lt 100 ] || no "pipeosd did not start: $folder/pipeosd.log says why"
+    sleep 0.1
+done
+( become ports "$root/usr/bin/pipeos" --socket "$run/door/door.sock" dashboard ) 2>>"$folder/pages.log" &
+pids="$pids $!"
+say "pipeOS $version, as a program. The cluster is kept in $folder/cluster"
+say "its page: https://${address%/*}/"
+
+# dnsmasq gives up root once it listens. Where there is nobody else to be,
+# as in a check's own world of one user, it stays who it is and does not
+# leave the terminal
+if setpriv --reuid nobody --regid nogroup --clear-groups true 2>/dev/null; then
+    lesser=nobody lesser_group=nogroup
+else
+    lesser='' lesser_group=''
+fi
+# serve while an Owner has the switch on, and only then
+serve() {
+    rm -rf /run/pipeos/netboot
+    why=$("$here/image/system/usr/libexec/pipeos-start-files" "$root" "$run/netboot" "${address%/*}" "$image" 2>&1) \
+        || { echo "not serving: $why" > "$run/why"; return 1; }
+    ln -s "$image" "$run/netboot/pipeos.squashfs"
+    cp "$image.sig" "$run/netboot/pipeos.squashfs.sig"
+    chmod 0644 "$run/netboot/pipeos.squashfs.sig"
+    # the image's own dnsmasq. It gives out no addresses: the router does,
+    # and this adds only where the first program is
+    : > "$run/heard"; chmod 0644 "$run/heard"
+    set -- "$root/lib/ld-musl-x86_64.so.1" --library-path "$root/lib:$root/usr/lib" "$root/usr/sbin/dnsmasq" \
+        --conf-file=/dev/null --port=0 --interface="$card" --bind-interfaces \
+        --dhcp-range="$network,proxy,$mask" \
+        --pxe-service=x86-64_EFI,pipeOS,grubx64.efi \
+        --enable-tftp --tftp-root="$run/netboot/files" \
+        --dhcp-leasefile="$run/leases" --log-dhcp
+    if [ -n "$lesser" ]; then
+        "$@" --pid-file="$run/dnsmasq.pid" --user="$lesser" --group="$lesser_group" --log-facility="$run/heard" 2>"$run/said" \
+            || { echo "not serving: $(grep -v '^$' "$run/said" | tail -n 1)" > "$run/why"; return 1; }
+    else
+        "$@" --no-daemon 2>"$run/heard" &
+        echo $! > "$run/dnsmasq.pid"
+        sleep 0.5
+        kill -0 "$(cat "$run/dnsmasq.pid")" 2>/dev/null \
+            || { echo "not serving: $(grep -v '^$' "$run/heard" | tail -n 1)" > "$run/why"; return 1; }
+    fi
+    rm -f "$run/why" "$run/said"
+    : > "$run/serving"
+    say "machines with no disk start from here: on $card, as ${address%/*}, pipeOS $version"
+}
+# shellcheck disable=SC2329  # run below
+stop_serving() {
+    [ ! -s "$run/dnsmasq.pid" ] || kill "$(cat "$run/dnsmasq.pid")" 2>/dev/null || true
+    rm -rf /run/pipeos/netboot /run/pipeos/dnsmasq.pid /run/pipeos/serving
+    say "machines no longer start from here: an Owner switched that off"
+}
+[ -e "$switch" ] || say "machines do not start from here yet: an Owner switches that on, on the page"
+said=0
+while :; do
+    # shellcheck disable=SC2086  # one word for each
+    kill -0 $pids 2>/dev/null || no "a program of pipeOS ended: $folder/pipeosd.log and $folder/pages.log say why"
+    if [ -e "$switch" ] && [ ! -e "$run/serving" ] && [ ! -s "$run/why" ]; then
+        serve || say "$(cat "$run/why")"
+    elif [ ! -e "$switch" ]; then
+        rm -f "$run/why"
+        [ ! -e "$run/serving" ] || stop_serving
+    fi
+    # each machine that asked, and each file it was sent
+    if [ -e "$run/heard" ]; then
+        now=$(wc -l < "$run/heard")
+        [ "$now" -ge "$said" ] || said=0
+        sed -n "$((said + 1)),${now}p" "$run/heard" | sed -n 's/.*\(PXE(.*\)/  \1/p; s/.*\(sent .*\)/  \1/p'
+        said=$now
+    fi
+    sleep 1
+done

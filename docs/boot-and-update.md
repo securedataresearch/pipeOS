@@ -844,7 +844,9 @@ three minutes after it was made. A member that heard the blank box in the
 last half minute moves that time on when less than two minutes are left, so
 a box writes its list once a minute for such a machine; the blank box does
 the same for its own record. Once the time is past every member drops the
-record, within about three minutes of the machine's stopping. The Cluster
+record, within about three minutes of the machine's stopping; also a
+member that was started after the machine stopped and never heard it
+(2026.12.14 kept such a record for good). The Cluster
 page marks such a member "no disk", and a waiting blank box has a button of
 its own there: one press accepts one machine. Without this the list,
 which holds 64 and clears none, is full after about twenty restarts of
@@ -871,8 +873,42 @@ again to the box that takes its place.
 - Each machine started is written to the box's log: its network card's
   address, the name it was given, when.
 
+### From a computer that is not a box
+
+Built (`scripts/start-machines`). A cluster whose boxes all have no disk
+still has one member with a disk (decision 1): a computer that runs the two
+programs of a release as ordinary programs, under whatever system it has.
+It holds the cluster and starts the machines, and does none of the
+cluster's work (Sam, 2027-01-01).
+
+- `sudo scripts/start-machines VERSION` fetches that release's image and
+  serves it only if the release keys signed it. The program that checks
+  is built from this repository, since a release cannot vouch for itself.
+  Everything else that runs is taken out of the checked image: `pipeosd`,
+  the pages, and `dnsmasq`. Nothing is installed on the computer.
+- The cluster is a folder, `~/.local/share/pipeos/cluster`: its people, its
+  settings, its list of members, its keys. While the folder is kept the
+  cluster is, and it is as private as a box's disk.
+- The switch, the six digits and "Accept this machine" are the ones above,
+  on the page the command names. What a machine fetches is set out by the
+  same script a box uses (`/usr/libexec/pipeos-start-files`).
+- Root is needed for the ports a machine asks on and the pages' two. The
+  two programs run as the person who ran `sudo`; what `pipeosd` would do
+  to a box (restart it, change its firewall, mount a disk) it is refused
+  here, and it is shown no disks of the computer's.
+- While the command does not run, the machines that are up go on, none can
+  start, and nobody can be accepted. Started again, the cluster is as it
+  was, and each machine that starts waits for an Owner as a new one.
+- A new version: the command is stopped and started with it, and the
+  machines are started again.
+- Not built: that this member is left out of what is shared out among the
+  boxes ("Make a team", the measurement, "Update every box").
+
 ### How it is checked
 
+- `scripts/check-start`, the group `here`: the command in a network of its
+  own, and a virtual machine with no disk that starts from it twice, the
+  command stopped and started between.
 - `scripts/check-start`: a virtual machine with no disk, given the kernel
   and start-up image as GRUB would give them, fetches the image, checks it
   and starts; and stops, saying why, when one byte of the image is changed.

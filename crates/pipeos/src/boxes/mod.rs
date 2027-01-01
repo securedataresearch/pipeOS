@@ -1263,14 +1263,17 @@ impl Boxes {
             let seen: BTreeMap<String, u64> = state.peers.iter().map(at).collect();
             (seen, state.jobs.clone(), state.seen_read)
         };
-        if read && seen.is_empty() {
+        // a record that ends is dropped by pipeosd when it is told who was
+        // heard, so it is told also when nobody was: these pages may have
+        // started after the machine stopped
+        let ends = held(&self.state).members.all().any(|(_, member)| member.ends.is_some());
+        if read && seen.is_empty() && !ends {
             return Ok(());
         }
         let Response::Seen { seen, jobs } = self.door.ask(&Request::Seen { seen, jobs })? else {
             return Err(NOT_AN_ANSWER.into());
         };
-        // a record that ends was renewed or dropped while pipeosd answered
-        let ends = held(&self.state).members.all().any(|(_, member)| member.ends.is_some());
+        // and it was renewed or dropped while pipeosd answered
         if ends {
             self.change(&Request::Cluster {})?;
         }
