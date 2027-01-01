@@ -1,5 +1,6 @@
 #!/bin/sh
 # inputs: @programs scripts/door-stand-ins scripts/as-root image/build-tools.lock scripts/rows
+# long
 #
 # Jobs and the assistant are not root (#438), tried with the real programs and
 # real users: pipeosd runs as root (scripts/as-root), the dashboard's user

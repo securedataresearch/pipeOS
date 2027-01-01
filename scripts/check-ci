@@ -139,6 +139,24 @@ run --all
 ran code && ran docs && ran always && last "3 checks run, 0 failed, 0 skipped" && r=ok || r=no
 row "--all runs every check, also one that passed on the same files" "$r"
 
+# a long check is left for after the merge, and said; --long runs those
+# alone, and --all and --unchecked both kinds
+fresh
+sed -i '1a # long' "$t/repo/scripts/check-code"; g commit -q -a -m long
+echo two > "$t/repo/crates/door/lib.rs"; echo two > "$t/repo/docs/libraries.md"
+run
+[ "$rc" = 0 ] && ! ran code && ran docs && last "2 checks run, 0 failed, 0 skipped" \
+    && echo "$out" | grep -q '^left for after the merge (sh scripts/ci.sh --long): scripts/check-code$' && r=ok || r=no
+run --unchecked
+ran code || r=no
+rm -rf "$t/passed"
+run --long
+[ "$rc" = 0 ] && ran code && ! ran docs && ! ran always && last "1 checks run, 0 failed, 0 skipped" || r=no
+# and one that has passed on these files is not named again
+run
+! echo "$out" | grep -q '^left for after the merge' || r=no
+row "a check that says it is long is left out of the run before a merge, which names it; --long runs those alone, and the run after a merge both kinds" "$r"
+
 # `next` after a merge: nothing differs from it, and what the merge brought
 # has not passed here
 fresh
