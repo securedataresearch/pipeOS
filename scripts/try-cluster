@@ -154,6 +154,7 @@ def prepare(image):
             # which the image carries (scripts/build-trial)
             os.mkdir(f"{work}/signed")
             shutil.copy(image, f"{work}/signed/pipeos.squashfs")
+            os.symlink(f"{os.path.dirname(image)}/tool-packages", f"{work}/signed/tool-packages")
             seed = lambda name: open(f"{HERE}/image/trial-keys/{name}.seed").read().strip()
             keys = {"PIPEOS_RELEASE_KEY_ED25519": seed("ed25519"), "PIPEOS_RELEASE_KEY_ML_DSA_87": seed("ml-dsa-87")}
             subprocess.run([f"{os.path.dirname(image)}/pipeos-sign", "sign", "image", f"{work}/signed/pipeos.squashfs"],
