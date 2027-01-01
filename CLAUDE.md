@@ -54,10 +54,10 @@ belongs to the whole repository, not to a branch.
   same on the joined files, and pieces for the team of boxes through
   `scripts/pieces post`.
 - **After a merge the long checks run on `next`, and nobody waits for
-  them:** `sh scripts/ci.sh --long` here, and GitHub runs every check but
-  `scripts/check-start` (`.github/workflows/ci.yml`). A failed run on
+  them:** `sh scripts/ci.sh --long` here. Nothing is run at GitHub (since
+  2027-01-01: every check runs on this workstation). A failed run on
   `next` is put right before anything else is merged; `scripts/pieces
-  merge` refuses while GitHub's last finished run failed.
+  merge` refuses while the last such run here failed.
 - A check is long when it takes more than about three minutes here. One
   that is made shorter loses its `# long` line. A row that must start a
   virtual machine, or wait for a real timer, says what it costs in its
@@ -66,9 +66,8 @@ belongs to the whole repository, not to a branch.
   that fails by chance is fixed when it fails, and prints enough when it
   does to show why.
 - An issue is edited once, at the merge: the lines ticked, and the number.
-- **Before a release's tag:** `sh scripts/ci.sh --all` on `next` here,
-  GitHub's own run on that commit passed, and `scripts/rehearse-release
-  VERSION`, which runs every step of GitHub's release workflow with the
+- **Before a release's tag:** `sh scripts/ci.sh --all` on `next` here, and
+  `scripts/rehearse-release VERSION`, which runs every step of GitHub's release workflow with the
   trial's keys and publishes nothing.
 - `scripts/check-image` builds the real system image and
   `scripts/check-start` starts it in virtual machines. They need

@@ -1,6 +1,6 @@
 #!/bin/sh
 # Run the checks in scripts/ that this change can reach. Run it here before
-# pushing: GitHub runs it on `next` after a merge, not on a pull request. A check is any
+# pushing. Nothing is run at GitHub (since 2027-01-01). A check is any
 # executable scripts/check-*.
 #
 #   scripts/ci.sh [--all | --unchecked | --long] [--only CHECK | --not CHECK]
@@ -13,14 +13,13 @@
 # and is left out of a run before a merge, which is this script with no
 # option: that run is to take minutes, and a merge waits for it. The long
 # ones run after the merge, where nobody waits: --long runs them alone,
-# those that have not passed on these files, as --unchecked does; and --all and --unchecked, which GitHub runs on `next` after each merge,
-# run both kinds. --only runs the check it names, long or not. A check
+# those that have not passed on these files, as --unchecked does; and --all
+# and --unchecked run both kinds. --only runs the check it names, long or not. A check
 # made short enough loses the line (CLAUDE.md).
 #
 # --only check-start runs that check alone and --not check-start every
-# other one, so two machines can share a run between them (GitHub does:
-# .github/workflows/ci.yml). Which checks the change reaches is decided the
-# same way in both.
+# other one, so two machines can share a run between them. Which checks
+# the change reaches is decided the same way in both.
 #
 # A check says what it depends on in one line near its top:
 #
@@ -51,9 +50,14 @@
 # that is not remembered to have passed on these files: --unchecked is for
 # `next` itself after a merge, where nothing differs from `next`.
 #
-# --all, or PIPEOS_CI_ALL=1, runs every check, remembered or not. GitHub
-# does that when its workflow is started by hand: it is what finds an inputs line that leaves
-# something out. When in doubt, a check runs.
+# --all, or PIPEOS_CI_ALL=1, runs every check, remembered or not: it is
+# what finds an inputs line that leaves something out, and it is run before
+# a release. When in doubt, a check runs.
+#
+# A run of the long checks on `next` itself (--long, --unchecked or --all,
+# with neither --only nor --not) writes how it ended to
+# ~/.cache/pipeos/after-merge (PIPEOS_CI_AFTER): the commit, and its last
+# line. scripts/pieces merges nothing while that says a check failed.
 set -eu
 cd "$(dirname "$0")/.."
 
@@ -270,5 +274,12 @@ for c in $broken; do
         || echo "  no row of it failed: it ended badly by itself, see what it said above"
 done
 [ -z "$later" ] || echo "left for after the merge (sh scripts/ci.sh --long):$later"
-echo "$ran checks run, $failed failed, $skipped skipped, in $(($(date +%s) - began)) s"
+ended="$ran checks run, $failed failed, $skipped skipped, in $(($(date +%s) - began)) s"
+if [ "$long" != no ] && [ -z "$only$not" ] && here=$(git rev-parse HEAD 2>/dev/null) &&
+    [ "$here" = "$(git rev-parse "${PIPEOS_CI_BASE:-origin/next}" 2>/dev/null)" ]; then
+    after=${PIPEOS_CI_AFTER:-$HOME/.cache/pipeos/after-merge}
+    mkdir -p "$(dirname "$after")"
+    printf '%s\n%s\n%s\n' "$failed" "$here" "$ended" > "$after"
+fi
+echo "$ended"
 [ "$failed" -eq 0 ]

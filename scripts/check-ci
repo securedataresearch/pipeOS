@@ -15,6 +15,8 @@ unset PIPEOS_CI_ALL GITHUB_STEP_SUMMARY
 export PIPEOS_CI_BASE=base
 # what passed is remembered here, and forgotten with each fresh repository
 export PIPEOS_CI_PASSED="$t/passed"
+# how a run of the long checks on `base` ended
+export PIPEOS_CI_AFTER="$t/after"
 
 g() { git -C "$t/repo" -c user.name=check -c user.email=check@invalid "$@"; }
 check() { # check NAME [INPUTS]: a stand-in that passes, unless a file FAIL-NAME is there
@@ -94,7 +96,7 @@ run
 ran docs && ran always && skipped code && last "2 checks run, 0 failed, 1 skipped" && r=ok || r=no
 row "a change to a check runs that check, and not one it is no input of" "$r"
 
-for touched in scripts/ci.sh .github/workflows/ci.yml; do
+for touched in scripts/ci.sh .github/workflows/release-next.yml; do
     fresh
     mkdir -p "$t/repo/$(dirname "$touched")"; echo "# more" >> "$t/repo/$touched"
     g add -A; g commit -q -m touched
@@ -245,3 +247,16 @@ row "a file the checks read keeps its own names apart from theirs: they begin wi
 
 echo "$((n))/$n rows run"
 exit "$fail"
+
+# scripts/pieces merges nothing after this: it reads the first line
+fresh
+: > "$t/repo/FAIL-code"; g add -A; g commit -q -m broken; g branch -q -f base
+run --long
+[ "$rc" = 1 ] && [ "$(sed -n 1p "$t/after")" = 1 ] && [ "$(sed -n 2p "$t/after")" = "$(g rev-parse HEAD)" ] && r=ok || r=no
+rm "$t/repo/FAIL-code"; g add -A; g commit -q -m mended
+run --long
+[ ! -s "$t/after" ] || [ "$(sed -n 2p "$t/after")" != "$(g rev-parse HEAD)" ] || r=no
+g branch -q -f base
+run --long
+[ "$(sed -n 1p "$t/after")" = 0 ] || r=no
+row "a run of the long checks on next writes down how it ended, and a run on a branch does not" "$r"

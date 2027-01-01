@@ -15,16 +15,17 @@ A post is looked for on the board after it was made, and it is an error
 when it is not there: pipe has said "posted" of one that was lost while its
 relay was being put out (2026-12-25).
 
-A merge is refused when the last run of GitHub's on next that ran to its
-end failed (--repair: these pull requests put that right), when a team's
+A merge is refused when the last run of the long checks on next here
+(sh scripts/ci.sh --long) failed (--repair: these pull requests put that
+right), when a team's
 piece has no verdict on what is in it now, and when next or a pull request
-changed while the checks ran. A run that goes on stops no merge: the merge
-stops it, and the run that the merge starts does what it had left
-(.github/workflows/ci.yml). For this workstation: it uses gh and pipe as they are
+changed while the checks ran. A run that goes on stops no merge. Nothing is
+run at GitHub. For this workstation: it uses gh and pipe as they are
 signed in here. No part of a box.
 """
 
 import json
+import os
 import re
 import subprocess
 import sys
@@ -78,13 +79,16 @@ def ask(box, subject):
 
 
 def next_is_sound(repair):
-    """Whether the last run on next that ran to its end passed. One that a
-    later merge stopped says nothing, and one that goes on is not waited for."""
-    runs = json.loads(said("gh", "run", "list", "-R", REPOSITORY, "--workflow", "ci-next", "--branch", "next",
-                           "--limit", "30", "--json", "status,conclusion,url"))
-    ended = [r for r in runs if r["status"] == "completed" and r["conclusion"] not in ("cancelled", "skipped")]
-    if ended and ended[0]["conclusion"] != "success" and not repair:
-        no(f"GitHub's run on next ended as {ended[0]['conclusion']}. That is put right first (--repair): {ended[0]['url']}")
+    """Whether the last run of the long checks on next here passed
+    (scripts/ci.sh writes it down). One that goes on is not waited for."""
+    written = os.environ.get("PIPEOS_CI_AFTER") or os.path.expanduser("~/.cache/pipeos/after-merge")
+    try:
+        with open(written) as f:
+            failed, commit, last = f.read().splitlines()[:3]
+    except (OSError, ValueError):
+        return
+    if failed != "0" and not repair:
+        no(f"the long checks on next failed here, at {commit[:7]}: {last}. That is put right first (--repair)")
 
 
 def pull(number):
