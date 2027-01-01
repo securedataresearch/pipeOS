@@ -149,7 +149,8 @@ run
     && echo "$out" | grep -q '^left for after the merge (sh scripts/ci.sh --long): scripts/check-code$' && r=ok || r=no
 run --unchecked
 ran code || r=no
-rm -rf "$t/passed"
+# on `next` itself, where nothing differs from `next`
+rm -rf "$t/passed"; g commit -q -a -m both; g branch -q -f base
 run --long
 [ "$rc" = 0 ] && ran code && ! ran docs && ! ran always && last "1 checks run, 0 failed, 0 skipped" || r=no
 # and one that has passed on these files is not named again
