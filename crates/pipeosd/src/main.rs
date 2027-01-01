@@ -86,6 +86,9 @@ struct Settings {
     back_up_every: Duration,
     watchdog: Option<PathBuf>,
     egress_test: egress::TestOptions,
+    /// This is not a box but a program on a computer
+    /// (`scripts/start-machines`): it holds the cluster and does no work.
+    no_work: bool,
 }
 
 const USAGE: &str = "usage: pipeosd --allow-uid UID [--socket PATH] [--sys-root DIR] [--health-limit SECONDS]
@@ -93,7 +96,7 @@ const USAGE: &str = "usage: pipeosd --allow-uid UID [--socket PATH] [--sys-root 
                [--dev-root DIR] [--command-line FILE] [--boot-dir DIR]
                [--release-keys DIR] [--build-tools FILE] [--working-dir DIR]
                [--write-out-every SECONDS]
-               [--watchdog FILE]
+               [--watchdog FILE] [--no-work]
        pipeosd --version
 
   --allow-uid UID   the one user whose requests are carried out (required)
@@ -126,6 +129,9 @@ const USAGE: &str = "usage: pipeosd --allow-uid UID [--socket PATH] [--sys-root 
   --back-up-every SECONDS
                     how long after a backup the box makes the next by itself
                     (default 86400)
+  --no-work         this is a program on a computer that is not a box: it
+                    holds its cluster and starts machines, says so in the
+                    member list, and runs no job and no update
   --watchdog FILE   hold off the machine's watchdog, FILE, while this program
                     answers. Once it has, the machine restarts when this
                     program ends";
@@ -146,6 +152,7 @@ fn parse_args(mut args: impl Iterator<Item = String>) -> Result<Option<Settings>
     let mut write_out_every = Duration::from_secs(3600);
     let mut back_up_every = Duration::from_secs(24 * 3600);
     let mut watchdog = None;
+    let mut no_work = false;
     let mut egress_test = egress::TestOptions::default();
     let mut release_keys = PathBuf::from(release::signature::Keys::IN_THE_IMAGE);
     let mut build_tools = PathBuf::from(tools::LIST_IN_THE_IMAGE);
@@ -163,6 +170,7 @@ fn parse_args(mut args: impl Iterator<Item = String>) -> Result<Option<Settings>
             "--boot-dir" => boot_dir = Some(PathBuf::from(value("--boot-dir")?)),
             "--working-dir" => working_dir = Some(PathBuf::from(value("--working-dir")?)),
             "--watchdog" => watchdog = Some(PathBuf::from(value("--watchdog")?)),
+            "--no-work" => no_work = true,
             "--egress-test-loopback" => egress_test.allow_loopback = true,
             "--egress-test-roots" => egress_test.roots = Some(value("--egress-test-roots")?.into()),
             "--egress-test-host" => {
@@ -212,6 +220,7 @@ fn parse_args(mut args: impl Iterator<Item = String>) -> Result<Option<Settings>
         back_up_every,
         watchdog,
         egress_test,
+        no_work,
         socket,
         allow_uid,
         manage_uid,

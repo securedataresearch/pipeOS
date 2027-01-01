@@ -119,6 +119,19 @@ pub fn set_serving(state: State, on: bool) -> Result<(), String> {
     Ok(())
 }
 
+/// Writes into the member list that this member is a program on a computer
+/// and does none of the cluster's work, once.
+pub fn set_no_work(state: State) -> Result<(), String> {
+    let _one = one_at_a_time();
+    let cluster = Cluster(state);
+    let saved = cluster.change(|_, _| Ok(()))?;
+    let me = identity(&saved)?.known_by().id();
+    if saved.members.get(&me).is_some_and(|member| !member.no_work) {
+        cluster.change(|me, members| members.set_no_work(me).map(|_| ()).map_err(|e| e.to_string()))?;
+    }
+    Ok(())
+}
+
 /// Whether the member list names this box as the one that starts them.
 pub fn serves_here(state: State) -> Result<bool, String> {
     let _one = one_at_a_time();

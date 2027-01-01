@@ -145,6 +145,12 @@ pub struct Member {
     /// last for this box: of two, the one set last.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub served: u32,
+    /// It is a program on a computer that is not a box
+    /// (`scripts/start-machines`): it holds the cluster and does none of
+    /// its work, so it gets no role. It says so itself, and it stays so.
+    /// Not written while it is not, as above.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub no_work: bool,
 }
 
 #[expect(clippy::trivially_copy_pass_by_ref, reason = "serde hands it a reference")]
@@ -187,6 +193,7 @@ impl Member {
             ends: self.ends.zip(other.ends).map(|(one, two)| one.max(two)),
             serves,
             served,
+            no_work: self.no_work || other.no_work,
         }
     }
 }
@@ -213,6 +220,8 @@ pub enum NotDone {
     /// The box's record ends: a machine with no disk, which has no system
     /// to hand out.
     Ends,
+    /// It does no work, so it has no role.
+    NoWork,
 }
 
 impl fmt::Display for NotDone {
@@ -225,6 +234,7 @@ impl fmt::Display for NotDone {
             Self::TooOften => "that box has been changed too often",
             Self::Lasts => "that box's record lasts, and is given no end",
             Self::Ends => "that machine has no disk, and no machine can start from it",
+            Self::NoWork => "that member is a program on a computer, which holds the cluster and does none of its work",
         })
     }
 }
@@ -347,6 +357,7 @@ impl Members {
             ends,
             serves: false,
             served: 0,
+            no_work: false,
         };
         match self.0.entry(id.into()) {
             Entry::Occupied(there) if !there.get().removed => return Err(NotDone::Already),
@@ -390,8 +401,10 @@ impl Members {
     /// Gives a box a role, or with none takes its role away. A role is one
     /// box's: the box that had it has none after.
     pub fn give_role(&mut self, id: &str, role: Option<Role>) -> Result<(), NotDone> {
-        if self.get(id).is_none() {
-            return Err(NotDone::NotAMember);
+        match self.get(id) {
+            None => return Err(NotDone::NotAMember),
+            Some(member) if member.no_work && role.is_some() => return Err(NotDone::NoWork),
+            Some(_) => {}
         }
         for (other, member) in &mut self.0 {
             let had = role.is_some() && member.role == role && other != id;
@@ -406,11 +419,12 @@ impl Members {
         Ok(())
     }
 
-    /// Makes the cluster a team: the first four boxes, in the order they
-    /// joined, are given the four roles. A cluster of three is a team too,
-    /// and its third box tests and runs.
+    /// Makes the cluster a team: the first four boxes that do work, in the
+    /// order they joined, are given the four roles. A cluster of three is
+    /// a team too, and its third box tests and runs.
     pub fn make_team(&mut self) -> Result<(), NotDone> {
-        let first: Vec<String> = self.now().iter().take(4).map(|(id, _)| (*id).to_string()).collect();
+        let working = self.now().into_iter().filter(|(_, member)| !member.no_work);
+        let first: Vec<String> = working.take(4).map(|(id, _)| id.to_string()).collect();
         let roles: &[Role] = if first.len() >= Role::ALL.len() {
             &Role::ALL
         } else {
@@ -423,6 +437,20 @@ impl Members {
             self.give_role(id, Some(*role))?;
         }
         Ok(())
+    }
+
+    /// Writes that this member holds the cluster and does none of its work.
+    /// A role it had is taken from it. Whether the list changed.
+    pub fn set_no_work(&mut self, id: &str) -> Result<bool, NotDone> {
+        let member = self.get(id).ok_or(NotDone::NotAMember)?;
+        if member.no_work {
+            return Ok(false);
+        }
+        self.give_role(id, None)?;
+        if let Some(member) = self.0.get_mut(id) {
+            member.no_work = true;
+        }
+        Ok(true)
     }
 
     /// Switches on or off that machines with no disk start from a box. It is
@@ -791,6 +819,30 @@ mod tests {
         assert_eq!(merged(&list, &old).serving(), None);
         list.set_serving("a", true).unwrap();
         assert_eq!(merged(&list, &old).serving(), Some("a"));
+    }
+
+    #[test]
+    fn a_member_that_does_no_work_gets_no_role_and_stays_so_on_every_box() {
+        let mut list = cluster(&["a", "b", "c", "d", "e"]);
+        list.give_role("a", Some(Role::Tester)).unwrap();
+        let before = list.clone();
+        assert_eq!(list.set_no_work("a"), Ok(true));
+        assert_eq!(list.set_no_work("a"), Ok(false));
+        assert_eq!(list.get("a").unwrap().role, None);
+        assert_eq!(list.give_role("a", Some(Role::Tester)), Err(NotDone::NoWork));
+        list.make_team().unwrap();
+        let with_roles: Vec<&str> = list
+            .now()
+            .into_iter()
+            .filter(|(_, one)| one.role.is_some())
+            .map(|(id, _)| id)
+            .collect();
+        assert_eq!(with_roles, ["b", "c", "d", "e"]);
+        // a copy of the list from before does not undo it
+        list.merge_at(before, 64, 0);
+        assert!(list.get("a").unwrap().no_work);
+        assert_eq!(list.get("a").unwrap().role, None);
+        assert_eq!(list.set_no_work("z"), Err(NotDone::NotAMember));
     }
 
     #[test]

@@ -1157,6 +1157,10 @@ echo "pressed: $(ask /cluster/start-others -d on=yes)"
 : > "$t/one"
 accept; first=$name
 echo "first: $first, digits: ${digits:-none}, it: $(curl -sk -m 5 https://10.9.0.87/ready | tr '\n' ' ')"
+# it is no box: it says so in the list and on its page, and runs no job
+printf '#!/bin/sh\n' > "$t/job"
+ask /cluster >/dev/null
+echo "what it is: $(words | grep -c 'desk [A-Za-z ,.]*a program on a computer, does no work'), in the list: $(grep -c '"no_work":true' "$t/at/cluster/state/cluster"), a job: $("$t/at/releases/2027.03/usr/bin/pipeos" --socket /run/pipeos/door/door.sock set-job tidy "$t/job" 2>&1 | grep -c 'does no work')"
 kill "$command"; wait "$command"
 echo "left running: $(pgrep -f "$t/at/releases" | wc -l), left in /run: $(ls /run | grep -c pipeos)"
 echo stopped > "$t/one"
@@ -1199,6 +1203,8 @@ if grep -q '^again: signed in after [0-9]* s, named: Home - desk, serving said: 
     && grep -q "^the first one's record: 0 after" "$t/saw"; then r=ok
 else r=no; cat "$t/saw"; fi
 row "started again, that cluster has its name, its Owner and its switch as they were; the machine that starts is accepted as a new one, and the record of the one that stopped goes by itself" "$r"
+if grep -q '^what it is: 1, in the list: 1, a job: 1' "$t/saw"; then r=ok; else r=no; grep '^what it is' "$t/saw" || true; fi
+row "that computer says in the member list and on its page that it is a program and does no work, and a job is refused there" "$r"
 rm -rf "$t/signed" "$t/at"
 }
 

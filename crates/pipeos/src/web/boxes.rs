@@ -168,7 +168,8 @@ impl Web {
         let mut body = problem(why, Warning::ClusterRefused) + &self.live(who) + &one_list(&self.boxes.work(who));
         let others: Vec<Shown> = self.boxes.members().into_iter().filter(|one| !one.is_this).collect();
         if is_owner(who) && !others.is_empty() {
-            let all = self.boxes.members();
+            // the boxes that do work: a program on a computer has no role
+            let all: Vec<Shown> = self.boxes.members().into_iter().filter(|one| !one.no_work).collect();
             let held: Vec<cluster::Role> = all.iter().filter_map(|one| one.role).collect();
             // three that are a team become four when a fourth has joined
             let a_team = cluster::Role::are_a_team(&held) && (all.len() < 4 || held.len() >= 4);
@@ -559,6 +560,9 @@ fn member(one: &Shown, empty: bool) -> String {
     if let Some(role) = one.role {
         second.insert(0, role.called().to_string());
     }
+    if one.no_work {
+        second.push("a program on a computer, does no work".into());
+    }
     if one.up {
         if one.no_disk {
             second.push("no disk".into());
@@ -578,7 +582,7 @@ fn member(one: &Shown, empty: bool) -> String {
     };
     let end = if one.is_this {
         status("quiet", "This box")
-    } else if one.up && empty && !one.no_disk {
+    } else if one.up && empty && !one.no_disk && !one.no_work {
         link_button(
             Look::Soft,
             &format!("https://{}.local/setup/back", one.name),

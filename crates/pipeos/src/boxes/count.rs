@@ -261,7 +261,8 @@ impl Boxes {
     pub(super) fn call_to_count(self: &Arc<Self>) {
         let up: Vec<(String, String, Option<Ipv4Addr>)> = {
             let state = held(&self.state);
-            let members = state.members.now().into_iter();
+            // a member that is a program on a computer does no work
+            let members = state.members.now().into_iter().filter(|(_, member)| !member.no_work);
             let up = members.filter_map(|(id, member)| {
                 let peer = state.peers.get(id).filter(|peer| peer.heard.elapsed() < QUIET);
                 (id == self.id || peer.is_some())

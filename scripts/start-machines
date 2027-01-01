@@ -178,9 +178,14 @@ for name in reboot nft mount umount; do
 done
 chmod 0755 "$run/bin"/*
 
+# it says in the member list that it is no box and does no work, if it is
+# of a version that knows how (after 2026.12.14)
+no_work=''
+! grep -aq -e '--no-work' "$root/usr/sbin/pipeosd" || no_work=--no-work
+# shellcheck disable=SC2086  # a word or none
 ( PATH="$run/bin:$PATH" become plain "$root/usr/sbin/pipeosd" --allow-uid "$uid" --socket "$run/door/door.sock" \
     --data-volume "$folder/cluster" --mounts "$run/mounts" --dev-root "$run/dev" --boot-dir "$run/boot" \
-    --release-keys "$keys" ) 2>>"$folder/pipeosd.log" &
+    --release-keys "$keys" $no_work ) 2>>"$folder/pipeosd.log" &
 pids="$pids $!"
 n=0
 until [ -S "$run/door/door.sock" ]; do

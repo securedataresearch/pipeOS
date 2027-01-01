@@ -15,6 +15,10 @@ use crate::{
 };
 
 /// The whole of what `pipeosd` can do. One arm per request on the list.
+/// What a program on a computer says to work it is asked to do.
+const NO_WORK: &str = "this member of the cluster is a program on a computer and not a box: it holds the cluster and \
+                       starts machines, and does no work. Jobs run on the boxes, and its version is the one it was started with";
+
 pub fn carry_out(request: &Request, settings: &Settings) -> Response {
     carried_out(request, settings).unwrap_or_else(|reason| Response::Refused { reason })
 }
@@ -26,6 +30,23 @@ fn carried_out(request: &Request, settings: &Settings) -> Result<Response, Strin
     let data = &settings.data_volume;
     let members = || membership::Cluster::of(state::State::at(&settings.state_dir));
     let mounted = || health::data_volume_is_mounted(&places(settings));
+    // a program on a computer that is not a box holds its cluster, and is
+    // no place to run a job or to write a system to
+    if settings.no_work
+        && matches!(
+            request,
+            Request::Update { .. }
+                | Request::Install {}
+                | Request::GoBack {}
+                | Request::RunJob { .. }
+                | Request::SetJob { .. }
+                | Request::StartDraft { .. }
+                | Request::AskForJob { .. }
+                | Request::AskTeam { .. }
+        )
+    {
+        return Err(NO_WORK.into());
+    }
     Ok(match request {
         Request::Version {} => Response::Version {
             version: release::Version::built_as_text(),
@@ -411,6 +432,9 @@ fn carried_out(request: &Request, settings: &Settings) -> Result<Response, Strin
                 && volume::state(run_dir(settings)).is_some_and(door::VolumeState::is_shut)
             {
                 return Err("that box is locked, or its security chip is off, and it would keep nothing".into());
+            }
+            if settings.no_work {
+                membership::set_no_work(state::State::at(&settings.state_dir))?;
             }
             let answer = membership::answer(request, state::State::at(&settings.state_dir))?;
             // a list that came from another box may say that another one
