@@ -133,3 +133,29 @@ What was seen, from the workstation:
 So a cluster whose only box has no disk was started from a computer that
 does not run pipeOS. Not yet tried: a job on that box; several such boxes
 at once; everything switched off and on again.
+
+## No disk, started from a box of the team (2027-01-01)
+
+The team's four boxes, sticks in, and the fifth box of the try above on
+its built-in port. All on the office's one network.
+
+- **The four were updated first.** "Update every box" on box-1, from
+  2026.12.13 to 2026.12.15: one box at a time, all four back and healthy
+  in 3 minutes 30 seconds.
+- **box-1 was switched to start machines**, and the command on the
+  workstation was stopped, so that one box alone answered.
+- **The fifth box was switched off and on.** It asked the network, was
+  answered by box-1 (which is on the network by its Mellanox card), and
+  came up with no disk on 2026.12.15. So the office's switch lets a box
+  answer a machine that asks.
+- **It waited on box-1's Cluster page**: "ThinkCentre M920q, serial ends
+  RV4V. No disk", with six digits. The box's own page showed the same
+  digits beside three others, one for each box of the cluster.
+- **Accepted, it is box-5**: "Working, no disk, version 2026.12.15" in the
+  list of all four boxes, and its own page names the four.
+
+The clicks were made over ssh as the user `manage` (`pipeos press`), and
+the digits read from the box's page and not its screen.
+
+Not yet tried: a job on box-5; box-1 switched off and on again while box-5
+runs; several machines with no disk at once.
