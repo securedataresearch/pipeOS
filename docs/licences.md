@@ -26,23 +26,27 @@ When a lock or `vendor/` changes, this page is read again.
 
 ## What the GPL programs ask of whoever hands out a release
 
-1. **A copy of the licence goes with the programs. Today it does not.**
-   Alpine keeps licence texts in separate packages, and the image has
-   none of them. The same holds for the notices the MIT and BSD licences
-   ask to be kept. To be put right: the texts in the image, or in a file
-   beside each release.
+1. **A copy of the licence goes with the programs.** The image carries
+   them under `/usr/share/licenses` (since 2026.12.16): ours, those of
+   the libraries built into our programs, the texts of the GNU licences
+   and the others many packages share, the licence of each package for
+   which Alpine publishes one, and `PACKAGES`, which the build writes: a
+   line for every package with the licence Alpine states and the place of
+   its source. `scripts/check-image` has the row. Not carried: the
+   copyright notice of each package under MIT, BSD or ISC for which
+   Alpine publishes no licence file; those are in its source, which
+   `PACKAGES` names.
 2. **The source is offered.** A release points at Alpine for the sources
-   of its packages (decided 2026-12-24, #690). Whether that is enough,
-   since Alpine removes old versions, is a question for somebody who
-   knows the GPL (#551).
+   of its packages (decided 2026-12-24, #690), and that is enough
+   (decided 2027-01-01, #706).
 3. **GPL version 3, on a box that is sold.** GRUB, `bash`, `coreutils`,
    `findutils`, `grep`, `sed`, `gawk`, `nano`, `rsync`, `samba`,
-   `util-linux` and a few libraries are under version 3, which says that whoever sells
-   a device with them must let its owner put changed versions on it. A
-   box accepts only releases signed with our keys, and its owner can
-   still write any system onto a stick and start from that, since Secure
-   Boot is off. Whether that is enough belongs to the same question
-   (#551).
+   `util-linux` and a few libraries are under version 3, which says that
+   whoever sells a device with them must let its owner put changed
+   versions on it. A box's owner can write any system onto a stick and
+   start from that, since Secure Boot is off, and that is enough
+   (decided 2027-01-01, #706). It is looked at again if Secure Boot is
+   ever switched on.
 
 ## Built into our programs: `vendor/`
 

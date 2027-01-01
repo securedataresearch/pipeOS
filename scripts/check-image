@@ -52,7 +52,7 @@ unsq -lln "$img" | awk '$NF ~ /^squashfs-root\// || / -> / {
         path=$0; sub(/^.*squashfs-root\//, "", path); sub(/ -> .*$/, "", path)
         print substr($1,1,1), $1, $2, path }' > "$t/entries"
 unsq -q -n -d "$t/x" "$img" usr/bin/pipeos usr/sbin/pipeosd etc/pipeos-release \
-    etc/group etc/passwd etc/shadow etc/apk/world lib/apk/db/installed >/dev/null 2>&1 || true
+    etc/group etc/passwd etc/shadow etc/apk/world lib/apk/db/installed usr/share/licenses >/dev/null 2>&1 || true
 
 cmp -s "$t/x/usr/bin/pipeos" "$a/pipeos" && cmp -s "$t/x/usr/sbin/pipeosd" "$a/pipeosd" && r=ok || r=no
 row "it holds the two programs that were built from the tag" "$r"
@@ -66,6 +66,16 @@ awk '/^P:/{p=substr($0,3)} /^V:/{print p "-" substr($0,3)}' "$t/x/lib/apk/db/ins
 grep -v '^#' image/packages.lock | sed 's|.*/||; s|\.apk$||' | sort > "$t/locked"
 if cmp -s "$t/installed" "$t/locked"; then r=ok; else r=no; diff "$t/installed" "$t/locked" | head -5; fi
 row "the packages installed in it are exactly the locked ones" "$r"
+
+# the licences go with the programs (#706, docs/licences.md): ours, the GNU
+# ones' texts, and a line for every package with the licence Alpine states
+l=$t/x/usr/share/licenses
+awk '/^[^ ]/{print $1 "-" $2}' "$l/PACKAGES" 2>/dev/null | sort > "$t/listed"
+if cmp -s "$t/listed" "$t/locked" && [ "$(grep -c '^    licence: .' "$l/PACKAGES")" = "$(wc -l < "$t/locked")" ] \
+    && cmp -s "$l/pipeos/LICENSE" LICENSE && cmp -s "$l/pipeos/NOTICE" NOTICE && [ -s "$l/pipeos/libraries/serde/LICENSE-APACHE" ] \
+    && grep -q 'GNU GENERAL PUBLIC LICENSE' "$l/common/GPL-2.0" && grep -q 'Version 3, 29 June 2007' "$l/common/GPL-3.0"; then r=ok
+else r=no; diff "$t/listed" "$t/locked" | head -5; ls "$l" 2>&1 | head; fi
+row "the image carries its licences: ours, the texts of the GNU licences, and a list of every package with its licence and where its source is" "$r"
 
 grep -v '^[[:space:]]*#' image/packages | grep -v '^[[:space:]]*$' | sort > "$t/chosen"
 cmp -s "$t/chosen" "$t/x/etc/apk/world" && r=ok || r=no
@@ -82,6 +92,9 @@ awk '/^F:/{d=substr($0,3)} /^R:/{print (d==""?"":d"/") substr($0,3)}' "$t/x/lib/
 printf '%s\n' usr/bin/pipeos usr/sbin/pipeosd etc/pipeos-release boot/initramfs-pipeos usr/share/pipeos/boot-partition usr/share/pipeos/netboot/grubx64.efi usr/share/pipeos/netboot/grub.cfg \
     usr/share/pipeos/build-tools.lock etc/pipeos/release-keys/ed25519 etc/pipeos/release-keys/ml-dsa-87 > "$t/ours"
 ( cd image/system && find . -type f | sed 's|^\./||' ) >> "$t/ours"
+# and the licences the build puts there (scripts/assemble-image)
+printf '%s\n' usr/share/licenses/PACKAGES usr/share/licenses/pipeos/LICENSE usr/share/licenses/pipeos/NOTICE usr/share/licenses/pipeos/libraries/cantarell/LICENSE >> "$t/ours"
+( cd vendor && find . -maxdepth 2 -type f \( -iname 'LICEN[CS]E*' -o -iname 'COPYING*' -o -iname 'UNLICENSE*' -o -iname 'NOTICE*' \) | sed 's|^\./|usr/share/licenses/pipeos/libraries/|' ) >> "$t/ours"
 strays() { # strays GENERATED-LIST: files nobody accounts for
     grep -v '^[[:space:]]*#' "$1" | grep -v '^[[:space:]]*$' | sed 's/[.+]/\\&/g; s/\*/[^\/]*/g; s/^/^/; s/$/$/' > "$t/generated.re"
     awk '$1 == "-" { print $4 }' "$t/entries" | sort | comm -23 - "$t/owned" | grep -v -x -F -f "$t/ours" | grep -v -E -f "$t/generated.re" || true
