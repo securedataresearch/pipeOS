@@ -1174,7 +1174,8 @@ accept() {
     i=0; until waits / || waits /cluster || [ "$i" -ge 240 ]; do i=$((i + 1)); sleep 1; done
     sed -n '/A machine with no disk is waiting/,$p' "$t/page" > "$t/waits"
     digits=$(grep -o 'check [0-9][0-9][0-9] [0-9][0-9][0-9]' "$t/waits" | head -n 1)
-    ask /cluster/accept -d "$(grep -o 'type="hidden" name="[0-9a-f]\{32\}"' "$t/waits" | head -n 1 | cut -d'"' -f4)=on" >/dev/null
+    id=$(grep -o 'type="hidden" name="[0-9a-f]\{32\}"' "$t/waits" | head -n 1 | cut -d'"' -f4)
+    ask /cluster/accept -d "$id=on" >/dev/null
     i=0; until ask /cluster >/dev/null && words | grep -q 'box-[0-9] Here, no disk' || [ "$i" -ge 60 ]; do i=$((i + 1)); sleep 1; done
     name=$(words | grep -o 'box-[0-9] Here, no disk' | head -n 1 | cut -d' ' -f1)
 }
@@ -1184,8 +1185,8 @@ i=0; until [ "$(ask /setup/name -d name=desk)" = 303 ] || [ "$i" -ge 30 ]; do i=
 ask /setup/you -d 'name=Sam&password=four ordinary words' >/dev/null
 echo "pressed: $(ask /cluster/start-others -d on=yes)"
 : > "$t/one"
-accept; first=$name
-echo "first: $first, digits: ${digits:-none}, it: $(curl -sk -m 5 https://10.9.0.87/ready | tr '\n' ' ')"
+accept; first=$id
+echo "first: $name, digits: ${digits:-none}, it: $(curl -sk -m 5 https://10.9.0.87/ready | tr '\n' ' ')"
 # it is no box: it says so in the list and on its page, and runs no job
 printf '#!/bin/sh\n' > "$t/job"
 ask /cluster >/dev/null
@@ -1201,9 +1202,12 @@ echo "again: signed in after $i s, named: $(words | grep -o 'Home - desk' | head
 : > "$t/two"
 accept
 echo "second: $name, digits: ${digits:-none}"
-# the record of the machine that stopped goes by itself
-i=0; until ask /cluster >/dev/null && ! words | grep -q "$first "; do [ "$i" -lt 300 ] || break; i=$((i + 1)); sleep 1; done
-echo "the first one's record: $(words | grep -c "$first ") after $i s"
+# the record of the machine that stopped goes by itself. By what the
+# machine is and not by its name: the second machine has the first one's
+# name when that record went before it came (2027-01-01)
+record() { grep -c "\"$first\"" "$t/at/cluster/state/cluster"; }
+i=0; until [ "$(record)" = 0 ]; do [ "$i" -lt 300 ] || break; i=$((i + 1)); sleep 1; done
+echo "the first one's record: $(record) after $i s"
 kill "$command" "$plug"; wait "$command"
 echo stopped > "$t/two"
 EOF
