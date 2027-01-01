@@ -1,5 +1,6 @@
 #!/bin/sh
 # inputs: @image docs/core.md scripts/rows
+# long
 # (Not crates/: a change to the programs alone is not run through this
 # check until it is merged, when every check runs. scripts/ci.sh.)
 #

@@ -3,7 +3,19 @@
 # pushing: GitHub runs it on `next` after a merge, not on a pull request. A check is any
 # executable scripts/check-*.
 #
-#   scripts/ci.sh [--all | --unchecked] [--only CHECK | --not CHECK]
+#   scripts/ci.sh [--all | --unchecked | --long] [--only CHECK | --not CHECK]
+#
+# A check that takes more than about three minutes here says so in a line
+# of its own:
+#
+#   # long
+#
+# and is left out of a run before a merge, which is this script with no
+# option: that run is to take minutes, and a merge waits for it. The long
+# ones run after the merge, where nobody waits: --long runs them alone,
+# and --all and --unchecked, which GitHub runs on `next` after each merge,
+# run both kinds. --only runs the check it names, long or not. A check
+# made short enough loses the line (CLAUDE.md).
 #
 # --only check-start runs that check alone and --not check-start every
 # other one, so two machines can share a run between them (GitHub does:
@@ -82,12 +94,16 @@ all=no
 again=no
 only=
 not=
-usage() { echo "usage: scripts/ci.sh [--all | --unchecked] [--only CHECK | --not CHECK]" >&2; exit 2; }
+# no: the long checks are left for after the merge. yes: both kinds. only:
+# the long ones alone
+long=no
+usage() { echo "usage: scripts/ci.sh [--all | --unchecked | --long] [--only CHECK | --not CHECK]" >&2; exit 2; }
 while [ $# -gt 0 ]; do
     case $1 in
-    --all) all=yes; again=yes ;;
-    --unchecked) all=yes ;;
-    --only) [ $# -ge 2 ] && [ -z "$only$not" ] || usage; only=$2; shift ;;
+    --all) all=yes; again=yes; long=yes ;;
+    --unchecked) all=yes; long=yes ;;
+    --long) long=only ;;
+    --only) [ $# -ge 2 ] && [ -z "$only$not" ] || usage; only=$2; long=yes; shift ;;
     --not) [ $# -ge 2 ] && [ -z "$only$not" ] || usage; not=$2; shift ;;
     *) usage ;;
     esac
@@ -97,7 +113,7 @@ if [ -n "$only$not" ] && [ ! -x "scripts/$only$not" ]; then
     echo "ci.sh: there is no scripts/$only$not" >&2
     exit 2
 fi
-[ "${PIPEOS_CI_ALL:-}" != 1 ] || { all=yes; again=yes; }
+[ "${PIPEOS_CI_ALL:-}" != 1 ] || { all=yes; again=yes; long=yes; }
 changed=$(mktemp)
 trap 'rm -rf "$PIPEOS_TRIAL" "$changed"' EXIT
 if [ "$all" = no ]; then
@@ -157,6 +173,7 @@ record() {
 
 ran=0
 failed=0
+later=''
 broken=''
 skipped=0
 began=$(date +%s)
@@ -190,6 +207,16 @@ for c in scripts/check-*; do
     [ -x "$c" ] || continue
     # another machine's share of the run: not run here, and not counted
     if [ "$c" = "scripts/$not" ] || { [ -n "$only" ] && [ "$c" != "scripts/$only" ]; }; then
+        continue
+    fi
+    if grep -q '^# long$' "$c"; then
+        if [ "$long" = no ]; then
+            # said only of one this change reaches and that has not passed
+            record=
+            if reaches "$c" && { ! record "$c" || [ ! -e "$record" ]; }; then later="$later $c"; fi
+            continue
+        fi
+    elif [ "$long" = only ]; then
         continue
     fi
     if ! reaches "$c"; then
@@ -242,5 +269,6 @@ for c in $broken; do
     grep '^FAIL \|^after row [0-9]* a wait ran out' "$side/${c#scripts/}.said" | sed 's/^/  /' | grep . \
         || echo "  no row of it failed: it ended badly by itself, see what it said above"
 done
+[ -z "$later" ] || echo "left for after the merge (sh scripts/ci.sh --long):$later"
 echo "$ran checks run, $failed failed, $skipped skipped, in $(($(date +%s) - began)) s"
 [ "$failed" -eq 0 ]

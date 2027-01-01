@@ -1,5 +1,6 @@
 #!/bin/sh
 # inputs: @image scripts/try-in-vm scripts/office-network scripts/make-broken-image scripts/next-version-list scripts/rows
+# long
 # (Not crates/: starting machines is the slowest thing here, so a change to
 # the programs alone starts none until it is merged, when every check runs.
 # A change to how pipeosd updates, goes back or meets its slots is tried
