@@ -68,6 +68,10 @@ update from that branch's releases.
   `docs/libraries.md` says why each is allowed. A build fetches no library.
 - `scripts/check-*` are the tests CI runs; `sh scripts/ci.sh` runs the ones
   a change can reach, and `sh scripts/ci.sh --all` every one.
+- `sudo scripts/start-machines VERSION` starts machines that have no disk
+  from this computer, over the network, and is their cluster's one member
+  with a disk. The computer need not run pipeOS
+  (`docs/boot-and-update.md`, section 15).
 - `scripts/try-cluster` starts four boxes in virtual machines and takes them
   from switched off to a measurement they do together. With `--look` it opens
   Firefox on their network instead, to go through it by hand.

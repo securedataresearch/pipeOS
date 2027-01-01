@@ -1,5 +1,5 @@
 #!/bin/sh
-# inputs: @image scripts/try-in-vm scripts/office-network scripts/make-broken-image scripts/next-version-list scripts/rows
+# inputs: @image scripts/try-in-vm scripts/office-network scripts/start-machines scripts/make-broken-image scripts/next-version-list scripts/rows
 # long
 # (Not crates/: starting machines is the slowest thing here, so a change to
 # the programs alone starts none until it is merged, when every check runs.
@@ -1098,7 +1098,111 @@ row "an Owner accepts a machine with no disk by its own button, and it is a memb
 rm -rf "$t/signed"
 }
 
-groups="first network clock watchdog update rejected frozen volume working kinds no_disk serving"
+g_here() { # a computer that is not a box, and a machine with no disk twice
+# a cluster whose one member with a disk is a program on a computer that
+# does not run pipeOS (#715, scripts/start-machines). The command runs in a
+# network of its own, with a cable to an office's network
+# (scripts/office-network --plug), as root there and nowhere else; the
+# machine with no disk is a virtual machine on that network. Then
+# everything is stopped and started again.
+mkdir -p "$t/signed" "$t/at/releases"
+cp "$img" "$t/signed/pipeos.squashfs"
+ln -s "$trial/tool-packages" "$t/signed/tool-packages"
+ln -s "$trial/pipeos-check" "$t/signed/pipeos-check"
+PIPEOS_RELEASE_KEY_ED25519=$(cat "$here/image/trial-keys/ed25519.seed") \
+    PIPEOS_RELEASE_KEY_ML_DSA_87=$(cat "$here/image/trial-keys/ml-dsa-87.seed") \
+    "$trial/pipeos-sign" sign image "$t/signed/pipeos.squashfs" || true
+# unpacked here: in that network's world of one user it cannot be
+unsq -no-xattrs -d "$t/at/releases/2027.03" "$t/signed/pipeos.squashfs" >/dev/null 2>&1 || true
+: > "$t/at/releases/2027.03/.whole"
+: > "$t/net.out"
+"$here/scripts/office-network" "$t/cable" "$t/heard" >> "$t/net.out" 2>&1 &
+net=$!
+i=0; until grep -q ready "$t/net.out" || [ "$i" -ge 100 ]; do i=$((i + 1)); sleep 0.1; done
+cat > "$t/inside" <<'EOF'
+# what is done in the command's own network: $1 this checkout, $2 the
+# group's directory. It says what it saw in $2/saw, and waits for the files
+# `one` and `two` to be answered with `stopped`
+here=$1 t=$2
+exec > "$t/saw" 2>&1
+mount -t tmpfs none /run
+ip link set lo up
+"$here/scripts/office-network" --plug "$t/cable" office 10.9.0.2/24 > "$t/plug.out" 2>&1 &
+plug=$!
+i=0; until grep -q plugged "$t/plug.out" || [ "$i" -ge 100 ]; do i=$((i + 1)); sleep 0.1; done
+start() {
+    HOME=$t/at "$here/scripts/start-machines" 2027.03 --card office --folder "$t/at" \
+        --image "$t/signed/pipeos.squashfs" --keys "$here/image/trial-keys" >> "$t/said" 2>&1 &
+    command=$!
+}
+ask() { path=$1; shift; curl -sk -m 10 -b "$t/jar" -c "$t/jar" -H "Origin: https://10.9.0.2" -o "$t/page" -w '%{http_code}' "$@" "https://10.9.0.2$path"; }
+words() { sed 's/<[^>]*>/ /g' "$t/page" | tr -s ' \n' ' '; }
+# accept: the machine that waits is accepted, and is a member that answers,
+# marked as having no disk: $name, with its $digits. It waits on the first
+# page of a box that is by itself, and else on the Cluster page
+waits() { ask "$1" >/dev/null && grep -q "A machine with no disk is waiting" "$t/page"; }
+accept() {
+    i=0; until waits / || waits /cluster || [ "$i" -ge 240 ]; do i=$((i + 1)); sleep 1; done
+    sed -n '/A machine with no disk is waiting/,$p' "$t/page" > "$t/waits"
+    digits=$(grep -o 'check [0-9][0-9][0-9] [0-9][0-9][0-9]' "$t/waits" | head -n 1)
+    ask /cluster/accept -d "$(grep -o 'type="hidden" name="[0-9a-f]\{32\}"' "$t/waits" | head -n 1 | cut -d'"' -f4)=on" >/dev/null
+    i=0; until ask /cluster >/dev/null && words | grep -q 'box-[0-9] Here, no disk' || [ "$i" -ge 60 ]; do i=$((i + 1)); sleep 1; done
+    name=$(words | grep -o 'box-[0-9] Here, no disk' | head -n 1 | cut -d' ' -f1)
+}
+start
+i=0; until grep -q 'its page: https://10.9.0.2/' "$t/said" 2>/dev/null || [ "$i" -ge 300 ]; do i=$((i + 1)); sleep 0.2; done
+i=0; until [ "$(ask /setup/name -d name=desk)" = 303 ] || [ "$i" -ge 30 ]; do i=$((i + 1)); sleep 1; done
+ask /setup/you -d 'name=Sam&password=four ordinary words' >/dev/null
+echo "pressed: $(ask /cluster/start-others -d on=yes)"
+: > "$t/one"
+accept; first=$name
+echo "first: $first, digits: ${digits:-none}, it: $(curl -sk -m 5 https://10.9.0.87/ready | tr '\n' ' ')"
+kill "$command"; wait "$command"
+echo "left running: $(pgrep -f "$t/at/releases" | wc -l), left in /run: $(ls /run | grep -c pipeos)"
+echo stopped > "$t/one"
+# again: nothing is set up and nothing pressed
+start
+i=0; until [ "$(ask /sign-in -d 'name=Sam&password=four ordinary words')" = 303 ] || [ "$i" -ge 60 ]; do i=$((i + 1)); sleep 1; done
+ask / >/dev/null
+echo "again: signed in after $i s, named: $(words | grep -o 'Home - desk' | head -n 1), serving said: $(grep -c 'machines with no disk start from here' "$t/said")"
+: > "$t/two"
+accept
+echo "second: $name, digits: ${digits:-none}"
+# the record of the machine that stopped goes by itself
+i=0; until ask /cluster >/dev/null && ! words | grep -q "$first "; do [ "$i" -lt 300 ] || break; i=$((i + 1)); sleep 1; done
+echo "the first one's record: $(words | grep -c "$first ") after $i s"
+kill "$command" "$plug"; wait "$command"
+echo stopped > "$t/two"
+EOF
+unshare -r -n -m sh "$t/inside" "$here" "$t" &
+inside=$!
+# until_file FILE [WORD]: it is there, or says so
+until_file() { i=0; until grep -q "${2:-}" "$1" 2>/dev/null || [ "$i" -ge "${3:-$VM_DEADLINE}" ]; do i=$((i + 1)); sleep 1; done; }
+until_file "$t/one"
+"$here/scripts/try-in-vm" --deadline 600 --no-disk "$t/cable" --tools "$top/tools" --until 'never said' "$t/h-first.log" >/dev/null 2>&1 &
+asking=$!
+until_file "$t/one" stopped 400
+kill "$asking" 2>/dev/null || true; wait "$asking" 2>/dev/null || true
+until_file "$t/two"
+"$here/scripts/try-in-vm" --deadline 900 --no-disk "$t/cable" --tools "$top/tools" --until 'never said' "$t/h-second.log" >/dev/null 2>&1 &
+asking=$!
+until_file "$t/two" stopped 700
+kill "$asking" "$net" "$inside" 2>/dev/null || true; wait "$asking" "$inside" 2>/dev/null || true
+if grep -q '^pressed: 303' "$t/saw" && grep -q '^first: box-2, digits: check [0-9 ]*, it: ready version 2027.03 health pass' "$t/saw" \
+    && grep -q '^start-machines: machines with no disk start from here: on office, as 10\.9\.0\.2, pipeOS 2027\.03' "$t/said" \
+    && grep -q 'initramfs-pipeos to 10\.9\.0\.87' "$t/said" \
+    && grep -q '^left running: 0, left in /run: 0' "$t/saw"; then r=ok
+else r=no; cat "$t/saw"; tail -n 12 "$t/said" "$t/at/pipeosd.log" "$t/at/pages.log" 2>/dev/null || true; fi
+row "a computer that is not a box runs a release's two programs, a machine with no disk starts from it and is accepted there; stopped, it leaves nothing running" "$r"
+if grep -q '^again: signed in after [0-9]* s, named: Home - desk, serving said: 2' "$t/saw" \
+    && grep -q '^second: box-[0-9], digits: check [0-9 ]*$' "$t/saw" \
+    && grep -q "^the first one's record: 0 after" "$t/saw"; then r=ok
+else r=no; cat "$t/saw"; fi
+row "started again, that cluster has its name, its Owner and its switch as they were; the machine that starts is accepted as a new one, and the record of the one that stopped goes by itself" "$r"
+rm -rf "$t/signed" "$t/at"
+}
+
+groups="first network clock watchdog update rejected frozen volume working kinds no_disk serving here"
 group() { # group NAME: its rows, in a directory of its own; in a shell of its own
     g=$1 t=$top/$1
     trap 'touch "$top/$g.ended"' EXIT

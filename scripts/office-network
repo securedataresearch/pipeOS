@@ -5,6 +5,7 @@ an address (DHCP) and leads nowhere. A helper for scripts/check-start and
 for trying by hand; it is not a check.
 
 usage: scripts/office-network SOCKET HEARD
+       scripts/office-network --plug SOCKET CARD ADDRESS/BITS
 
 Each machine is plugged in by scripts/try-in-vm (--cable SOCKET, or
 --no-disk SOCKET), which has QEMU connect its card to SOCKET. What one
@@ -24,6 +25,12 @@ HEARD gets one line for each thing said about addresses, by anyone:
 so that a check can read that a box gave out no address (0.0.0.0) and that
 the router's own answers were as they are without it. It runs until it is
 stopped, and prints "ready" when machines can be plugged in.
+
+With --plug it is not the network but a cable to it, for a program that is
+not a virtual machine (scripts/start-machines, in a check): it makes the
+card CARD here, with that address, plugs it into the network at SOCKET, and
+carries what is sent each way until it is stopped. It needs a network of
+the caller's own (unshare -r -n), and prints "plugged" when the card is up.
 """
 import os
 import socket
@@ -119,7 +126,34 @@ class Network:
             self.plugged.remove(one)
 
 
+def plug(at, card, address):
+    import fcntl
+    import subprocess
+    tap = os.open("/dev/net/tun", os.O_RDWR)
+    # a card that carries whole frames, with nothing before each
+    fcntl.ioctl(tap, 0x400454CA, struct.pack("16sH22x", card.encode(), 0x0002 | 0x1000))
+    subprocess.run(["ip", "addr", "add", address, "dev", card], check=True)
+    subprocess.run(["ip", "link", "set", card, "up"], check=True)
+    cable = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    cable.connect(at)
+
+    def out():
+        while True:
+            frame = os.read(tap, 65536)
+            cable.sendall(struct.pack("!I", len(frame)) + frame)
+
+    threading.Thread(target=out, daemon=True).start()
+    print("plugged", flush=True)
+    while True:
+        head = cable.recv(4, socket.MSG_WAITALL)
+        if len(head) < 4:
+            break
+        os.write(tap, cable.recv(struct.unpack("!I", head)[0], socket.MSG_WAITALL))
+
+
 def main():
+    if len(sys.argv) == 5 and sys.argv[1] == "--plug":
+        return plug(*sys.argv[2:])
     if len(sys.argv) != 3:
         sys.exit(__doc__)
     at, network = sys.argv[1], Network(sys.argv[2])
