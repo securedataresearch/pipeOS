@@ -74,3 +74,38 @@ GRUB and the kernel use the firmware's own display. A black screen after
 the Lenovo logo means GRUB did not start: check that the stick is first in
 the F12 menu and that "UEFI" boot is enabled, and write down what the F12
 menu calls the stick.
+
+## No disk, started from the workstation: the first try (2027-01-01)
+
+One of the team's four M920q, its stick out and its firmware set to start
+from the network; on the workstation (Debian, on Wi-Fi, a VPN connected),
+`sudo scripts/start-machines 2026.12.15` with "Let machines start from this
+box" on (#715, `docs/boot-and-update.md` section 15).
+
+What was seen:
+
+- **The box never asked.** Its screen showed "Checking media presence" over
+  and over, then "No OS found". The workstation's record of who asked
+  (`/run/pipeos/heard`) had no line from it through several restarts.
+- **Why.** The team's boxes are cabled through a Mellanox ConnectX-3 card
+  alone. The M920q's firmware starts from the network by its built-in
+  Intel port, which has no cable. Its list of what to start from (F12) has
+  "IPv4" and "IPv6" network entries and none for the Mellanox card: the
+  card carries no start-up driver this firmware (UEFI) uses.
+- **The workstation did hear the network.** An ordinary request for an
+  address, from some other device, reached it at 10:34, through the Wi-Fi
+  and with the VPN connected. Whether that device was cabled is not known,
+  so the step from cable to Wi-Fi is likely and not shown.
+- **pipeOS had a gap of its own.** The start-up image of 2026.12.15 had no
+  driver for the Mellanox card, so a box that did ask through it could not
+  have fetched the system. The driver is in `image/startup/modules` since.
+- **The command had three faults a real computer showed** and the check,
+  which ran it as root with a `/run` that runs programs, did not: started
+  through `sudo` the program could not own its folders; its stand-in
+  programs were in `/run`, where Debian runs nothing; and a second Ctrl-C
+  left `/run/pipeos` behind. All three are put right, and the check's
+  `/run` is Debian's now.
+
+So these four boxes, as they are, do not start with no disk. Not yet
+tried: a box cabled by its built-in port; a Mellanox card with a UEFI
+start-up driver; a box started from the workstation at all.

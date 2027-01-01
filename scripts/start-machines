@@ -250,6 +250,9 @@ serve() {
             || { echo "not serving: $(grep -v '^$' "$run/heard" | tail -n 1)" > "$run/why"; return 1; }
     fi
     rm -f "$run/why" "$run/said"
+    # who asked is for whoever looks into a machine that did not start, and
+    # that is not root
+    chmod 0644 "$run/heard"
     : > "$run/serving"
     say "machines with no disk start from here: on $card, as ${address%/*}, pipeOS $version"
 }
