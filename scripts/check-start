@@ -1027,17 +1027,31 @@ fi
 [ "$r" = ok ] || show "$t/s-off.log" "$t/s-none.log"
 kill "$box" "$asking" 2>/dev/null || true; wait "$box" "$asking" 2>/dev/null || true
 cp "$t/heard" "$t/heard.off"
+# switched on. The box then asks the machine it started what it is, as
+# anybody on the network can: whether it is ready and healthy, what its
+# first page says, and whether it lets itself be claimed; and reads from its
+# own first page the new box that waits there, with its six digits
 # shellcheck disable=SC2016
 "$here/scripts/try-in-vm" --deadline 600 --cable "$t/cable" --on "$t/box" --run "$says"'until_page "Sign in"; ask /sign-in -d "name=Sam&password=four ordinary words" >/dev/null
-ask /cluster/start-others -d on=yes -o /dev/null -w "pressed: %{http_code}\n"; sleep 600' "$img" "$t/s-on.log" >/dev/null 2>&1 &
+ask /cluster/start-others -d on=yes -o /dev/null -w "pressed: %{http_code}\n"
+blank=https://10.9.0.87
+i=0; until curl -sk -m 2 $blank/ready | grep -q "^ready" || [ "$i" -ge 110 ]; do i=$((i + 1)); sleep 1; done
+echo "blank: $(curl -sk -m 5 $blank/ready | tr "\n" " ")"
+curl -sk -m 5 -L -o /run/blank $blank/
+echo "blank says: $(grep -c "This machine has no disk" /run/blank), set up here: $(grep -c "Name this box" /run/blank)"
+echo "blank claimed: $(curl -sk -m 5 -o /dev/null -w "%{http_code} %{redirect_url}" -H "Origin: $blank" -d "name=Eve&password=four ordinary words" $blank/setup/you)"
+i=0; until ask / | grep -q "A new box is waiting" || [ "$i" -ge 60 ]; do i=$((i + 1)); sleep 1; done
+echo "waiting here: $(ask / | grep -o "check [0-9][0-9][0-9] [0-9][0-9][0-9]")"; sleep 600' "$img" "$t/s-on.log" >/dev/null 2>&1 &
 box=$!
-if [ "$r" = ok ] && box_until "$t/s-on.log" '^pipeos-netboot: serving machines with no disk on eth0, as 10\.9\.0\.86/24' \
-    && vm --no-disk "$t/cable" --tools "$top/tools" --until 'OpenRC .* is starting up|PXE-E16|^pipeos-startup: cannot start' "$t/s-started.log" >/dev/null \
+"$here/scripts/try-in-vm" --deadline 600 --no-disk "$t/cable" --tools "$top/tools" --until 'never said' "$t/s-started.log" >/dev/null 2>&1 &
+asking=$!
+box_until "$t/s-on.log" '^waiting here: ' || true
+if [ "$r" = ok ] && grep -aq '^pipeos-netboot: serving machines with no disk on eth0, as 10\.9\.0\.86/24' "$t/s-on.log" \
     && grep -aq 'pipeos-grub: no disk, from the box at 10\.9\.0\.86' "$t/s-started.log" \
     && grep -aq '^pipeos-startup: no disk: fetched from http://10\.9\.0\.86/start, checked against the release keys, version 2027.03' "$t/s-started.log" \
     && sed -n '/^pipeos-startup: no disk: /,$p' "$t/s-started.log" | grep -aEq 'OpenRC .* is starting up'; then r=ok
 else r=no; show "$t/s-on.log" "$t/s-started.log"; fi
-kill "$box" "$net" 2>/dev/null || true; wait "$box" 2>/dev/null || true
+kill "$box" "$asking" "$net" 2>/dev/null || true; wait "$box" "$asking" 2>/dev/null || true
 row "with \"Let machines start from this box\" on, a machine with no disk that asks the network is started by the box; with it off it hears nothing from the box" "$r"
 # the box said where the first program is and gave no address; the router
 # answered the machine with no disk the same with the switch off and on
@@ -1049,6 +1063,18 @@ if ! grep -q ' answered: ' "$t/heard.off" && grep -q '^52:54:00:12:34:56 answere
     && grep -q "^router gave $none 10\.9\.0\.87\$" "$t/heard"; then r=ok
 else r=no; sort "$t/heard" | uniq -c; fi
 row "the box gives out no addresses, and the router's own answers are the same with the box serving and without" "$r"
+# the machine with no disk, once started: it keeps what it is given in memory,
+# is healthy, says what it is, is nobody's to set up, and shows on its own
+# screen the six digits the box's page shows for it
+digits=$(sed -n 's/^waiting here: check \([0-9 ]*\).*/\1/p' "$t/s-on.log" | tr -d '\r')
+if [ -n "$digits" ] && grep -aq 'pipeos-data: no disk: what this machine keeps is in its memory' "$t/s-started.log" \
+    && grep -aq '^pipeosd: this machine has no disk: it keeps nothing, and waits for an Owner of a cluster to accept it' "$t/s-started.log" \
+    && grep -aq '^blank: ready version 2027.03 health pass' "$t/s-on.log" \
+    && grep -aq '^blank says: 2, set up here: 0' "$t/s-on.log" \
+    && grep -aq '^blank claimed: 303 https://10\.9\.0\.87/setup' "$t/s-on.log" \
+    && grep -aq "^pipeosd: a box on this network may ask this one to join it; its page shows $digits" "$t/s-started.log"; then r=ok
+else r=no; grep -a '^blank\|^waiting' "$t/s-on.log"; show "$t/s-started.log"; fi
+row "a machine with no disk, once started, is healthy with what it keeps in memory, says what it is, cannot be set up or claimed, and shows the six digits that the box's page shows for it" "$r"
 rm -rf "$t/signed"
 }
 

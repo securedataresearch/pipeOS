@@ -13,6 +13,29 @@ use super::pages::{NEW_PASSWORD, PASSWORD_HINT, secret};
 use crate::asks::NOT_AN_ANSWER;
 
 impl Web {
+    /// Whether this machine was started over the network and has no disk
+    /// (#715).
+    pub(super) fn has_no_disk(&self) -> bool {
+        matches!(self.ask(&Request::NoDisk {}), Ok(Response::NoDisk { none: true }))
+    }
+
+    /// What a machine with no disk shows until an Owner of a cluster has
+    /// accepted it: what it is, and the digits to compare. Nobody names it
+    /// or becomes its Owner here.
+    pub(super) fn waits_to_be_accepted(&self) -> Answer {
+        let body = hero(
+            &icon("box", "big"),
+            "This machine has no disk",
+            "It runs pipeOS in its memory, started by a box of a cluster, and keeps nothing when it stops.",
+        ) + &self.digits_here()
+            + &hint_line(
+                "It is used once an Owner has accepted it, on the Cluster page of a box that has a disk. It asks \
+                 again each time it starts.",
+            )
+            + &super::trust::link();
+        Answer::page(200, alone("This machine has no disk", None, &body))
+    }
+
     pub(super) fn setup_name(&self, why: &str) -> Answer {
         let name = field(
             "Name",

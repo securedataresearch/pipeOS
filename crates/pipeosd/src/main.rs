@@ -306,6 +306,11 @@ fn serve(settings: Settings) -> io::Result<()> {
         settings.socket.display(),
         settings.allow_uid
     );
+    if netboot::has_no_disk(&settings.command_line) {
+        eprintln!(
+            "pipeosd: this machine has no disk: it keeps nothing, and waits for an Owner of a cluster to accept it"
+        );
+    }
     jobs::stop_leftovers();
     match egress::hold_ports() {
         0 => {}
