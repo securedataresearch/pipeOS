@@ -27,17 +27,8 @@ impl Web {
         if boxes.is_empty() && !members.is_empty() {
             return String::new();
         }
-        let mut options: String = boxes
-            .iter()
-            .map(|one| {
-                let name = if one.is_this {
-                    format!("{} (this box)", one.name)
-                } else {
-                    one.name.clone()
-                };
-                option(Some(&one.id), &name)
-            })
-            .collect();
+        // by name alone: the Cluster page is the same whichever box serves it
+        let mut options: String = boxes.iter().map(|one| option(Some(&one.id), &one.name)).collect();
         if boxes.len() > 1 {
             options += &option(Some(EVERY), "Every box");
         }
