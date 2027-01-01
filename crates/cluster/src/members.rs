@@ -135,6 +135,21 @@ pub struct Member {
     /// that a box on the version before still reads a list without one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ends: Option<u64>,
+    /// Whether an Owner switched on that machines with no disk start from
+    /// this box. Which one box does is [`Members::serving`]. Neither this
+    /// nor `served` is written while nobody set it, so that a box on the
+    /// version before still reads the list.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub serves: bool,
+    /// Which setting of that switch, counted over the whole list, was the
+    /// last for this box: of two, the one set last.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub served: u32,
+}
+
+#[expect(clippy::trivially_copy_pass_by_ref, reason = "serde hands it a reference")]
+fn is_zero(count: &u32) -> bool {
+    *count == 0
 }
 
 impl Member {
@@ -155,6 +170,8 @@ impl Member {
         let known = |role: Option<Role>| role != Some(Role::Unknown);
         let (roled, _, role) =
             (self.roled, known(self.role), self.role).max((other.roled, known(other.role), other.role));
+        // of two set as often, the one that is on
+        let (served, serves) = (self.served, self.serves).max((other.served, other.serves));
         Member {
             name,
             renamed,
@@ -168,6 +185,8 @@ impl Member {
             removed: self.removed || other.removed,
             // the later end, and to last is the latest of all
             ends: self.ends.zip(other.ends).map(|(one, two)| one.max(two)),
+            serves,
+            served,
         }
     }
 }
@@ -191,6 +210,9 @@ pub enum NotDone {
     TooOften,
     /// The box's record lasts, and is never given an end.
     Lasts,
+    /// The box's record ends: a machine with no disk, which has no system
+    /// to hand out.
+    Ends,
 }
 
 impl fmt::Display for NotDone {
@@ -202,6 +224,7 @@ impl fmt::Display for NotDone {
             Self::TooFew => "a team is three boxes or four, and this cluster has fewer",
             Self::TooOften => "that box has been changed too often",
             Self::Lasts => "that box's record lasts, and is given no end",
+            Self::Ends => "that machine has no disk, and no machine can start from it",
         })
     }
 }
@@ -322,12 +345,17 @@ impl Members {
             role: None,
             roled: 0,
             ends,
+            serves: false,
+            served: 0,
         };
         match self.0.entry(id.into()) {
             Entry::Occupied(there) if !there.get().removed => return Err(NotDone::Already),
             Entry::Occupied(there) if there.get().joining >= HIGHEST => return Err(NotDone::TooOften),
             Entry::Occupied(mut there) => {
                 member.joining = there.get().joining + 1;
+                // the switch is off, and its count stays, so that no switch
+                // set before it becomes the last one again
+                member.served = there.get().served;
                 there.insert(member);
             }
             Entry::Vacant(free) => {
@@ -395,6 +423,46 @@ impl Members {
             self.give_role(id, Some(*role))?;
         }
         Ok(())
+    }
+
+    /// Switches on or off that machines with no disk start from a box. It is
+    /// counted past every record in the list, so the switch set last is the
+    /// newest whichever box it was set for.
+    pub fn set_serving(&mut self, id: &str, on: bool) -> Result<(), NotDone> {
+        let highest = self.highest_served();
+        let member = self
+            .0
+            .get_mut(id)
+            .filter(|member| !member.removed)
+            .ok_or(NotDone::NotAMember)?;
+        if member.ends.is_some() {
+            return Err(NotDone::Ends);
+        }
+        if highest >= HIGHEST {
+            return Err(NotDone::TooOften);
+        }
+        member.serves = on;
+        member.served = highest + 1;
+        Ok(())
+    }
+
+    /// The one box that machines with no disk start from, if any: the member
+    /// whose switch was set last, if it was set on. Of two set at the same
+    /// count, on two halves of a split network, the one with the smaller id.
+    /// If the box it was set for last has been removed, none serves.
+    #[must_use]
+    pub fn serving(&self) -> Option<&str> {
+        let highest = self.highest_served();
+        self.0
+            .iter()
+            .find(|(_, member)| !member.removed && member.served == highest)
+            .filter(|(_, member)| member.serves)
+            .map(|(id, _)| id.as_str())
+    }
+
+    /// Over every record, those of removed boxes too.
+    fn highest_served(&self) -> u32 {
+        self.0.values().map(|member| member.served).max().unwrap_or(0)
     }
 
     /// Takes a box out of the cluster.
@@ -675,10 +743,64 @@ mod tests {
         let text = r#"{"a":{"name":"desk","renamed":0,"authority":{"ed25519":"x","ml_dsa_87":"y"},"place":1,"joining":1,"removed":false,"role":null,"roled":0}}"#;
         let mut list: Members = serde_json::from_str(text).unwrap();
         assert_eq!(serde_json::to_string(&list).unwrap(), text);
+        assert_eq!(list.serving(), None);
         list.add_until("b", "blank", authority("b"), 100).unwrap();
         let with = serde_json::to_string(&list).unwrap();
         assert!(with.contains(r#""ends":100"#));
+        assert!(!with.contains("serve"), "never switched on, so not written");
         assert_eq!(serde_json::from_str::<Members>(&with).unwrap(), list);
+    }
+
+    #[test]
+    fn switching_serving_on_on_a_second_box_moves_it_and_off_leaves_nobody() {
+        let mut one = cluster(&["a", "b", "c"]);
+        assert_eq!(one.serving(), None);
+        one.set_serving("b", true).unwrap();
+        assert_eq!(one.serving(), Some("b"));
+        let mut two = one.clone();
+        two.set_serving("c", true).unwrap();
+        assert_eq!(merged(&one, &two).serving(), Some("c"));
+        assert!(two.get("b").unwrap().serves, "nothing is written to the first");
+        two.set_serving("c", false).unwrap();
+        assert_eq!(merged(&one, &two).serving(), None);
+        // off for a box that does not serve is the switch set last, too
+        one.set_serving("a", false).unwrap();
+        assert_eq!(one.serving(), None);
+    }
+
+    #[test]
+    fn two_boxes_that_switched_serving_on_at_the_same_count_agree() {
+        let start = cluster(&["a", "b", "c"]);
+        let (mut left, mut right) = (start.clone(), start);
+        left.set_serving("c", true).unwrap();
+        right.set_serving("b", true).unwrap();
+        assert_eq!(merged(&left, &right).serving(), Some("b"));
+    }
+
+    #[test]
+    fn a_removed_box_never_serves_and_its_count_still_counts() {
+        let mut list = cluster(&["a", "b"]);
+        list.set_serving("a", true).unwrap();
+        list.set_serving("b", true).unwrap();
+        let old = list.clone();
+        list.remove("b").unwrap();
+        assert_eq!(merged(&list, &old).serving(), None);
+        assert_eq!(list.set_serving("b", true), Err(NotDone::NotAMember));
+        // nor does the first serve again when the removed one comes back
+        list.add("b", "box-b", authority("b")).unwrap();
+        assert_eq!(merged(&list, &old).serving(), None);
+        list.set_serving("a", true).unwrap();
+        assert_eq!(merged(&list, &old).serving(), Some("a"));
+    }
+
+    #[test]
+    fn a_machine_with_no_disk_does_not_serve() {
+        let mut list = cluster(&["a"]);
+        list.add_until("b", "blank", authority("b"), 100).unwrap();
+        let before = list.clone();
+        assert_eq!(list.set_serving("b", true), Err(NotDone::Ends));
+        assert_eq!(list.set_serving("z", true), Err(NotDone::NotAMember));
+        assert_eq!(list, before);
     }
 
     #[test]
