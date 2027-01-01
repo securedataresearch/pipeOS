@@ -459,6 +459,23 @@ within 20 moved && get "$fourth" / >/dev/null && grep -q '<small>Tester</small>'
 [ "$r" = ok ] || { echo "$a $b $last"; get 1 /cluster >/dev/null; grep -o '<b>[a-z0-9-]*</b><small>[^<]*' "$t/page"; }
 row "one press makes the four boxes a team, an Owner gives a box another role, and every box's page says which box has which" "$r"
 
+# one box of a cluster starts the machines with no disk (#715): the switch
+# set last holds on every box. The service that does the starting is the
+# image's; here a stand-in takes its restart
+mkdir -p "$t/bin"; printf '#!/bin/sh\nexit 0\n' > "$t/bin/rc-service"; chmod 0755 "$t/bin/rc-service"
+kept() { [ -e "$t/box$1/data/state/netboot/on" ]; }
+a=$(get 1 /cluster/start-others -X POST -d on=yes)
+within 20 page_has "$second" /cluster 'They start from desk' 1 && kept 1 && r=ok || r=no
+b=$(get "$second" /cluster/start-others -X POST -d on=yes)
+moved() { page_has 1 /cluster 'They start from box-2' 1 && ! kept 1 && kept "$second" && page_has "$third" /cluster 'They start from box-2' 1; }
+within 20 moved || r=no
+c=$(get "$second" /cluster/start-others -X POST -d on=no)
+none() { for number in 1 "$second" "$third"; do page_has "$number" /cluster 'They start from' 0 && ! kept "$number" || return 1; done; }
+within 20 none || r=no
+[ "$a$b$c" = 303303303 ] || r=no
+[ "$r" = ok ] || { echo "$a $b $c"; get 1 /cluster >/dev/null; sed 's/<[^>]*>/ /g' "$t/page" | tr -s ' \n' ' ' | grep -o 'Machines with no disk.\{0,200\}'; tail -n 3 "$t/box1/log" 2>/dev/null || true; }
+row "one box of a cluster starts the machines with no disk: switched on on a second box it moves there, on every box's page, and switched off there none does" "$r"
+
 # a key for the team (#578): typed in once, on one box
 key='sk-ant-team-"$(one)" two'
 a=$(get 1 /secrets/keep -X POST -d name=ANTHROPIC_API_KEY --data-urlencode "value=$key" -d everywhere=on)

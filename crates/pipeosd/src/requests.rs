@@ -102,6 +102,9 @@ fn carried_out(request: &Request, settings: &Settings) -> Result<Response, Strin
             if *on && netboot::has_no_disk(&settings.command_line) {
                 return Err("this machine has no disk, so it has no system to hand to another".into());
             }
+            // the list first: it is what every box goes by, and this box's
+            // own switch follows it
+            membership::set_serving(state::State::at(&settings.state_dir), *on)?;
             Response::Netboot {
                 on: netboot::set(&settings.state_dir, *on)?,
             }
@@ -409,7 +412,19 @@ fn carried_out(request: &Request, settings: &Settings) -> Result<Response, Strin
             {
                 return Err("that box is locked, or its security chip is off, and it would keep nothing".into());
             }
-            membership::answer(request, state::State::at(&settings.state_dir))?
+            let answer = membership::answer(request, state::State::at(&settings.state_dir))?;
+            // a list that came from another box may say that another one
+            // starts the machines with no disk now, or that none does
+            if matches!(request, Request::MergeMembers { .. } | Request::Join { .. })
+                && netboot::is_on(&settings.state_dir)
+                && !membership::serves_here(state::State::at(&settings.state_dir))?
+            {
+                // the list is taken in whether or not the service stops
+                if let Err(why) = netboot::set(&settings.state_dir, false) {
+                    eprintln!("pipeosd: {why}");
+                }
+            }
+            answer
         }
         Request::Given { .. } | Request::NoteTakenOut { .. } | Request::TakenOut {} | Request::TakenOutDone { .. } => {
             mounted()?;

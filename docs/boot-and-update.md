@@ -692,8 +692,8 @@ section 2 and in `docs/core.md` section 8, item 2.
 
 ## 15. Proposed: a box with no disk (#715)
 
-Built, but for one box serving at a time: the start-up, the box that
-serves, and the blank box before and after it is accepted. Each part says below
+Built: the start-up, the box that serves, one at a time in a cluster, and
+the blank box before and after it is accepted. Each part says below
 whether it is built. What Sam decided is marked; the rest is proposed, and
 what is still open is at the end.
 
@@ -858,7 +858,10 @@ again to the box that takes its place.
 
 - On the Cluster page: "Let machines start from this box". Off by default.
 - One box of a cluster serves at a time. Switching it on on a second moves
-  it.
+  it. Built: the switch is written into the member list
+  (`Members::set_serving`), the one set last holds on every box, and a box
+  whose list names another switches itself off. The other boxes' pages say
+  which box starts them.
 - It stays on across a restart of the serving box, so that after a power
   cut the blank boxes start again once that box is up. They then wait for
   an Owner (decision 2).

@@ -696,8 +696,8 @@ Not yet: private messages to a box, and build tools.
 
 ## 18. Boxes with no disk (#715)
 
-Built, but for one box serving at a time. A member may start machines that
-have no disk, over the network.
+Built. A member may start machines that have no disk, over the network;
+one member at a time, the one whose switch was set last.
 Such a box is blank and a new box at every start, is in the cluster only
 after an Owner's yes for it, and is served only while an Owner has that
 switched on (Sam, 2026-12-31). The design is `docs/boot-and-update.md`
