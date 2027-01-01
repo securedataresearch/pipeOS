@@ -692,8 +692,8 @@ section 2 and in `docs/core.md` section 8, item 2.
 
 ## 15. Proposed: a box with no disk (#715)
 
-Partly built: the start-up, the box that serves, and the blank box until
-it is accepted. Each part says below
+Built, but for one box serving at a time: the start-up, the box that
+serves, and the blank box before and after it is accepted. Each part says below
 whether it is built. What Sam decided is marked; the rest is proposed, and
 what is still open is at the end.
 
@@ -827,9 +827,9 @@ Built: the first two, and tried in a virtual machine (`scripts/check-start`,
 the group `serving`). `/data` is in memory, up to half of the machine's.
 `pipeosd` knows by the word `pipeos.kind=net`, makes nobody its Owner, and
 says on the screen what the machine is. Its page says the same and has the
-six digits, which also come on its screen when a box asks. Not built: what
-its pages say once it is in a cluster, and that "Update every box" leaves it
-out.
+six digits, which also come on its screen when a box asks. Once accepted
+its page says that it is a machine with no disk and part of a cluster until
+it stops, and "Update every box" leaves it out.
 
 ### Joining
 
@@ -838,10 +838,15 @@ Nothing new is built for it. A blank box comes in by the second way of
 screen and the Cluster page of every member show the same six digits, and
 an Owner accepts it. No password crosses. One click is for one machine.
 
-**Its record ends by itself.** Proposed, since each start is a new box: the
-record of a blank box in the member list carries a time at which it ends.
-The box that accepted it renews that time while it hears the blank box, and
-once the time is past every member drops the record. Without this the list,
+**Its record ends by itself.** Built. Since each start is a new box, the
+record of a blank box in the member list carries a time at which it ends,
+three minutes after it was made. A member that heard the blank box in the
+last half minute moves that time on when less than two minutes are left, so
+a box writes its list once a minute for such a machine; the blank box does
+the same for its own record. Once the time is past every member drops the
+record, within about three minutes of the machine's stopping. The Cluster
+page marks such a member "no disk", and a waiting blank box has a button of
+its own there: one press accepts one machine. Without this the list,
 which holds 64 and clears none, is full after about twenty restarts of
 three boxes. A record that has ended cannot be brought back by an old copy
 of the list, because the time is in the record.
