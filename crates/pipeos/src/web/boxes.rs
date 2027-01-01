@@ -263,6 +263,15 @@ impl Web {
                 &button(Look::Soft, "Turn off"),
             );
             row(&icon("yes", "ok"), "Machines may start from this box", "", &off)
+        } else if let Some(other) = self.boxes.another_serves() {
+            // one box of a cluster starts them: a press here moves it
+            let on = press(
+                "/cluster/start-others",
+                "",
+                &hidden("on", "yes"),
+                &button(Look::Soft, "Start them from this box instead"),
+            );
+            row(&icon("box", ""), &format!("They start from {other}"), "", &on)
         } else {
             let on = press(
                 "/cluster/start-others",
@@ -277,7 +286,10 @@ impl Web {
 
     pub(super) fn set_start_others(&self, who: &Account, asked: &Asked) -> Answer {
         let on = asked.typed("on") == "yes";
-        match self.ask(&Request::SetNetboot { on }) {
+        let set = self.ask(&Request::SetNetboot { on });
+        // the list says which box it is, and the others are told from it
+        let set = set.and_then(|done| self.boxes.list_changed().map(|()| done));
+        match set {
             Ok(_) if self.boxes.in_a_cluster() => Answer::go_to("/cluster"),
             Ok(_) => Answer::go_to("/"),
             Err(why) => self.cluster(who, &why),

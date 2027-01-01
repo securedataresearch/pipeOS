@@ -742,6 +742,20 @@ impl Boxes {
         }
     }
 
+    /// Reads the member list again after `pipeosd` changed it for a request
+    /// that was not made through here.
+    pub fn list_changed(&self) -> Result<(), String> {
+        self.change(&Request::Cluster {})
+    }
+
+    /// The other box that starts the machines with no disk, by its name, if
+    /// one does.
+    pub fn another_serves(&self) -> Option<String> {
+        let state = held(&self.state);
+        let id = state.members.serving().filter(|id| *id != self.id)?;
+        state.members.get(id).map(|member| member.name.clone())
+    }
+
     fn tell_of_removal(&self, id: &str, at: Option<Ipv4Addr>) {
         // the others first, so that there is nobody left who would listen to it
         let others: Vec<Ipv4Addr> = {
