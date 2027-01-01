@@ -59,6 +59,60 @@ pub fn one_at_a_time() -> MutexGuard<'static, ()> {
     ONE.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
+/// How long the record of a machine with no disk lasts after it was last
+/// renewed, in seconds, and how much of that may be left before a box that
+/// hears the machine renews it: so a box writes its list once a minute for
+/// such a machine, and the record of one that stopped is gone within three.
+const BLANK_LASTS: u64 = 180;
+const BLANK_RENEWED_BELOW: u64 = 120;
+
+fn now() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |since| since.as_secs())
+}
+
+impl Cluster {
+    /// Renews the records that end of the machines heard in the last
+    /// seconds, and of this one if it is such a machine; then drops those
+    /// whose end is past. Nothing is written when nothing changed.
+    fn renew_and_drop(&self, seen: &BTreeMap<String, u64>) -> Result<(), String> {
+        let now = now();
+        let due = |members: &Members, me: &str| -> Vec<String> {
+            let heard = |id: &str| id == me || seen.get(id).is_some_and(|at| at + HEARD_WITHIN >= now);
+            let ending = members
+                .now()
+                .into_iter()
+                .filter_map(|(id, member)| Some((id, member.ends?)));
+            ending
+                .filter(|(id, ends)| heard(id) && *ends < now + BLANK_RENEWED_BELOW)
+                .map(|(id, _)| id.to_string())
+                .collect()
+        };
+        let ended = |members: &Members| {
+            members
+                .all()
+                .any(|(_, member)| member.ends.is_some_and(|ends| ends < now))
+        };
+        let saved = self.change(|_, _| Ok(()))?;
+        let me = identity(&saved)?.known_by().id();
+        if due(&saved.members, &me).is_empty() && !ended(&saved.members) {
+            return Ok(());
+        }
+        self.change(|me, members| {
+            for id in due(members, me) {
+                members.renew(&id, now + BLANK_LASTS).map_err(|e| e.to_string())?;
+            }
+            members.drop_ended(now);
+            Ok(())
+        })?;
+        Ok(())
+    }
+}
+
+/// A machine counts as heard for this long after a box last heard it.
+const HEARD_WITHIN: u64 = 30;
+
 /// Carries out a request that is about the cluster.
 pub fn answer(request: &Request, state: State) -> Result<Response, String> {
     let _one = one_at_a_time();
@@ -78,14 +132,20 @@ pub fn answer(request: &Request, state: State) -> Result<Response, String> {
             let authority = certificates::shared(&cluster.0)?;
             return Ok(Response::SharedAuthority { authority });
         }
-        Request::AddMember { name, keys } => {
+        Request::AddMember { name, keys, no_disk } => {
             let id = id_of(keys).ok_or("those are not a box's keys")?;
             state::check_name(name)?;
             cluster.change(|_, members| {
+                members.drop_ended(now());
                 if members.all().count() >= MOST && !members.was_removed(&id) {
                     return Err("the list of boxes is full".into());
                 }
-                members.add(&id, name, keys.clone()).map_err(|e| e.to_string())
+                let added = if *no_disk {
+                    members.add_until(&id, name, keys.clone(), now() + BLANK_LASTS)
+                } else {
+                    members.add(&id, name, keys.clone())
+                };
+                added.map_err(|e| e.to_string())
             })?;
         }
         Request::RenameMember { id, name } => {
@@ -102,6 +162,7 @@ pub fn answer(request: &Request, state: State) -> Result<Response, String> {
         Request::MergeMembers { from, members } => merge(&cluster, from, members)?,
         Request::Seen { seen, jobs } => {
             let seen = cluster.seen(seen)?;
+            cluster.renew_and_drop(&seen)?;
             let jobs = cluster.heard_jobs(jobs, &seen)?;
             return Ok(Response::Seen { seen, jobs });
         }
@@ -149,7 +210,7 @@ fn merge(cluster: &Cluster, from: &str, theirs: &Members) -> Result<(), String> 
             return Err("a box cannot say of itself that it joined again".into());
         }
         let before = mine.clone();
-        mine.merge(theirs.clone(), MOST);
+        mine.merge_at(theirs.clone(), MOST, now());
         let gone: Vec<String> = mine.all().map(|(id, _)| id.to_string()).collect();
         let gone: Vec<String> = gone
             .into_iter()
@@ -518,6 +579,7 @@ mod tests {
         let add = Request::AddMember {
             name: "box-2".into(),
             keys,
+            no_disk: name.starts_with("blank"),
         };
         let (_, members, _) = ask(&one, &add).unwrap();
         let join = Request::Join {
@@ -527,6 +589,45 @@ mod tests {
         ask(&two, &join).unwrap();
         assert!(ask(&two, &join).is_err(), "once");
         (one, two, id)
+    }
+
+    #[test]
+    fn the_record_of_a_machine_with_no_disk_is_renewed_while_it_is_heard_and_dropped_after() {
+        let (one, _, two) = joined("blank");
+        let ends = |state: &State| {
+            ask(state, &Request::Cluster {})
+                .unwrap()
+                .1
+                .get(&two)
+                .map(|member| member.ends)
+        };
+        let first = ends(&one).unwrap().unwrap();
+        assert!(first > now() && first <= now() + BLANK_LASTS);
+        // close to its end, and heard: renewed. Not heard: left, then dropped
+        let set = |ends: u64| {
+            Cluster(one.clone())
+                .change(|_, members| {
+                    let mut list: serde_json::Value = serde_json::to_value(&*members).unwrap();
+                    list[&two]["ends"] = ends.into();
+                    *members = serde_json::from_value(list).unwrap();
+                    Ok(())
+                })
+                .unwrap();
+        };
+        let heard = |at: u64| {
+            Cluster(one.clone())
+                .renew_and_drop(&BTreeMap::from([(two.clone(), at)]))
+                .unwrap()
+        };
+        set(now() + 10);
+        heard(now());
+        assert!(ends(&one).unwrap().unwrap() > now() + BLANK_RENEWED_BELOW);
+        set(now() + 10);
+        heard(now() - 2 * HEARD_WITHIN);
+        assert!(ends(&one).unwrap().unwrap() <= now() + 10);
+        set(now() - 1);
+        heard(now() - 2 * HEARD_WITHIN);
+        assert_eq!(ends(&one), None, "gone from the list, not marked removed");
     }
 
     #[test]

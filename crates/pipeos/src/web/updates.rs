@@ -270,7 +270,9 @@ impl Web {
         );
         let began = thread::Builder::new().spawn(move || {
             until_it_has_listened(&boxes);
-            let others = boxes.members().into_iter().filter(|one| !one.is_this);
+            // a machine with no disk has no slots: it changes version by
+            // being started again
+            let others = boxes.members().into_iter().filter(|one| !one.is_this && !one.no_disk);
             for one in others.filter(|one| one.version != version) {
                 // one that is switched off when its turn comes is left out:
                 // it would hold back every box after it
@@ -516,7 +518,7 @@ impl Web {
             .boxes
             .members()
             .iter()
-            .any(|one| !one.is_this && one.version != aim);
+            .any(|one| !one.is_this && !one.no_disk && one.version != aim);
         if behind && waiting.is_none() && is_owner(who) {
             let all = button(Look::Wide, &format!("Update every box to {aim}"));
             body += &form_of("/updates/everywhere", "", &(buttons(&all) + &quiet(EVERY_BOX)));
@@ -714,7 +716,7 @@ impl Web {
         let (state, failed) = (self.everywhere.clone(), self.everywhere.clone());
         let began = thread::Builder::new().spawn(move || {
             until_it_has_listened(&boxes);
-            for one in boxes.members().into_iter().filter(|one| !one.is_this) {
+            for one in boxes.members().into_iter().filter(|one| !one.is_this && !one.no_disk) {
                 let Some((_, version)) = agreed.iter().find(|(id, _)| *id == one.id) else {
                     continue;
                 };

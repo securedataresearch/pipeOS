@@ -694,9 +694,10 @@ stays on the box, is written to in plain words, and does the work there.
 
 Not yet: private messages to a box, and build tools.
 
-## 18. Proposed: boxes with no disk (#715)
+## 18. Boxes with no disk (#715)
 
-Not built. A member may start machines that have no disk, over the network.
+Built, but for one box serving at a time. A member may start machines that
+have no disk, over the network.
 Such a box is blank and a new box at every start, is in the cluster only
 after an Owner's yes for it, and is served only while an Owner has that
 switched on (Sam, 2026-12-31). The design is `docs/boot-and-update.md`
@@ -707,7 +708,9 @@ section 15. What it changes here:
   setup page, and one click accepts one machine.
 - Section 4: the record of a blank box carries a time at which it ends, and
   is dropped by every member once that is past. These are the first records
-  that go by themselves.
+  that go by themselves. Built (`Members::add_until`, `renew`, `drop_ended`
+  and `merge_at` in `crates/cluster`; `pipeosd` renews and drops each time
+  it is told who was heard).
 - Section 9: a blank box runs the version of the box that started it, and
   changes version by being started, and accepted, again.
 - Section 2: nothing is kept on a blank box. What it is given as a member

@@ -73,9 +73,25 @@ impl Web {
 
     /// The new boxes, all chosen already, and one button.
     fn waiting(&self) -> String {
-        let waiting = self.boxes.waiting();
+        let (blank, waiting): (Vec<_>, Vec<_>) = self.boxes.waiting().into_iter().partition(|one| one.no_disk);
+        // a machine with no disk is accepted by itself, at every start: one
+        // press for one machine (#715)
+        let blank: String = blank
+            .iter()
+            .map(|one| {
+                let second = format!("No disk. Box {}, check {}", &one.id[..4], six(one.digits));
+                let rows = row(&icon("box", ""), &one.model, &second, "");
+                let hint = "It was started from a box of this cluster and keeps nothing when it stops. The same six \
+                            digits are on its own screen: compare them before you accept it.";
+                form(
+                    "/cluster/accept",
+                    &(group("A machine with no disk is waiting", &rows, hint) + &hidden(&one.id, "on")),
+                    "Accept this machine",
+                )
+            })
+            .collect();
         if waiting.is_empty() {
-            return String::new();
+            return blank;
         }
         let rows: String = waiting
             .iter()
@@ -90,7 +106,7 @@ impl Web {
         };
         let hint = "The same six digits are on the new box’s own screen. If you do not compare them, somebody on your \
                     network could pass another machine off as yours.";
-        form("/cluster/accept", &group(title, &rows, hint), accept)
+        blank + &form("/cluster/accept", &group(title, &rows, hint), accept)
     }
 
     /// The measurement that runs, or the last result.
@@ -368,6 +384,14 @@ impl Web {
                 row(&icon("box", ""), &one.name, second, if one.up { &end } else { "" })
             })
             .collect();
+        if self.has_no_disk() {
+            let body = hero(
+                &icon("boxes", "big"),
+                &format!("This is {}", self.name_or_default()),
+                "It is a machine with no disk, and part of a cluster until it stops. Sign in on a box that has a disk.",
+            ) + &group("The other boxes", &rows, "");
+            return Answer::page(200, alone("Part of a cluster", None, &body));
+        }
         let body = hero(
             &icon("boxes", "big"),
             &format!("This is {}", self.name_or_default()),
@@ -524,6 +548,9 @@ fn member(one: &Shown, empty: bool) -> String {
         second.insert(0, role.called().to_string());
     }
     if one.up {
+        if one.no_disk {
+            second.push("no disk".into());
+        }
         if !one.version.is_empty() {
             second.push(format!("version {}", one.version));
         }
@@ -539,7 +566,7 @@ fn member(one: &Shown, empty: bool) -> String {
     };
     let end = if one.is_this {
         status("quiet", "This box")
-    } else if one.up && empty {
+    } else if one.up && empty && !one.no_disk {
         link_button(
             Look::Soft,
             &format!("https://{}.local/setup/back", one.name),

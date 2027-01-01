@@ -104,6 +104,8 @@ pub fn held<T>(lock: &Mutex<T>) -> MutexGuard<'_, T> {
 pub struct Waiting {
     pub id: String,
     pub model: String,
+    /// It was started over the network and keeps nothing.
+    pub no_disk: bool,
     pub digits: u32,
     at: Ipv4Addr,
     known_by: KnownBy,
@@ -138,6 +140,8 @@ pub struct Shown {
     pub well: Option<bool>,
     /// What it does in the team, if it was given a role.
     pub role: Option<cluster::Role>,
+    /// A machine with no disk: its record is one that ends (#715).
+    pub no_disk: bool,
 }
 
 #[derive(Debug)]
@@ -408,6 +412,7 @@ impl Boxes {
                     peer.and_then(|peer| peer.well)
                 },
                 role: member.role,
+                no_disk: member.ends.is_some(),
             }
         };
         state.members.now().into_iter().map(show).collect()
@@ -583,7 +588,8 @@ impl Boxes {
                 .unwrap_or_default()
         };
         let keys = Authority { ed25519, ml_dsa_87 };
-        self.change(&Request::AddMember { name, keys })?;
+        let no_disk = new.no_disk;
+        self.change(&Request::AddMember { name, keys, no_disk })?;
         let told = self.authority_for(&new.id).and_then(|authority| {
             let members = held(&self.state).members.clone();
             talk.ask(&Ask::Join { members, authority })
@@ -1249,6 +1255,11 @@ impl Boxes {
         let Response::Seen { seen, jobs } = self.door.ask(&Request::Seen { seen, jobs })? else {
             return Err(NOT_AN_ANSWER.into());
         };
+        // a record that ends was renewed or dropped while pipeosd answered
+        let ends = held(&self.state).members.all().any(|(_, member)| member.ends.is_some());
+        if ends {
+            self.change(&Request::Cluster {})?;
+        }
         let mut state = held(&self.state);
         state.seen = seen;
         state.seen_read = true;
@@ -1426,7 +1437,7 @@ impl Boxes {
         let compare = Ask::Compare {
             commitment: talk::commitment(&mine),
         };
-        let Told::Number { number, model } = talk.ask(&compare)? else {
+        let Told::Number { number, model, no_disk } = talk.ask(&compare)? else {
             return Err(NOT_AN_ANSWER.into());
         };
         let Told::Compared {} = talk.ask(&Ask::Reveal { number: mine.clone() })? else {
@@ -1437,6 +1448,7 @@ impl Boxes {
         let one = Waiting {
             id: known_by.id(),
             model: model.chars().filter(|c| !c.is_control()).take(60).collect(),
+            no_disk,
             digits,
             at,
             known_by,
@@ -1711,7 +1723,8 @@ impl Boxes {
                         _ => label(None, None),
                     });
                 let model = model.clone();
-                Ok(Told::Number { number, model })
+                let no_disk = matches!(self.door.ask(&Request::NoDisk {}), Ok(Response::NoDisk { none: true }));
+                Ok(Told::Number { number, model, no_disk })
             }
             Ask::Reveal { number } if self.waits() => {
                 let (commitment, mine) = comparing.take().ok_or("there is nothing to compare")?;

@@ -439,6 +439,10 @@ pub enum Request {
         name: String,
         /// Its two keys.
         keys: cluster::Authority,
+        /// It is a machine with no disk (#715): its record ends by itself
+        /// once the machine is heard no more.
+        #[serde(default)]
+        no_disk: bool,
     },
     /// Give a box in the cluster another name.
     RenameMember {

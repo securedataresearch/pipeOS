@@ -1040,18 +1040,31 @@ echo "blank: $(curl -sk -m 5 $blank/ready | tr "\n" " ")"
 curl -sk -m 5 -L -o /run/blank $blank/
 echo "blank says: $(grep -c "This machine has no disk" /run/blank), set up here: $(grep -c "Name this box" /run/blank)"
 echo "blank claimed: $(curl -sk -m 5 -o /dev/null -w "%{http_code} %{redirect_url}" -H "Origin: $blank" -d "name=Eve&password=four ordinary words" $blank/setup/you)"
-i=0; until ask / | grep -q "A new box is waiting" || [ "$i" -ge 60 ]; do i=$((i + 1)); sleep 1; done
-echo "waiting here: $(ask / | grep -o "check [0-9][0-9][0-9] [0-9][0-9][0-9]")"; sleep 600' "$img" "$t/s-on.log" >/dev/null 2>&1 &
+i=0; until ask / | grep -q "A machine with no disk is waiting" || [ "$i" -ge 60 ]; do i=$((i + 1)); sleep 1; done
+ask / > /run/first
+echo "waiting here: $(grep -o "check [0-9][0-9][0-9] [0-9][0-9][0-9]" /run/first)"
+# an Owner accepts that one machine; it is a member marked as having no disk,
+# says so itself, and "Update every box" is not offered for it
+ask /cluster/accept -d "$(grep -o "type=\"hidden\" name=\"[0-9a-f]*\"" /run/first | head -n 1 | cut -d\" -f4)=on" -o /dev/null
+member() { ask /cluster | sed "s/<[^>]*>/ /g" | tr -s " \n" " " | grep -o "box-2 [A-Za-z ,]*no disk"; }
+i=0; until member >/dev/null || [ "$i" -ge 60 ]; do i=$((i + 1)); sleep 1; done
+echo "accepted: $(member), says so itself: $(curl -sk -m 5 -L $blank/ | grep -c "It is a machine with no disk"), update every box: $(ask /updates | grep -c "Update every box")"
+# and once it has stopped, its record goes by itself
+i=0; until ! ask /cluster | grep -q "box-2" || [ "$i" -ge 420 ]; do i=$((i + 1)); sleep 1; done
+echo "its record: $(ask /cluster | grep -c "box-2") after $i s"; sleep 600' "$img" "$t/s-on.log" >/dev/null 2>&1 &
 box=$!
 "$here/scripts/try-in-vm" --deadline 600 --no-disk "$t/cable" --tools "$top/tools" --until 'never said' "$t/s-started.log" >/dev/null 2>&1 &
 asking=$!
-box_until "$t/s-on.log" '^waiting here: ' || true
+box_until "$t/s-on.log" '^accepted: ' || true
 if [ "$r" = ok ] && grep -aq '^pipeos-netboot: serving machines with no disk on eth0, as 10\.9\.0\.86/24' "$t/s-on.log" \
     && grep -aq 'pipeos-grub: no disk, from the box at 10\.9\.0\.86' "$t/s-started.log" \
     && grep -aq '^pipeos-startup: no disk: fetched from http://10\.9\.0\.86/start, checked against the release keys, version 2027.03' "$t/s-started.log" \
     && sed -n '/^pipeos-startup: no disk: /,$p' "$t/s-started.log" | grep -aEq 'OpenRC .* is starting up'; then r=ok
 else r=no; show "$t/s-on.log" "$t/s-started.log"; fi
-kill "$box" "$asking" "$net" 2>/dev/null || true; wait "$box" "$asking" 2>/dev/null || true
+# the machine with no disk is switched off, and the box goes on
+kill "$asking" 2>/dev/null || true; wait "$asking" 2>/dev/null || true
+VM_DEADLINE=420 box_until "$t/s-on.log" '^its record: ' || true
+kill "$box" "$net" 2>/dev/null || true; wait "$box" 2>/dev/null || true
 row "with \"Let machines start from this box\" on, a machine with no disk that asks the network is started by the box; with it off it hears nothing from the box" "$r"
 # the box said where the first program is and gave no address; the router
 # answered the machine with no disk the same with the switch off and on
@@ -1075,6 +1088,12 @@ if [ -n "$digits" ] && grep -aq 'pipeos-data: no disk: what this machine keeps i
     && grep -aq "^pipeosd: a box on this network may ask this one to join it; its page shows $digits" "$t/s-started.log"; then r=ok
 else r=no; grep -a '^blank\|^waiting' "$t/s-on.log"; show "$t/s-started.log"; fi
 row "a machine with no disk, once started, is healthy with what it keeps in memory, says what it is, cannot be set up or claimed, and shows the six digits that the box's page shows for it" "$r"
+# accepted by its own button it is a member with no disk, and its record is
+# gone within a few minutes of its stopping
+if grep -aq '^accepted: box-2 [A-Za-z ,]*no disk, says so itself: 1, update every box: 0' "$t/s-on.log" \
+    && grep -aEq '^its record: 0 after [0-9]+ s' "$t/s-on.log"; then r=ok
+else r=no; grep -a '^accepted\|^its record' "$t/s-on.log"; fi
+row "an Owner accepts a machine with no disk by its own button, and it is a member marked as one; once it has stopped, its record goes from the list by itself" "$r"
 rm -rf "$t/signed"
 }
 

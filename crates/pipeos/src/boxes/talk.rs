@@ -137,6 +137,10 @@ pub enum Told {
     Number {
         number: String,
         model: String,
+        /// A machine with no disk (#715). Left out by a box that has one,
+        /// so that a box on the version before reads what it says.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        no_disk: bool,
     },
     /// Both numbers are known.
     Compared {},
