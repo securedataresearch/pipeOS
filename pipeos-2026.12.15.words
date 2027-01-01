@@ -1,0 +1,1 @@
+{"format":1,"version":"2026.12.15","changes":["A cluster can be started from a computer that does not run pipeOS, so no box needs a disk.","That computer holds the cluster and starts its machines. It runs no jobs and takes no role.","A machine with no disk that was switched off now leaves the member list after three minutes."]}
