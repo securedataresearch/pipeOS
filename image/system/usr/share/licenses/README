@@ -1,0 +1,27 @@
+The licences of what is on this box
+===================================
+
+pipeOS itself is under the Apache License 2.0: pipeos/LICENSE and
+pipeos/NOTICE. The libraries built into its programs, and the font of its
+pages, each have their licence under pipeos/libraries/.
+
+Everything else on this box is a package of Alpine Linux, unchanged, as
+Alpine built it. PACKAGES lists each one: its name and version, the licence
+Alpine states for it, and where its source is.
+
+The texts:
+
+  common/            the licences many packages share: the GNU General
+                     Public License (versions 1, 2 and 3), the GNU Lesser
+                     General Public License (2.0, 2.1 and 3), the Apache
+                     License 2.0, the Mozilla Public License 2.0 and the
+                     Artistic License (1.0 and 2.0)
+  NAME/              the licence of the package NAME, where Alpine
+                     publishes one for it
+
+The source of every package, with the copyright notice of each, is
+Alpine's: PACKAGES names the place for each. The programs under the GNU
+licences come with no warranty; see the licence texts.
+
+The owner of this box may replace any program on it: a box starts from
+whatever system is written onto a stick.

@@ -88,6 +88,27 @@ echo 'manage:*::0:::::' >> "$root/etc/shadow"
     if [ -x "$source/image/system/$file" ]; then mode=0755; else mode=0644; fi
     install -D -m "$mode" -o 0 -g 0 "$source/image/system/$file" "$root/$file"
 done
+# the licences (docs/licences.md, #706): ours, those of the libraries built
+# into our programs and of the pages' font, and a list of every package with
+# the licence Alpine states for it and where its source is. The texts many
+# packages share came with image/system above
+install -d -m 0755 -o 0 -g 0 "$root/usr/share/licenses/pipeos/libraries"
+for file in LICENSE NOTICE; do
+    install -m 0644 -o 0 -g 0 "$source/$file" "$root/usr/share/licenses/pipeos/$file"
+done
+( cd "$source/vendor" && find . -maxdepth 2 -type f \( -iname 'LICEN[CS]E*' -o -iname 'COPYING*' -o -iname 'UNLICENSE*' -o -iname 'NOTICE*' \) | sort ) | while read -r file; do
+    install -D -m 0644 -o 0 -g 0 "$source/vendor/$file" "$root/usr/share/licenses/pipeos/libraries/${file#./}"
+done
+install -D -m 0644 -o 0 -g 0 "$source/crates/pipeos/src/web/look/cantarell-LICENSE.txt" "$root/usr/share/licenses/pipeos/libraries/cantarell/LICENSE"
+awk -F: '
+    $1 == "P" { name = substr($0, 3) } $1 == "V" { version = substr($0, 3) } $1 == "L" { licence = substr($0, 3) }
+    $1 == "o" { origin = substr($0, 3) } $1 == "c" { commit = substr($0, 3) }
+    $0 == "" && name != "" {
+        printf "%s %s\n    licence: %s\n    source: https://gitlab.alpinelinux.org/alpine/aports/-/tree/%s (the package %s)\n", name, version, licence, commit, origin
+        name = ""
+    }' "$root/lib/apk/db/installed" > "$root/usr/share/licenses/PACKAGES"
+[ "$(grep -c '^    licence: .' "$root/usr/share/licenses/PACKAGES")" -ge 100 ] || no "the list of the packages and their licences was not written"
+chmod 0644 "$root/usr/share/licenses/PACKAGES"
 # the two release keys came with them (docs/releases.md): an image without
 # both could never take an update
 for key in ed25519 ml-dsa-87; do
