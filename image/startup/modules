@@ -39,9 +39,12 @@ virtio_scsi virtio
 nvme nvme
 
 # no disk: the box fetches its system over the network. Intel's card, which
-# the M920q has, and a virtual machine's; what asking for an address needs;
-# and what mounts the system from the file it was fetched into
+# the M920q has, Mellanox's ConnectX-3, which the team's boxes are cabled
+# through (seen 2027-01-01: without it such a box has no port to fetch by),
+# and a virtual machine's; what asking for an address needs; and what mounts
+# the system from the file it was fetched into
 e1000e net
+mlx4_en net
 virtio_net net
 af_packet net
 loop net

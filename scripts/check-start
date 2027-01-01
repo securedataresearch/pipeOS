@@ -1136,7 +1136,7 @@ cat > "$t/inside" <<'EOF'
 # `one` and `two` to be answered with `stopped`
 here=$1 t=$2
 exec > "$t/saw" 2>&1
-mount -t tmpfs none /run
+mount -t tmpfs -o noexec none /run
 ip link set lo up
 "$here/scripts/office-network" --plug "$t/cable" office 10.9.0.2/24 > "$t/plug.out" 2>&1 &
 plug=$!
