@@ -127,6 +127,22 @@ fn carried_out(request: &Request, settings: &Settings) -> Result<Response, Strin
         Request::NoDisk {} => Response::NoDisk {
             none: netboot::has_no_disk(&settings.command_line),
         },
+        Request::Pass {} => Response::Pass {
+            pass: netboot::pass(&settings.state_dir),
+        },
+        Request::MakePass { machines, hours } => {
+            mounted()?;
+            Response::Pass {
+                pass: Some(netboot::make_pass(&settings.state_dir, *machines, *hours)?),
+            }
+        }
+        Request::EndPass {} => {
+            netboot::end_pass(&settings.state_dir)?;
+            Response::Pass { pass: None }
+        }
+        Request::PassProof { tied } => Response::PassProof {
+            proof: netboot::shown(&settings.command_line, tied),
+        },
         Request::Netboot {} => Response::Netboot {
             on: netboot::is_on(&settings.state_dir),
         },
@@ -437,6 +453,7 @@ fn carried_out(request: &Request, settings: &Settings) -> Result<Response, Strin
         | Request::Seen { .. }
         | Request::SharedAuthority { .. }
         | Request::TakeAuthority { .. }
+        | Request::JoinToWork { .. }
         | Request::Join { .. } => {
             // the dashboard asks for its keys first, and waits here too
             mounted().inspect_err(|why| screen::say(Some(why)))?;
@@ -448,7 +465,15 @@ fn carried_out(request: &Request, settings: &Settings) -> Result<Response, Strin
             if settings.no_work {
                 membership::set_no_work(state::State::at(&settings.state_dir))?;
             }
-            let answer = membership::answer(request, state::State::at(&settings.state_dir))?;
+            // a machine nobody chose is added only by this box's pass
+            let works_until = match request {
+                Request::AddMember { pass: Some(shown), .. } => Some(netboot::lets_in(&settings.state_dir, shown)?),
+                _ => None,
+            };
+            let answer = membership::answer_with(request, state::State::at(&settings.state_dir), works_until)?;
+            if works_until.is_some() {
+                netboot::count(&settings.state_dir)?;
+            }
             // a list that came from another box may say that another one
             // starts the machines with no disk now, or that none does
             if matches!(request, Request::MergeMembers { .. } | Request::Join { .. })

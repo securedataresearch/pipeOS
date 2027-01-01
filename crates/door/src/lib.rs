@@ -498,6 +498,11 @@ pub enum Request {
         /// once the machine is heard no more.
         #[serde(default)]
         no_disk: bool,
+        /// What it showed for a pass (#746). With it no Owner chose this
+        /// machine: it is added only while this box's pass holds, and then
+        /// as a machine that only works.
+        #[serde(default)]
+        pass: Option<PassShown>,
     },
     /// Give a box in the cluster another name.
     RenameMember {
@@ -615,6 +620,30 @@ pub enum Request {
         members: cluster::Members,
         /// The cluster's authority.
         authority: SharedAuthority,
+    },
+    /// Join the cluster that let this machine in by a pass (#746), as a
+    /// machine that only works: it takes the list, and no authority.
+    JoinToWork {
+        /// The list, with this machine in it as one that only works.
+        members: cluster::Members,
+    },
+    /// The pass this box has made, if one holds (#746).
+    Pass {},
+    /// Make a pass: machines with no disk that start from this box join
+    /// without an Owner's yes for each, as machines that only work.
+    MakePass {
+        /// How many machines it lets in.
+        machines: u32,
+        /// For how many hours it holds, and they stay.
+        hours: u32,
+    },
+    /// End this box's pass now. Machines it let in stay until its time.
+    EndPass {},
+    /// What this machine shows for the pass it was started with, for the
+    /// connection `tied` names. None when it was started with no pass.
+    PassProof {
+        /// What both ends of the connection know of it, and nobody between.
+        tied: String,
     },
     /// Show the six digits on the box's own screen.
     ShowDigits {
@@ -1063,6 +1092,17 @@ pub enum Response {
         /// It.
         authority: SharedAuthority,
     },
+    /// The answer to [`Request::Pass`], [`Request::MakePass`] and
+    /// [`Request::EndPass`].
+    Pass {
+        /// The pass that holds, if one does.
+        pass: Option<PassNow>,
+    },
+    /// The answer to [`Request::PassProof`].
+    PassProof {
+        /// What it shows, if it has a pass.
+        proof: Option<String>,
+    },
     /// The answer to [`Request::ShowDigits`].
     Shown {},
     /// The answer to [`Request::Accounts`], and to each request that changes
@@ -1204,6 +1244,10 @@ mod tests {
             Request::NoDisk {},
             Request::Netboot {},
             Request::SetNetboot { on: true },
+            Request::Pass {},
+            Request::MakePass { machines: 20, hours: 1 },
+            Request::EndPass {},
+            Request::PassProof { tied: "ab".into() },
             Request::Page {
                 path: "/cluster".into(),
                 form: None,

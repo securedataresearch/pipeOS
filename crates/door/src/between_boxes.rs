@@ -105,3 +105,27 @@ pub struct SharedAuthority {
     /// Its key, PEM text.
     pub key: Secret,
 }
+
+/// What a machine that was started with a pass shows for it (#746): not the
+/// pass, which anybody on the network could then use, but what only a
+/// holder of it can work out for this one connection.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PassShown {
+    /// What it worked out.
+    pub proof: String,
+    /// What both ends of the connection know of it, and nobody between.
+    pub tied: String,
+}
+
+/// A pass that holds (#746).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PassNow {
+    /// How many machines it lets in.
+    pub machines: u32,
+    /// How many it has let in.
+    pub used: u32,
+    /// When it ends, in seconds since 1970; the machines leave then.
+    pub until: u64,
+}

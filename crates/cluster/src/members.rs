@@ -151,6 +151,12 @@ pub struct Member {
     /// Not written while it is not, as above.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub no_work: bool,
+    /// It came in by a pass and not by an Owner's yes for it (#746): until
+    /// this time, in seconds since 1970, it is given work and nothing else,
+    /// and then its record ends. What it says of the list is not taken in.
+    /// Not written while there is none, as above.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub works_until: Option<u64>,
 }
 
 #[expect(clippy::trivially_copy_pass_by_ref, reason = "serde hands it a reference")]
@@ -194,6 +200,11 @@ impl Member {
             serves,
             served,
             no_work: self.no_work || other.no_work,
+            // once it is so on one box it is so on all, and the earlier end
+            works_until: match (self.works_until, other.works_until) {
+                (Some(one), Some(two)) => Some(one.min(two)),
+                (one, two) => one.or(two),
+            },
         }
     }
 }
@@ -222,6 +233,8 @@ pub enum NotDone {
     Ends,
     /// It does no work, so it has no role.
     NoWork,
+    /// It came in by a pass: it is given work, and no role.
+    OnlyWorks,
 }
 
 impl fmt::Display for NotDone {
@@ -235,6 +248,7 @@ impl fmt::Display for NotDone {
             Self::Lasts => "that box's record lasts, and is given no end",
             Self::Ends => "that machine has no disk, and no machine can start from it",
             Self::NoWork => "that member is a program on a computer, which holds the cluster and does none of its work",
+            Self::OnlyWorks => "that machine came in by a pass: it is given work, and no role",
         })
     }
 }
@@ -306,6 +320,29 @@ impl Members {
         self.join(id, name, authority, Some(ends))
     }
 
+    /// Adds a machine that came in by a pass: its record ends at `ends`
+    /// unless it is renewed, and at `until` whatever is renewed.
+    pub fn add_by_pass(
+        &mut self,
+        id: &str,
+        name: &str,
+        authority: Authority,
+        ends: u64,
+        until: u64,
+    ) -> Result<(), NotDone> {
+        self.add_until(id, name, authority, ends.min(until))?;
+        if let Some(member) = self.0.get_mut(id) {
+            member.works_until = Some(until);
+        }
+        Ok(())
+    }
+
+    /// Whether the box with this id came in by a pass, and so only works.
+    #[must_use]
+    pub fn only_works(&self, id: &str) -> bool {
+        self.get(id).is_some_and(|member| member.works_until.is_some())
+    }
+
     /// Moves the end of a box's record to `ends`, if that is later than the
     /// end it has.
     pub fn renew(&mut self, id: &str, ends: u64) -> Result<(), NotDone> {
@@ -315,7 +352,8 @@ impl Members {
             .filter(|member| !member.removed)
             .ok_or(NotDone::NotAMember)?;
         let had = member.ends.ok_or(NotDone::Lasts)?;
-        member.ends = Some(had.max(ends));
+        // a pass's end is the last there is
+        member.ends = Some(had.max(ends).min(member.works_until.unwrap_or(u64::MAX)));
         Ok(())
     }
 
@@ -358,6 +396,7 @@ impl Members {
             serves: false,
             served: 0,
             no_work: false,
+            works_until: None,
         };
         match self.0.entry(id.into()) {
             Entry::Occupied(there) if !there.get().removed => return Err(NotDone::Already),
@@ -404,6 +443,7 @@ impl Members {
         match self.get(id) {
             None => return Err(NotDone::NotAMember),
             Some(member) if member.no_work && role.is_some() => return Err(NotDone::NoWork),
+            Some(member) if member.works_until.is_some() && role.is_some() => return Err(NotDone::OnlyWorks),
             Some(_) => {}
         }
         for (other, member) in &mut self.0 {
@@ -423,7 +463,10 @@ impl Members {
     /// order they joined, are given the four roles. A cluster of three is
     /// a team too, and its third box tests and runs.
     pub fn make_team(&mut self) -> Result<(), NotDone> {
-        let working = self.now().into_iter().filter(|(_, member)| !member.no_work);
+        let working = self
+            .now()
+            .into_iter()
+            .filter(|(_, member)| !member.no_work && member.works_until.is_none());
         let first: Vec<String> = working.take(4).map(|(id, _)| id.to_string()).collect();
         let roles: &[Role] = if first.len() >= Role::ALL.len() {
             &Role::ALL
@@ -777,6 +820,31 @@ mod tests {
         assert!(with.contains(r#""ends":100"#));
         assert!(!with.contains("serve"), "never switched on, so not written");
         assert_eq!(serde_json::from_str::<Members>(&with).unwrap(), list);
+    }
+
+    #[test]
+    fn a_machine_that_came_in_by_a_pass_ends_with_it_gets_no_role_and_stays_so_on_every_box() {
+        let mut list = cluster(&["a", "b", "c"]);
+        list.add_by_pass("p", "box-4", authority("p"), 100, 1000).unwrap();
+        assert!(list.only_works("p") && !list.only_works("a"));
+        assert_eq!(list.give_role("p", Some(Role::Runner)), Err(NotDone::OnlyWorks));
+        // four members, and a team of three: it is not one of the first four
+        list.make_team().unwrap();
+        assert_eq!(list.get("p").unwrap().role, None);
+        // renewed while it is heard, and never past the pass's end
+        list.renew("p", 900).unwrap();
+        list.renew("p", 5000).unwrap();
+        assert_eq!(list.get("p").unwrap().ends, Some(1000));
+        assert_eq!(list.drop_ended(1001), vec!["p".to_string()]);
+        // a copy of the list that does not say so does not undo it
+        let mut list = cluster(&["a", "b"]);
+        list.add_by_pass("p", "box-3", authority("p"), 100, 1000).unwrap();
+        let mut other = list.clone();
+        other.0.get_mut("p").unwrap().works_until = None;
+        assert!(merged(&list, &other).only_works("p") && merged(&other, &list).only_works("p"));
+        // and a list from before passes is read, and written as it was
+        let plain = serde_json::to_string(&cluster(&["a"])).unwrap();
+        assert!(!plain.contains("works_until"));
     }
 
     #[test]

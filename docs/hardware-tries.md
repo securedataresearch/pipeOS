@@ -159,3 +159,29 @@ the digits read from the box's page and not its screen.
 
 Not yet tried: a job on box-5; box-1 switched off and on again while box-5
 runs; several machines with no disk at once.
+
+## A cloud machine, taken over: the one try (2027-01-01)
+
+Stopped the same day: taking over a machine that runs another system is
+not wanted, and the cloud is outside the scope for now (#551). What the
+try showed, for whoever takes a cloud up again.
+
+One DigitalOcean machine, 2 GB, stock Debian 13, for under an hour. The
+aim was to restart it from Debian straight into pipeOS's kernel (`kexec`),
+with the system image of 2026.12.15 handed over in memory.
+
+- **DigitalOcean gives a machine no address by asking.** A request on its
+  network card got no answer. The address, the way out and the name server
+  are written into the machine when it is made, so pipeOS would have to be
+  handed them.
+- **The release fetches there in 7 seconds**, with the right checksum.
+- **In a virtual machine here both halves work.** pipeOS's kernel, with
+  the system image inside its start-up image, checked against the release
+  keys, reached "this box is ready" in about 4 seconds. Debian 13's own
+  kernel and its `kexec`, in a second virtual machine, jumped into that
+  and it went on.
+- **On the DigitalOcean machine the same jump left it answering nothing**,
+  twice: no page, no answer to a ping, and no return to Debian. Its screen
+  was not read, and the cause is not found. Its two network cards were as
+  Debian had them (the public one first).
+- The machine was deleted after.

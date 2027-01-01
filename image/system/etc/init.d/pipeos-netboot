@@ -17,6 +17,7 @@
 description="Starts machines that have no disk, if an Owner has switched that on"
 
 on=/data/state/netboot/on
+pass=/data/state/netboot/pass
 run=/run/pipeos/netboot
 pidfile=/run/pipeos/netboot/dnsmasq.pid
 
@@ -74,9 +75,12 @@ start() {
 	network=$(ipcalc -n "$address" | sed 's/^NETWORK=//')
 	mask=$(ipcalc -m "$address" | sed 's/^NETMASK=//')
 
-	# a machine started from here speaks where this box was told to speak
-	# shellcheck disable=SC2046  # one word for each
-	why=$(/usr/libexec/pipeos-start-files "" "$run" "${address%/*}" "$slot" $(tr ' ' '\n' < /proc/cmdline | grep '^console=') 2>&1) \
+	# a machine started from here speaks where this box was told to speak,
+	# and has this box's pass while one holds (#746,
+	# crates/pipeosd/src/netboot.rs): its first line is the word
+	word=$(sed -n '1s/^/pipeos.pass=/p' "$pass" 2>/dev/null)
+	# shellcheck disable=SC2046,SC2086  # one word for each
+	why=$(/usr/libexec/pipeos-start-files "" "$run" "${address%/*}" "$slot" $(tr ' ' '\n' < /proc/cmdline | grep '^console=') $word 2>&1) \
 		|| { say "not serving: $why"; eend 1; return 1; }
 
 	# the signature file is the line after the image in its slot

@@ -986,7 +986,7 @@ rm -rf "$t/served"
 row "a machine with no disk asks the network for an address, fetches the system, checks it against the release keys and runs it from memory; with one byte of it changed it does not start it, and says why" "$r"
 }
 
-g_serving() { # two starts of a box, two of a machine with no disk
+g_serving() { # two starts of a box, three of a machine with no disk
 # a box starts machines that have no disk (#715). Two machines on an office's
 # network (scripts/office-network): a box on its stick, and a machine with
 # no disk, whose firmware asks the network where to start from. First with
@@ -1055,7 +1055,13 @@ two=$(ask /cluster | grep -o "value=\"[0-9a-f]*\">box-2<" | head -n 1 | cut -d\"
 echo "asked: $(ask /cluster/power -d "id=$two&how=firmware" | sed "s/<[^>]*>/ /g" | tr -s " \n" " " | grep -o "box-2 is restarting into its firmware")"
 # and once it has stopped, its record goes by itself
 i=0; until ! ask /cluster | grep -q "box-2" || [ "$i" -ge 420 ]; do i=$((i + 1)); sleep 1; done
-echo "its record: $(ask /cluster | grep -c "box-2") after $i s"; sleep 600' "$img" "$t/s-on.log" >/dev/null 2>&1 &
+echo "its record: $(ask /cluster | grep -c "box-2") after $i s"
+# an Owner makes a pass for one machine (#746): the next machine that starts
+# from here is in the list with no yes for it, as one that only works
+ask /cluster/pass -d "machines=1&hours=1" -o /dev/null -w "pass: %{http_code}\n"
+works() { ask /cluster | sed "s/<[^>]*>/ /g" | tr -s " \n" " " | grep -o "box-2 [A-Za-z ,]*no disk, work only, until"; }
+i=0; until works >/dev/null || [ "$i" -ge 240 ]; do i=$((i + 1)); sleep 1; done
+echo "by the pass: $(works), waiting: $(ask /cluster | grep -c "A machine with no disk is waiting")"; sleep 600' "$img" "$t/s-on.log" >/dev/null 2>&1 &
 box=$!
 "$here/scripts/try-in-vm" --deadline 600 --no-disk "$t/cable" --tools "$top/tools" --until 'never said' "$t/s-started.log" >/dev/null 2>&1 &
 asking=$!
@@ -1074,6 +1080,16 @@ if box_until "$t/s-on.log" '^asked: box-2' && box_until "$t/s-started.log" 'BdsD
 # the machine with no disk is switched off, and the box goes on
 kill "$asking" 2>/dev/null || true; wait "$asking" 2>/dev/null || true
 VM_DEADLINE=420 box_until "$t/s-on.log" '^its record: ' || true
+# and a machine with no disk is switched on again, the box having a pass now
+by_pass=no
+if box_until "$t/s-on.log" '^pass: 303'; then
+    "$here/scripts/try-in-vm" --deadline 600 --no-disk "$t/cable" --tools "$top/tools" --until 'never said' "$t/s-pass.log" >/dev/null 2>&1 &
+    asking=$!
+    VM_DEADLINE=240 box_until "$t/s-on.log" '^by the pass: ' || true
+    if grep -aq '^by the pass: box-2 [A-Za-z ,]*no disk, work only, until, waiting: 0' "$t/s-on.log" \
+        && grep -aq 'pipeos\.pass=' "$t/s-pass.log"; then by_pass=ok; fi
+    kill "$asking" 2>/dev/null || true; wait "$asking" 2>/dev/null || true
+fi
 kill "$box" "$net" 2>/dev/null || true; wait "$box" 2>/dev/null || true
 row "with \"Let machines start from this box\" on, a machine with no disk that asks the network is started by the box; with it off it hears nothing from the box" "$r"
 # the box said where the first program is and gave no address; the router
@@ -1106,6 +1122,8 @@ else r=no; grep -a '^accepted\|^its record' "$t/s-on.log"; fi
 row "an Owner accepts a machine with no disk by its own button, and it is a member marked as one; once it has stopped, its record goes from the list by itself" "$r"
 [ "$settings" = ok ] || { grep -a '^asked' "$t/s-on.log"; show "$t/s-started.log"; }
 row "an Owner on one box restarts another into its firmware's settings from the Cluster page: that machine stops in its firmware and does not start again by itself" "$settings"
+[ "$by_pass" = ok ] || { grep -a '^pass\|^by the pass' "$t/s-on.log"; show "$t/s-pass.log"; }
+row "an Owner makes a pass on the box that starts machines, and the next machine with no disk that starts from it is in the list with no yes for it, as one that only works" "$by_pass"
 rm -rf "$t/signed"
 }
 
