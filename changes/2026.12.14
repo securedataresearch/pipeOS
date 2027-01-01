@@ -1,0 +1,5 @@
+A machine with no disk can start from a box of the cluster, over the network.
+An Owner switches that on for one box, and accepts each machine by its six digits.
+The installer can put pipeOS on the drive inside a machine.
+Pages say "disk" where they said "stick".
+"Update every box" pressed just after a restart no longer leaves a box out.
