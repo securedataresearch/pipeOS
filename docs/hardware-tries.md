@@ -107,5 +107,29 @@ What was seen:
   `/run` is Debian's now.
 
 So these four boxes, as they are, do not start with no disk. Not yet
-tried: a box cabled by its built-in port; a Mellanox card with a UEFI
-start-up driver; a box started from the workstation at all.
+tried: a Mellanox card with a UEFI start-up driver.
+
+## No disk, started from the workstation: a box on its built-in port (2027-01-01)
+
+The same workstation and the same command, still running from the first
+try (2026.12.15; on Wi-Fi, the VPN connected). Another Lenovo box, cabled
+by its built-in network port and set to start from the network.
+
+What was seen, from the workstation:
+
+- **It asked and was answered.** The record of who asked began to grow at
+  11:01. The box took the address 192.168.254.63.
+- **It started in about a minute.** At 11:02:22 its own `/ready` said
+  version 2026.12.15, health pass. The system came to it over the
+  workstation's Wi-Fi, so a question from a cabled machine does cross to
+  Wi-Fi on this network, with the VPN connected.
+- **It waited to be accepted.** Its first page said "This machine has no
+  disk" and showed six digits (105 818). The cluster still had one member.
+- **An Owner accepted it on the workstation's page**, and it joined: its
+  page says "This is box-2. It is a machine with no disk, and part of a
+  cluster until it stops", and lists the workstation's member as the other
+  box.
+
+So a cluster whose only box has no disk was started from a computer that
+does not run pipeOS. Not yet tried: a job on that box; several such boxes
+at once; everything switched off and on again.
