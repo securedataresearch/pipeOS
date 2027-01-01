@@ -11,7 +11,7 @@ use crate::work::{Named, Work};
 use cluster::{Members, Said};
 use crypto::tls::{KnownBy, Link};
 use crypto::{password, sha256};
-use door::{AccountCopy, Person, Secret, SharedAuthority};
+use door::{AccountCopy, Person, Power, Secret, SharedAuthority};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
@@ -77,6 +77,9 @@ pub enum Ask {
     /// not the one you would go back to; asked again, a box that could not
     /// says why. From a member.
     Back { version: String },
+    /// An Owner here shuts you down or restarts you, as your own button
+    /// does. A box that cannot says why. From a member.
+    Power { how: Power },
     /// Are you updating, and are you healthy, now? A box asks before it
     /// updates itself (#432). From a member.
     Updating {},

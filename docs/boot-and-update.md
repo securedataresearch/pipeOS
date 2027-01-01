@@ -952,3 +952,39 @@ cluster's work (Sam, 2027-01-01).
    such an answer when it does not come from the router's port (#431 left
    this open). To be tried on the lab's switch. If it is dropped, the page
    says so and the way in is a stick.
+
+## 16. Shutting down and restarting from a page
+
+An Owner shuts a box down or restarts it from a page, without going to the
+machine: under "Shut down or restart" on the Cluster page, or on the first
+page of a box that is by itself. They choose this box, another box of the
+cluster, or every box, and press one of three buttons. The page asks once
+before it is done.
+
+- **Shut down.** The box stays off until somebody presses its power button.
+  pipeOS does not switch a machine on.
+- **Restart.** As after an update: the box is back in about a minute.
+- **Restart into the firmware's settings.** The machine stops in its own
+  settings (what a maker's first screen calls Setup or BIOS), on its own
+  screen, and starts when they are left. That is where a machine is told
+  to start from the network (section 15). The box asks its firmware through
+  the firmware's own variable for this (`OsIndications`), once: the
+  firmware clears it. A machine whose firmware says it cannot be asked is
+  left running, and the page says to restart it and press the key its
+  first screen names.
+
+What holds for all three:
+
+- Only an Owner, and one box asks another only as a member of the same
+  cluster (`power` in `docs/cluster.md`). A box of an earlier version does
+  not know the question and says so; it is done on that box itself.
+- With "Every box" the other boxes are asked first and the box whose page
+  it is goes last. A box that does not answer is left as it is and named.
+- Work that is running on a box stops, as when its power goes. A box that is
+  updating refuses.
+- A machine with no disk comes back as a new one and is accepted again, as
+  at every start (section 15).
+- A member that is a program on a computer is not a box: it is not on the
+  list, refuses if asked, and is stopped on its computer.
+- The box hands on `pipeos.local` before it goes, as before any planned
+  restart (#432).

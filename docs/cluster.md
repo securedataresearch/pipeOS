@@ -179,6 +179,7 @@ out only that it was. The last three are for a box that waits.
 | `updating` | whether it is updating, and its last health verdict, asked before a box updates itself |
 | `back-plan` | the version it would go back to, and which parts of what it saved would be lost |
 | `back` | it goes back to that version, as its own button does; refused if that is not the one |
+| `power` | it shuts down, restarts, or restarts into its firmware's settings, as its own button does; one that cannot says why |
 | `leaving` | it is told that the asking box is about to restart (section 7) |
 | `compare`, `reveal` | the six digits; only a box that waits answers |
 | `join` | the membership, for a box that waits, from one it worked out digits with |

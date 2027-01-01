@@ -28,15 +28,16 @@ printf 'ThinkCentre M920q\n' > "$t/sys/class/dmi/id/product_name"
 printf 'MJ0TEST1\n' > "$t/sys/class/dmi/id/product_serial"
 printf 'M1UKT77A\n' > "$t/sys/class/dmi/id/bios_version"
 
-# stand-ins for the three programs pipeosd runs, found first on its PATH:
+# stand-ins for the programs pipeosd runs, found first on its PATH:
 # mount puts a system that says it is 2027.04 where it was asked to mount
-# one, and reboot leaves a note
+# one, and reboot and poweroff each leave a note
 mkdir "$t/bin"
 # shellcheck disable=SC2016  # for the stand-in's own shell
 printf '#!/bin/sh\nfor last; do :; done\nmkdir -p "$last/etc" && echo "${MOUNT_SAYS:-2027.04}" > "$last/etc/pipeos-release"\n' > "$t/bin/mount"
 printf '#!/bin/sh\nexit 0\n' > "$t/bin/umount"
 printf '#!/bin/sh\necho restarted >> "%s/restarts"\n' "$t" > "$t/bin/reboot"
-chmod 0755 "$t/bin/mount" "$t/bin/umount" "$t/bin/reboot"
+printf '#!/bin/sh\necho off >> "%s/off"\n' "$t" > "$t/bin/poweroff"
+chmod 0755 "$t/bin/mount" "$t/bin/umount" "$t/bin/reboot" "$t/bin/poweroff"
 
 # a data volume: a directory, and a list that says it is mounted there
 mkdir "$t/data"

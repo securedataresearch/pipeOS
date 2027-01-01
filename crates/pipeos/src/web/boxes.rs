@@ -240,6 +240,7 @@ impl Web {
         }
         if is_owner(who) {
             body += &self.start_others();
+            body += &self.power_form();
         }
         Answer::page(200, self.page(who, "/cluster", "Cluster", &body))
     }

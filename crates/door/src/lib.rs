@@ -47,6 +47,55 @@ pub enum DeviceSay {
     Forget,
 }
 
+/// What a box is asked to do with its power.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Power {
+    /// Shut down: it stays off until somebody presses its power button.
+    Off,
+    /// Restart.
+    Restart,
+    /// Restart, and stop in the firmware's settings.
+    Firmware,
+}
+
+impl Power {
+    /// All three, in the order a page offers them.
+    pub const EVERY: [Self; 3] = [Self::Off, Self::Restart, Self::Firmware];
+
+    /// The word a form sends for it.
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Off => "off",
+            Self::Restart => "restart",
+            Self::Firmware => "firmware",
+        }
+    }
+
+    /// The one a form's word names.
+    pub fn named(name: &str) -> Option<Self> {
+        Self::EVERY.into_iter().find(|one| one.name() == name)
+    }
+
+    /// What its button says.
+    pub const fn called(self) -> &'static str {
+        match self {
+            Self::Off => "Shut down",
+            Self::Restart => "Restart",
+            Self::Firmware => "Restart into the firmware's settings",
+        }
+    }
+
+    /// What a box that was asked is doing: "box-2 is ...".
+    pub const fn doing(self) -> &'static str {
+        match self {
+            Self::Off => "is shutting down",
+            Self::Restart => "is restarting",
+            Self::Firmware => "is restarting into its firmware's settings",
+        }
+    }
+}
+
 /// Everything `pipeos` may ask `pipeosd` to do. Adding a line here is how a
 /// new privileged action comes to exist, and each one gets a test.
 ///
@@ -83,6 +132,12 @@ pub enum Request {
     /// Go back to the version this box ran before, in the other slot: set
     /// it to be tried once, and restart.
     GoBack {},
+    /// Shut the box down, restart it, or restart it into its firmware's
+    /// settings. Work that is running on it stops.
+    Power {
+        /// Which of the three.
+        how: Power,
+    },
     /// Which version is running, which slot the box starts from, and what
     /// became of the versions that were tried.
     Versions {},
@@ -960,6 +1015,8 @@ pub enum Response {
         /// The version in it.
         version: String,
     },
+    /// The answer to [`Request::Power`]: the box is doing it.
+    PowerGoing {},
     /// The answer to [`Request::Versions`].
     Versions {
         /// The version that is running.
@@ -1161,6 +1218,7 @@ mod tests {
             Request::Versions {},
             Request::GoBackPlan {},
             Request::GoBack {},
+            Request::Power { how: Power::Firmware },
             Request::Update { file: "/x".into() },
             Request::Install {},
             named,

@@ -95,6 +95,7 @@ impl Web {
                 .map(|()| Answer::go_to("/cluster/removed")),
             ("POST", "/cluster/left", Some(_)) => self.ask(&Request::LeftSeen {}).map(|_| Answer::go_to("/")),
             ("POST", "/cluster/start-others", Some(who)) => Ok(self.set_start_others(who, asked)),
+            ("POST", "/cluster/power", Some(who)) => Ok(self.power(who, asked)),
             ("POST", "/cluster/team", Some(who)) => Ok(self.cluster_changed(who, self.boxes.make_team())),
             ("POST", "/cluster/role", Some(who)) => {
                 let role = cluster::Role::named(asked.typed("role"));

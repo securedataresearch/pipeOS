@@ -22,7 +22,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use cluster::{Authority, EVERY, Member, Members, Name, QUIET};
 use crypto::password;
 use crypto::tls::{Identity, KnownBy, Link, Timed};
-use door::{Account, AccountCopy, Copied, HeardJobs, Person, Request, Response, Role, TakenOut, Verdict};
+use door::{Account, AccountCopy, Copied, HeardJobs, Person, Power, Request, Response, Role, TakenOut, Verdict};
 
 use crate::announce;
 use crate::asks::{Asks, NOT_AN_ANSWER};
@@ -941,6 +941,37 @@ impl Boxes {
         talk.ask(&Ask::Back { version }).map(|_| true)
     }
 
+    /// Asks another box to shut down or restart. False when it does not
+    /// answer; an error is its own reason for not doing it.
+    pub fn ask_for_power(&self, id: &str, how: Power) -> Result<bool, String> {
+        let at = self.others().into_iter().find(|(other, ..)| other == id);
+        let Some((_, _, Some(at))) = at else {
+            return Ok(false);
+        };
+        let Ok(mut talk) = self.open(at, |who: &KnownBy| who.id() == id) else {
+            return Ok(false);
+        };
+        match talk.ask(&Ask::Power { how }) {
+            Ok(_) => Ok(true),
+            Err(why) if why == talk::NOT_ON_THE_LIST => {
+                Err("it runs a version that cannot be asked from here; do it on that box itself".into())
+            }
+            Err(why) => Err(why),
+        }
+    }
+
+    /// This box shuts down or restarts, for an Owner here or on another box
+    /// of the cluster.
+    pub fn power(&self, how: Power) -> Result<(), String> {
+        if self.updating.load(Ordering::SeqCst) {
+            return Err("it is updating".into());
+        }
+        match self.door.ask(&Request::Power { how })? {
+            Response::PowerGoing {} => Ok(()),
+            _ => Err(NOT_AN_ANSWER.into()),
+        }
+    }
+
     /// The version this box would go back to, and what would be lost.
     fn back_plan(&self) -> BackPlan {
         match self.door.ask(&Request::GoBackPlan {})? {
@@ -1709,6 +1740,10 @@ impl Boxes {
             }
             Ask::Back { version } if member => {
                 self.go_back_if_asked(&version)?;
+                Ok(Told::Done {})
+            }
+            Ask::Power { how } if member => {
+                self.power(how)?;
                 Ok(Told::Done {})
             }
             Ask::Updating {} if member && !leaving => Ok(Told::Updating {
