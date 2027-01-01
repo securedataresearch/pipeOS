@@ -107,6 +107,8 @@ pub struct Waiting {
     /// It was started over the network and keeps nothing.
     pub no_disk: bool,
     pub digits: u32,
+    /// What it showed for a pass, if it was started with one (#746).
+    shown: Option<door::PassShown>,
     at: Ipv4Addr,
     known_by: KnownBy,
     began: Instant,
@@ -145,6 +147,9 @@ pub struct Shown {
     /// A program on a computer that is not a box: it holds the cluster
     /// and does none of its work (#715).
     pub no_work: bool,
+    /// It came in by a pass: it only works, and leaves at this time, in
+    /// seconds since 1970 (#746).
+    pub works_until: Option<u64>,
 }
 
 #[derive(Debug)]
@@ -417,6 +422,7 @@ impl Boxes {
                 role: member.role,
                 no_disk: member.ends.is_some(),
                 no_work: member.no_work,
+                works_until: member.works_until,
             }
         };
         state.members.now().into_iter().map(show).collect()
@@ -567,14 +573,17 @@ impl Boxes {
             problems.push("a box that was listed is not waiting any more".into());
         }
         for one in chosen {
-            if let Err(why) = self.accept_one(&one) {
+            // an Owner chose it: it comes in as any box does, pass or none
+            if let Err(why) = self.accept_one(&one, None) {
                 problems.push(format!("the box {} did not join: {why}", &one.id[..4]));
             }
         }
         problems
     }
 
-    fn accept_one(&self, new: &Waiting) -> Result<(), String> {
+    /// With what it `shown` for a pass, it comes in by this box's pass, as
+    /// a machine that only works: pipeosd adds it only while the pass holds.
+    fn accept_one(&self, new: &Waiting, shown: Option<door::PassShown>) -> Result<(), String> {
         // the very box whose digits were shown, and no other at its address
         let mut talk = self.open(new.at, |who| *who == new.known_by)?;
         let (ed25519, ml_dsa_87) = new.known_by.as_text();
@@ -593,11 +602,23 @@ impl Boxes {
         };
         let keys = Authority { ed25519, ml_dsa_87 };
         let no_disk = new.no_disk;
-        self.change(&Request::AddMember { name, keys, no_disk })?;
-        let told = self.authority_for(&new.id).and_then(|authority| {
+        let by_pass = shown.is_some();
+        self.change(&Request::AddMember {
+            name,
+            keys,
+            no_disk,
+            pass: shown,
+        })?;
+        let told = if by_pass {
+            // the list, and not the authority: that is for boxes an Owner chose
             let members = held(&self.state).members.clone();
-            talk.ask(&Ask::Join { members, authority })
-        });
+            talk.ask(&Ask::JoinToWork { members })
+        } else {
+            self.authority_for(&new.id).and_then(|authority| {
+                let members = held(&self.state).members.clone();
+                talk.ask(&Ask::Join { members, authority })
+            })
+        };
         if let Err(why) = told {
             // one that restarted has forgotten the digits: they are worked
             // out again, so that accepting it once more can succeed
@@ -1136,6 +1157,10 @@ impl Boxes {
     pub fn share_key(&self, name: &str, value: Option<&door::Secret>) -> Vec<String> {
         let mut failed = Vec::new();
         for (id, box_name, at) in self.others() {
+            // a machine that came in by a pass is given no key
+            if held(&self.state).members.only_works(&id) {
+                continue;
+            }
             let done = at.ok_or_else(|| "it does not answer".to_string()).and_then(|at| {
                 let ask = Ask::TakeKey {
                     name: name.into(),
@@ -1201,6 +1226,17 @@ impl Boxes {
             eprintln!("pipeos: how the cluster is, is not known: {why}");
             return;
         }
+        // a machine that came in by a pass leaves at the pass's end, and
+        // switches off (#746)
+        let until = held(&self.state).members.get(&self.id).and_then(|me| me.works_until);
+        if until.is_some_and(|until| now() >= until) {
+            eprintln!("pipeos: the pass this machine came in by has ended: it leaves the cluster and switches off");
+            self.leave();
+            if let Err(why) = self.power(Power::Off) {
+                eprintln!("pipeos: it did not switch off: {why}");
+            }
+            return;
+        }
         if let Err(why) = self.keep_seen() {
             eprintln!("pipeos: when the other boxes were last seen is not kept: {why}");
         }
@@ -1223,7 +1259,9 @@ impl Boxes {
         for at in others.iter().filter_map(|(_, at)| *at) {
             let _ = self.on_a_thread(move |boxes| boxes.greet(at));
         }
-        for (id, _, at) in self.others() {
+        // (a machine that came in by a pass asks nobody for their jobs)
+        let asks = !held(&self.state).members.only_works(&self.id);
+        for (id, _, at) in self.others().into_iter().filter(|_| asks) {
             let Some(at) = at else { continue };
             let due = {
                 let mut state = held(&self.state);
@@ -1352,8 +1390,20 @@ impl Boxes {
         if self.leaving.load(Ordering::SeqCst) {
             return;
         }
-        let order: Vec<&str> = state.members.now().into_iter().map(|(id, _)| id).collect();
-        if state.claimed || order.len() > 1 {
+        // a machine that came in by a pass never has the name
+        if state.members.only_works(&self.id) {
+            state.said = None;
+            state.has_name = false;
+            return;
+        }
+        let order: Vec<&str> = state
+            .members
+            .now()
+            .into_iter()
+            .filter(|(_, member)| member.works_until.is_none())
+            .map(|(id, _)| id)
+            .collect();
+        if state.claimed || state.members.now().len() > 1 {
             state.said = state.name.decide(&order, now);
             state.has_name = state.said.is_some();
         } else {
@@ -1425,7 +1475,14 @@ impl Boxes {
         let other_authority = here.authority != held(&self.state).authority;
         let from = talk.link.peer().id();
         self.heard(&from, at, here)?;
+        // a machine that came in by a pass has an authority of its own, which
+        // nobody takes, and is given nobody's
+        let by_pass = {
+            let state = held(&self.state);
+            state.members.only_works(&from) || state.members.only_works(&self.id)
+        };
         if other_authority
+            && !by_pass
             && held(&self.state).members.get(&from).is_some()
             && let Told::Authority(authority) = talk.ask(&Ask::Authority {})?
         {
@@ -1436,7 +1493,10 @@ impl Boxes {
 
     /// Takes in what a member said about itself.
     fn heard(&self, from: &str, at: Ipv4Addr, here: Here) -> Result<(), String> {
-        if here.members != held(&self.state).members {
+        // what a machine that came in by a pass says of the list is not
+        // taken in: nobody chose it
+        let by_pass = held(&self.state).members.only_works(from);
+        if !by_pass && here.members != held(&self.state).members {
             self.change(&Request::MergeMembers {
                 from: from.into(),
                 members: here.members,
@@ -1489,7 +1549,13 @@ impl Boxes {
         let compare = Ask::Compare {
             commitment: talk::commitment(&mine),
         };
-        let Told::Number { number, model, no_disk } = talk.ask(&compare)? else {
+        let Told::Number {
+            number,
+            model,
+            no_disk,
+            proof,
+        } = talk.ask(&compare)?
+        else {
             return Err(NOT_AN_ANSWER.into());
         };
         let Told::Compared {} = talk.ask(&Ask::Reveal { number: mine.clone() })? else {
@@ -1502,12 +1568,30 @@ impl Boxes {
             model: model.chars().filter(|c| !c.is_control()).take(60).collect(),
             no_disk,
             digits,
+            shown: proof.map(|proof| door::PassShown {
+                proof,
+                tied: password::hex(&talk.link.tied()),
+            }),
             at,
             known_by,
             began: Instant::now(),
             seen: Instant::now(),
         };
-        held(&self.state).waiting.insert(one.id.clone(), one);
+        held(&self.state).waiting.insert(one.id.clone(), one.clone());
+        // it was started with a pass, and this box has one that holds: it
+        // comes in now, with no Owner's yes for it. If the pass is another
+        // box's, or full, it waits as any machine does
+        if let Some(shown) = one.shown.clone()
+            && matches!(self.door.ask(&Request::Pass {}), Ok(Response::Pass { pass: Some(_) }))
+        {
+            match self.accept_one(&one, Some(shown)) {
+                Ok(()) => eprintln!("pipeos: the machine {} came in by this box's pass", &one.id[..4]),
+                Err(why) => eprintln!(
+                    "pipeos: the machine {} did not come in by the pass: {why}",
+                    &one.id[..4]
+                ),
+            }
+        }
         Ok(())
     }
 
@@ -1607,7 +1691,9 @@ impl Boxes {
                 Err(_) => return Ok(()),
             };
             let told = match ask {
-                Ask::Count(piece) if is_a_member() => self.count_for(&mut talk, piece),
+                Ask::Count(piece) if is_a_member() && !held(&self.state).members.only_works(&peer) => {
+                    self.count_for(&mut talk, piece)
+                }
                 ask => self.told(ask, &talk.link, from, &mut comparing),
             };
             // anyone else has had all the time there is, and so has a member
@@ -1636,6 +1722,13 @@ impl Boxes {
         };
         // a box that is about to stop is not to be taken to be here still
         let leaving = self.leaving.load(Ordering::SeqCst);
+        // a machine that came in by a pass says that it is here, how it is
+        // and that it leaves. It is given work; it asks for nothing (#746)
+        if held(&self.state).members.only_works(&id)
+            && !matches!(ask, Ask::Here(_) | Ask::Updating {} | Ask::Leaving { .. })
+        {
+            return Err("this machine came in by a pass: it is given work, and may ask for nothing".into());
+        }
         match ask {
             Ask::Here(here) if member && !leaving => {
                 self.heard(&id, from, here)?;
@@ -1780,7 +1873,17 @@ impl Boxes {
                     });
                 let model = model.clone();
                 let no_disk = matches!(self.door.ask(&Request::NoDisk {}), Ok(Response::NoDisk { none: true }));
-                Ok(Told::Number { number, model, no_disk })
+                let tied = password::hex(&link.tied());
+                let proof = match self.door.ask(&Request::PassProof { tied }) {
+                    Ok(Response::PassProof { proof }) => proof,
+                    _ => None,
+                };
+                Ok(Told::Number {
+                    number,
+                    model,
+                    no_disk,
+                    proof,
+                })
             }
             Ask::Reveal { number } if self.waits() => {
                 let (commitment, mine) = comparing.take().ok_or("there is nothing to compare")?;
@@ -1821,6 +1924,22 @@ impl Boxes {
                 state.has_name = false;
                 state.said = None;
                 // it listens before it would take the name
+                state.name = Name::new(&self.id, self.began.elapsed());
+                Ok(Told::Joined {})
+            }
+            Ask::JoinToWork { members } if self.waits() => {
+                let met = held(&self.state)
+                    .askers
+                    .iter()
+                    .any(|asker| asker.known_by == peer && asker.when.elapsed() < DIGITS_LAST);
+                if !met || !members.only_works(&self.id) {
+                    return Err("this machine has not shown that box a pass".into());
+                }
+                self.change(&Request::JoinToWork { members })?;
+                let mut state = held(&self.state);
+                state.askers.clear();
+                state.has_name = false;
+                state.said = None;
                 state.name = Name::new(&self.id, self.began.elapsed());
                 Ok(Told::Joined {})
             }

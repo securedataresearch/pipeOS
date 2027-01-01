@@ -50,6 +50,7 @@ static CHANGING: Mutex<()> = Mutex::new(());
 
 /// Said about a box that may have been one a moment ago.
 const NOT_ANY_MORE: &str = "that box is not in the cluster";
+const ONLY_WORKS: &str = "that machine came in by a pass: it is given work, and says nothing of the cluster";
 
 /// Held over everything that is about who is in the cluster and who may have
 /// the authority, from the question to the last thing written: so a box gets
@@ -144,7 +145,14 @@ pub fn serves_here(state: State) -> Result<bool, String> {
 const HEARD_WITHIN: u64 = 30;
 
 /// Carries out a request that is about the cluster.
+#[cfg(test)]
 pub fn answer(request: &Request, state: State) -> Result<Response, String> {
+    answer_with(request, state, None)
+}
+
+/// The same; a box added with `works_until` came in by a pass that ends
+/// then (#746).
+pub fn answer_with(request: &Request, state: State, works_until: Option<u64>) -> Result<Response, String> {
     let _one = one_at_a_time();
     let cluster = Cluster(state);
     match request {
@@ -162,7 +170,9 @@ pub fn answer(request: &Request, state: State) -> Result<Response, String> {
             let authority = certificates::shared(&cluster.0)?;
             return Ok(Response::SharedAuthority { authority });
         }
-        Request::AddMember { name, keys, no_disk } => {
+        Request::AddMember {
+            name, keys, no_disk, ..
+        } => {
             let id = id_of(keys).ok_or("those are not a box's keys")?;
             state::check_name(name)?;
             cluster.change(|_, members| {
@@ -170,7 +180,9 @@ pub fn answer(request: &Request, state: State) -> Result<Response, String> {
                 if members.all().count() >= MOST && !members.was_removed(&id) {
                     return Err("the list of boxes is full".into());
                 }
-                let added = if *no_disk {
+                let added = if let Some(until) = works_until {
+                    members.add_by_pass(&id, name, keys.clone(), now() + BLANK_LASTS, until)
+                } else if *no_disk {
                     members.add_until(&id, name, keys.clone(), now() + BLANK_LASTS)
                 } else {
                     members.add(&id, name, keys.clone())
@@ -197,13 +209,21 @@ pub fn answer(request: &Request, state: State) -> Result<Response, String> {
             return Ok(Response::Seen { seen, jobs });
         }
         Request::TakeAuthority { from, authority } => {
-            if cluster.change(|_, _| Ok(()))?.members.get(from).is_none() {
+            let members = cluster.change(|_, _| Ok(()))?.members;
+            if members.get(from).is_none() {
                 return Err(NOT_ANY_MORE.into());
+            }
+            if members.only_works(from) {
+                return Err(ONLY_WORKS.into());
             }
             certificates::take(&cluster.0, authority.clone(), false)?;
         }
         Request::Join { members, authority } => {
-            cluster.join(members, authority)?;
+            cluster.join(members, Some(authority))?;
+            cluster.say_left(false)?;
+        }
+        Request::JoinToWork { members } => {
+            cluster.join(members, None)?;
             cluster.say_left(false)?;
         }
         Request::LeftSeen {} => cluster.say_left(false)?,
@@ -233,6 +253,10 @@ fn merge(cluster: &Cluster, from: &str, theirs: &Members) -> Result<(), String> 
         // what it sent may have been on its way while it was removed
         if mine.get(from).is_none() {
             return Err(NOT_ANY_MORE.into());
+        }
+        // and a machine nobody chose says nothing of who is in the cluster
+        if mine.only_works(from) {
+            return Err(ONLY_WORKS.into());
         }
         // a box that was removed could say that it joined again since. That
         // is for the box to tell that let it in again
@@ -292,8 +316,10 @@ impl Cluster {
     /// [`one_at_a_time`] for as long as the answer has to stay true.
     pub fn has_other(&self, id: &str) -> Result<bool, String> {
         let saved = self.change(|_, _| Ok(()))?;
-        // not this box itself: a copy is for another, and comes from another
-        Ok(saved.members.get(id).is_some() && identity(&saved)?.known_by().id() != id)
+        // not this box itself: a copy is for another, and comes from another.
+        // And not a machine that came in by a pass: it is given no account
+        // and no key, and gives none
+        Ok(saved.members.get(id).is_some() && !saved.members.only_works(id) && identity(&saved)?.known_by().id() != id)
     }
 
     /// What this box does in the team, if it was given a role.
@@ -507,7 +533,9 @@ impl Cluster {
         Ok(saved)
     }
 
-    fn join(&self, theirs: &Members, authority: &SharedAuthority) -> Result<(), String> {
+    /// With an authority, as a box an Owner accepted; with none, as a
+    /// machine that came in by a pass and is marked so in the list.
+    fn join(&self, theirs: &Members, authority: Option<&SharedAuthority>) -> Result<(), String> {
         check(theirs)?;
         if !crate::accounts::Accounts::of(self.0.clone()).list()?.0.is_empty() {
             return Err("this box has an Owner already".into());
@@ -519,10 +547,16 @@ impl Cluster {
             if theirs.get(me).is_none() || theirs.now().len() < 2 {
                 return Err("that list is not of a cluster with this box in it".into());
             }
+            if authority.is_none() && !theirs.only_works(me) {
+                return Err("that list does not say that this machine came in by a pass".into());
+            }
             *mine = theirs.clone();
             // before the list is saved: a box that has the list and an
             // authority of its own could pass that on to all the others
-            certificates::take(&self.0, authority.clone(), true)
+            match authority {
+                Some(authority) => certificates::take(&self.0, authority.clone(), true),
+                None => Ok(()),
+            }
         })?;
         Ok(())
     }
@@ -609,6 +643,7 @@ mod tests {
         let add = Request::AddMember {
             name: "box-2".into(),
             keys,
+            pass: None,
             no_disk: name.starts_with("blank"),
         };
         let (_, members, _) = ask(&one, &add).unwrap();

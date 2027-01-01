@@ -98,6 +98,10 @@ pub enum Ask {
         members: Members,
         authority: SharedAuthority,
     },
+    /// This box's pass let you in (#746): here is the list, with you in it
+    /// as a machine that only works. To a machine that waits and showed a
+    /// pass, from the box it worked out digits with.
+    JoinToWork { members: Members },
 }
 
 /// What the other box answers.
@@ -144,6 +148,10 @@ pub enum Told {
         /// so that a box on the version before reads what it says.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         no_disk: bool,
+        /// What it shows for the pass it was started with (#746), for this
+        /// connection. Left out by a machine that has none, as above.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        proof: Option<String>,
     },
     /// Both numbers are known.
     Compared {},

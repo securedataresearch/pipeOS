@@ -240,6 +240,7 @@ impl Web {
         }
         if is_owner(who) {
             body += &self.start_others();
+            body += &self.pass_form();
             body += &self.power_form();
         }
         Answer::page(200, self.page(who, "/cluster", "Cluster", &body))
@@ -565,8 +566,10 @@ fn member(one: &Shown, empty: bool) -> String {
         second.push("a program on a computer, does no work".into());
     }
     if one.up {
-        if one.no_disk {
-            second.push("no disk".into());
+        match one.works_until {
+            Some(until) => second.push(format!("no disk, work only, until {}", moment(until))),
+            None if one.no_disk => second.push("no disk".into()),
+            None => {}
         }
         if !one.version.is_empty() {
             second.push(format!("version {}", one.version));

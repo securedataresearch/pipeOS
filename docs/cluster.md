@@ -88,7 +88,7 @@ Rules:
 
 ## 5. Joining and leaving
 
-Three ways in. In none of them does a password cross between boxes (#359).
+Four ways in. In none of them does a password cross between boxes (#359).
 
 1. **Installed by a member** (#431). The Owner opens "add a machine" on a
    member; the member installs the blank machine and hands it a membership
@@ -100,6 +100,11 @@ Three ways in. In none of them does a password cross between boxes (#359).
    the network could pass another machine off as the new box.
 3. **A box already in use** (not built). It shows a short code, which an
    Owner types on a member. Until this is built such a box is not offered.
+4. **By a pass** (#746). An Owner of the box that starts machines with no
+   disk makes a pass there: for so many machines, for so many hours. A
+   machine with no disk that starts from that box while the pass holds
+   joins with no yes for that machine. It is not a member as the others
+   are: see "A machine that only works" below.
 
 The six digits come from the connection, both boxes' keys and a number from
 each box. The accepting box promises its number before it sees the other, so
@@ -121,6 +126,30 @@ nobody can claim it: whoever could would be an Owner of a member. The one
 way to put accounts on it from its own page is to restore a box onto it,
 which takes a backup on a drive plugged into the machine and that backup's
 recovery code.
+
+**A machine that only works** (#746). Nobody chose a machine that came in
+by a pass, so it is trusted with nothing. Its record says when the pass
+ends, and until then:
+
+- it is given work: the other boxes ask it, as they ask each other;
+- it is given no account, no key an Owner typed in for every box, and not
+  the authority for `pipeos.local`, and it never answers to that name;
+- what it says of the member list is not taken in, on any box, and of the
+  questions in section 6 it may ask three: `here`, `updating`, `leaving`;
+- it gets no role, and "Make a team" and "Update every box" leave it out;
+- at the pass's end it says that it leaves, and switches off. Its record
+  ends then whatever is heard of it.
+
+The pass is a word that the box hands out with the start, in the menu the
+machine fetches before it has the system. So **whatever machine starts from
+that box while the pass holds has the pass**, as it has the system image.
+What bounds a pass is its number of machines, its time, and that such a
+machine only works. The machine does not send the word back: it shows a
+digest of it with the connection, which nobody between the two can use on
+another connection, and `pipeosd` on the box that made the pass counts the
+machine in or refuses it. An Owner ends a pass at any moment; the machines
+it let in stay until its time. Without a pass nothing changes: six digits,
+an Owner's yes, and a member like the others.
 
 **Replacing a box that died** (#433). The replacement is a new box: it is
 accepted as any other (2 above), with keys of its own. The Cluster page then
@@ -183,6 +212,7 @@ out only that it was. The last three are for a box that waits.
 | `leaving` | it is told that the asking box is about to restart (section 7) |
 | `compare`, `reveal` | the six digits; only a box that waits answers |
 | `join` | the membership, for a box that waits, from one it worked out digits with |
+| `join-to-work` | the member list and no more, for a machine that waits and showed a pass, from the box whose pass it is |
 
 What is read, and only this:
 

@@ -856,6 +856,17 @@ of the list, because the time is in the record.
 A role an Owner gave a blank box is lost when it stops. The Owner gives it
 again to the box that takes its place.
 
+**Many at once, by a pass** (#746). Built. One press for one machine does
+not do for twenty. Under the switch, an Owner makes a pass: how many
+machines, and for how many hours. While it holds, a machine that starts
+from this box joins without being accepted, as a machine that only works,
+and it leaves and switches off at the pass's end (`docs/cluster.md`
+section 5). The box hands the pass out in the menu a machine fetches at its
+start (`pipeos.pass=`), so whatever starts from the box while the pass
+holds comes in by it; what it comes in to is work and nothing else. A
+machine past the pass's number waits with its six digits, as every machine
+does when there is no pass.
+
 ### The switch
 
 - On the Cluster page: "Let machines start from this box". Off by default.
