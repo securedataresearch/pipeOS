@@ -1,5 +1,5 @@
 #!/bin/sh
-# inputs: .github/workflows/release-next.yml Cargo.toml Cargo.lock crates/ vendor/ rust-toolchain.toml rustfmt.toml .cargo/ image/ scripts/ .gitignore LICENSE NOTICE
+# inputs: Cargo.toml Cargo.lock crates/ vendor/ rust-toolchain.toml rustfmt.toml .cargo/ image/ scripts/ .gitignore LICENSE NOTICE
 #
 # A release is built from its tag and from nothing else, and carries the
 # tag's version number. (#380: "A release cannot be published from a branch
@@ -101,14 +101,16 @@ echo "changed after it was locked" >> "$t/mirror/two-2.0-r0.apk"
 refused changed v2027.03 "two-2.0-r0.apk has checksum" && [ ! -e "$t/changed/packages/two-2.0-r0.apk" ] && r=ok || r=no
 row "a package that changed after it was locked is refused" "$r"
 
-# the workflow runs the steps of scripts/release-steps, each once and in that
-# order, before it publishes: what the rehearsal here ran is what GitHub runs
-workflow=.github/workflows/release-next.yml
-publishes=$(grep -n -e '--verify-tag' "$workflow" | cut -d: -f1)
-ran=$(sed -n "1,${publishes}p" "$workflow" | sed -n 's/^ *- run: scripts\/release-steps \([a-z]*\) "\$GITHUB_REF_NAME" "\$RUNNER_TEMP\/release"$/\1/p' | tr '\n' ' ')
-[ "$ran" = "$(scripts/release-steps) " ] && ! grep -v '^ *#' "$workflow" | grep 'scripts/' | grep -qv 'scripts/release-steps' \
-    && grep -q 'PIPEOS_TRIAL_STEPS=$(scripts/release-steps) scripts/build-trial' scripts/rehearse-release && r=ok || { r=no; echo "the workflow runs: $ran"; }
-row "GitHub's release workflow runs the steps of scripts/release-steps, in order, and so does the rehearsal: no step of a release is run at GitHub first" "$r"
+# scripts/release runs the steps of scripts/release-steps, each once and in
+# that order, before it publishes, and publishes only as a pre-release that
+# is not latest: what the rehearsal ran is what a release runs. And nothing
+# at GitHub builds or signs (#454)
+publishes=$(grep -n -e '--verify-tag' scripts/release | cut -d: -f1)
+ran=$(sed -n "1,${publishes}p" scripts/release | sed -n 's/^ *\(signing \)\{0,1\}scripts\/release-steps \([a-z]*\) "\$tag" "\$out"$/\2/p' | tr '\n' ' ')
+[ "$ran" = "$(scripts/release-steps) " ] && grep -q -e 'gh release create "$tag" $files --prerelease --latest=false --verify-tag' scripts/release \
+    && grep -q 'PIPEOS_TRIAL_STEPS=$(scripts/release-steps) scripts/build-trial' scripts/rehearse-release \
+    && [ -z "$(ls .github/workflows 2>/dev/null)" ] && r=ok || { r=no; echo "scripts/release runs: $ran"; ls .github/workflows 2>/dev/null || true; }
+row "scripts/release runs the steps of scripts/release-steps, in order, as the rehearsal does, and publishes a pre-release that is not latest; nothing at GitHub builds or signs" "$r"
 
 # the real lock, as far as it can be judged without the network
 lines=$(grep -v '^#' image/packages.lock)

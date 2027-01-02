@@ -1,6 +1,6 @@
 #!/bin/sh
 # A release, rehearsed on this machine before its tag is pushed: every step
-# GitHub's workflow runs from a tag to the files it publishes
+# scripts/release runs from a tag to the files it publishes
 # (scripts/release-steps), in the same order, on the real packages. A step
 # that cannot work at GitHub fails here first, where nothing was tagged.
 #

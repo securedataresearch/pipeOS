@@ -1,0 +1,143 @@
+#!/bin/sh
+# A release, made on this workstation from start to end (#454; docs/releases.md,
+# "From a tag to a signed file"). Nothing at GitHub builds or signs: the two
+# release keys are in one encrypted file here, and whoever runs this types
+# its passphrase. Running it is the yes to the release.
+#
+#   scripts/release VERSION     tag next as vVERSION, build it, sign it,
+#                               publish it as a pre-release, and put it on
+#                               the version list
+#   scripts/release --list      sign the next version list with the same
+#                               versions (at least once a year)
+#   scripts/release --withdraw VERSION
+#                               sign the next list without that version
+#
+# Options, after those:
+#   --keys FILE        the encrypted file with the two secrets (default:
+#                      ~/pipeos-release-keys/keys.gpg), as
+#                      scripts/make-release-keys --replace writes it
+#   --plain-keys DIR   the two secrets as files, DIR/ed25519.seed and
+#                      DIR/ml-dsa-87.seed: for the one release that hands
+#                      over from the keys of 2026-12-15 (#506)
+#   --lab              with --list or --withdraw: the lab's list
+#
+# A release is refused unless this checkout is origin/next with nothing
+# changed, the long checks last passed on this very commit (scripts/ci.sh
+# writes that down), and changes/VERSION is there. It is always a
+# pre-release that is not latest (scripts/check-release-channel).
+#
+# The steps between the tag and the publishing are those of
+# scripts/release-steps, in its order, which scripts/rehearse-release runs
+# with the trial's keys (scripts/check-release compares this file with that
+# list). Stopped half way, it is run again with the same words: a tag, a
+# release or a list that is there already is left as it is.
+set -eu
+cd "$(dirname "$0")/.."
+no() { echo "release: refused: $*" >&2; exit 1; }
+usage() { sed -n '7,14p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
+what=release version='' keys=$HOME/pipeos-release-keys/keys.gpg plain='' lab=''
+case ${1:-} in
+--list) what=list; shift ;;
+--withdraw) what=withdraw; version=${2:-}; [ -n "$version" ] || usage; shift 2 ;;
+2[0-9][0-9][0-9].[0-9][0-9]*) version=$1; shift ;;
+*) usage ;;
+esac
+while [ $# -gt 0 ]; do
+    case $1 in
+    --keys) keys=${2:-}; [ -n "$keys" ] || usage; shift 2 ;;
+    --plain-keys) plain=${2:-}; [ -n "$plain" ] || usage; shift 2 ;;
+    --lab) lab=yes; shift ;;
+    *) usage ;;
+    esac
+done
+[ "$what" != release ] || [ -z "$lab" ] || usage
+tag=v$version
+out=$PWD/target/release-$version
+t=$(mktemp -d)
+trap 'rm -rf "$t"; git worktree prune 2>/dev/null || true' EXIT
+
+# what may be released: next, as it is at GitHub, checked here
+git fetch -q origin next version-list
+head=$(git rev-parse HEAD)
+[ "$head" = "$(git rev-parse origin/next)" ] || no "this checkout is not origin/next"
+[ -z "$(git status --porcelain)" ] || no "there are changes here that are in no commit"
+scripts/check-release-channel >/dev/null || no "scripts/check-release-channel does not pass"
+if [ "$what" = release ]; then
+    [ -s "changes/$version" ] || no "there is no changes/$version: a release says what is new in it"
+    after=${PIPEOS_CI_AFTER:-$HOME/.cache/pipeos/after-merge}
+    [ "$(sed -n 1p "$after" 2>/dev/null)" = 0 ] && [ "$(sed -n 2p "$after")" = "$head" ] \
+        || no "the long checks have not passed on this commit: sh scripts/ci.sh --all"
+    if there=$(git rev-parse -q --verify "refs/tags/$tag^{commit}"); then
+        [ "$there" = "$head" ] || no "$tag is there already, on another commit"
+    fi
+    echo "release: $version, from $(git log -1 --format='%h %s')"
+    sed 's/^/    /' "changes/$version"
+fi
+
+# the two secrets: asked for once, kept in this program's memory and handed
+# to the step that signs, and written nowhere
+if [ -n "$plain" ]; then
+    PIPEOS_RELEASE_KEY_ED25519=$(cat "$plain/ed25519.seed") || no "there is no $plain/ed25519.seed"
+    PIPEOS_RELEASE_KEY_ML_DSA_87=$(cat "$plain/ml-dsa-87.seed") || no "there is no $plain/ml-dsa-87.seed"
+else
+    [ -s "$keys" ] || no "there is no $keys (scripts/make-release-keys --replace makes it)"
+    secrets=$(gpg --quiet --decrypt "$keys") || no "$keys was not opened"
+    PIPEOS_RELEASE_KEY_ED25519=$(echo "$secrets" | sed -n 's/^ed25519 //p')
+    PIPEOS_RELEASE_KEY_ML_DSA_87=$(echo "$secrets" | sed -n 's/^ml-dsa-87 //p')
+    secrets=''
+fi
+[ -n "$PIPEOS_RELEASE_KEY_ED25519" ] && [ -n "$PIPEOS_RELEASE_KEY_ML_DSA_87" ] || no "the keys' file does not hold both secrets"
+signing() { PIPEOS_RELEASE_KEY_ED25519=$PIPEOS_RELEASE_KEY_ED25519 PIPEOS_RELEASE_KEY_ML_DSA_87=$PIPEOS_RELEASE_KEY_ML_DSA_87 "$@"; }
+
+if [ "$what" = release ]; then
+    if ! git rev-parse -q --verify "refs/tags/$tag" >/dev/null; then git tag "$tag" "$head"; fi
+    git push -q origin "$tag"
+    if gh release view "$tag" >/dev/null 2>&1; then
+        echo "release: $tag is published already; its files are fetched to be put on the list"
+        rm -rf "$out"; mkdir -p "$out"
+        gh release download "$tag" --dir "$out" --pattern 'pipeos-*.squashfs*' --pattern 'pipeos-*.words*'
+        CARGO_NET_OFFLINE=true cargo build --quiet --locked --release -p release --bin pipeos-sign
+        cp target/release/pipeos-sign "$out/pipeos-sign"
+    else
+        rm -rf "$out"
+        scripts/release-steps build "$tag" "$out"
+        signing scripts/release-steps sign "$tag" "$out"
+        files=$(scripts/release-steps files "$tag" "$out")
+        # shellcheck disable=SC2086  # one word for each file
+        gh release create "$tag" $files --prerelease --latest=false --verify-tag \
+            --title "pipeOS $version" \
+            --notes "SHA-256 of the image: $(sha256sum "$out/pipeos-$version.squashfs" | cut -d' ' -f1)
+SHA-256 of the installer: $(sha256sum "$out/pipeos-installer-$version.img" | cut -d' ' -f1)"
+        echo "release: $tag is published, as a pre-release that is not latest"
+    fi
+    sign=$out/pipeos-sign
+else
+    CARGO_NET_OFFLINE=true cargo build --quiet --locked --release -p release --bin pipeos-sign
+    sign=$PWD/target/release/pipeos-sign
+fi
+
+# the version list: the one in use, from its branch; the next one, signed
+# here; and that as the branch's next commit, so that every list there has
+# been can be seen
+mkdir "$t/list"
+for file in $(git ls-tree --name-only origin/version-list); do
+    git show "origin/version-list:$file" > "$t/list/$file"
+done
+kind=version-list; [ -z "$lab" ] || kind=lab-version-list
+case $what in
+release)
+    if grep -q "\"version\":\"$version\"" "$t/list/version-list" 2>/dev/null; then
+        echo "release: $version is on the version list already"; exit 0
+    fi
+    signing scripts/next-version-list "$sign" "$t/list" add "$version" "$out/pipeos-$version.squashfs" ;;
+withdraw) LAB=$lab signing scripts/next-version-list "$sign" "$t/list" withdraw "$version" ;;
+list) LAB=$lab signing scripts/next-version-list "$sign" "$t/list" ;;
+esac
+git worktree add -q --detach "$t/branch" origin/version-list
+cp "$t"/list/* "$t/branch/"
+git -C "$t/branch" add -A
+git -C "$t/branch" -c user.name="pipeOS release" -c user.email="release@invalid" \
+    commit -q -m "version list signed $(date -u +%Y-%m-%d)"
+git -C "$t/branch" push -q origin HEAD:version-list
+git worktree remove --force "$t/branch"
+echo "release: the $kind is number $(sed -n 's/.*"number":\([0-9]*\).*/\1/p' "$t/list/$kind"), signed today: $(grep -o '"version":"[^"]*"' "$t/list/$kind" | cut -d'"' -f4 | tr '\n' ' ')"

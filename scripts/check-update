@@ -298,7 +298,7 @@ row "a clock that is behind the newest list accepted is reported as wrong" "$r"
 stop
 rm -f "$kept"
 
-# the list as the workflow makes it, each from the one before, and fetched
+# the list as scripts/release makes it, each from the one before, and fetched
 mkdir "$t/published"
 next_list() { KEYS=image/trial-keys PIPEOS_RELEASE_KEY_ED25519=$ed PIPEOS_RELEASE_KEY_ML_DSA_87=$ml \
     scripts/next-version-list "$bin/pipeos-sign" "$t/published" "$@" >/dev/null 2>&1; }
