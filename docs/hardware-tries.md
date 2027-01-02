@@ -215,3 +215,30 @@ box", and makes a pass for 20. Then the 20 are switched on together.
 
 Not tried: real machines by the tens. The box hands the system to each
 over the office's network, so 20 real machines fetch 4.5 GB from one box.
+
+## A real machine by a pass, on the team's cluster (2027-01-01)
+
+The four boxes on 2026.12.16, and the fifth, a ThinkCentre M920q with no
+stick, on its built-in port. box-1 starts machines.
+
+- An Owner made a pass on box-1 for one machine and one hour
+  (`pipeos press /cluster/pass machines=1 hours=1`). The fifth box was
+  switched off and on. **It was in the list with no click**, as "box-5
+  Working, no disk, work only, until 2027-01-02 01:31 UTC, version
+  2026.12.16", and the pass said "1 came in by it".
+- **At the pass's end it left and switched itself off**: at 01:31 UTC
+  box-1's page listed four boxes and no pass, and the machine no longer
+  answered on the network.
+- It could not be restarted from box-1 before that start: it still ran
+  2026.12.15 from memory, which cannot be asked to restart, and box-1's
+  page said so. From 2026.12.16 a machine with no disk can be.
+- The four boxes went from 2026.12.15 to 2026.12.16 by "Update every
+  box" on box-1 in 3 minutes 20 seconds.
+- **Not understood:** during that update the fifth box, a member by a
+  click since the morning, was lost: afterwards it was on box-1's page as
+  a new machine waiting, under another identity and still on 2026.12.15,
+  so it had started again at some moment. In virtual machines the same
+  does not happen: a machine with no disk that was accepted by a click
+  stayed a member, without starting again, while the box it started from
+  lost its power and came back, for the four minutes watched
+  (2027-01-01).
