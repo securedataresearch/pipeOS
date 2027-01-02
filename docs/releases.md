@@ -319,6 +319,11 @@ installs nothing and says which line failed:
 4. **Both** signatures verify, each against a public key the running image
    carries for that algorithm.
 
+`pipeos update FILE` takes `FILE.sig` beside the image, refuses the image
+by these four rules before it writes anything, writes the signature file
+into the slot straight after the image, and reads both back from the stick
+and checks them again (`scripts/check-update`).
+
 - `key` is a hint for people and for telling which key to try when a key
   is being replaced. It is never what makes a signature trusted.
 - A new algorithm is a new `algorithm` name and, with it, a new `format`
@@ -470,9 +475,4 @@ written in the release's notes (#381):
 - That an M920q starts from this stick, and that its firmware lets GRUB
   save its settings (#404).
 - Firmware for the M920q (#404).
-- What a box does with a signature is built:
-  `pipeos update FILE` takes `FILE.sig` beside the image, refuses the image
-  by the four rules above before it writes anything, writes the signature
-  file into the slot straight after the image, and reads both back from
-  the stick and checks them again (`scripts/check-update`).
 - The installer as a release file (#426).
