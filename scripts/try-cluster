@@ -377,7 +377,7 @@ def blank(box, machines):
     box.page("/cluster/start-others", on="yes")
     wait_for("machines may start from the box", 60, lambda: "Machines may start from this box" in box.page("/"))
     box.page("/cluster/pass", machines=str(len(machines)), hours="1")
-    wait_for("the box has a pass", 60, lambda: f"A pass for {len(machines)} machines" in box.page("/"))
+    wait_for("the box has a pass", 60, lambda: f"A pass for {len(machines)} machine" in box.page("/"))
     say(f"the box has an Owner, starts machines, and has a pass for {len(machines)}")
     on = time.monotonic()
     for machine in machines:

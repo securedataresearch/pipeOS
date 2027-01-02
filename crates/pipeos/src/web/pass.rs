@@ -34,7 +34,8 @@ impl Web {
                     &hidden("end", "yes"),
                     &button(Look::Soft, "End this pass"),
                 );
-                let title = format!("A pass for {} machines, until {}", pass.machines, moment(pass.until));
+                let machines = if pass.machines == 1 { "machine" } else { "machines" };
+                let title = format!("A pass for {} {machines}, until {}", pass.machines, moment(pass.until));
                 let used = format!("{} came in by it", pass.used);
                 group("A pass", &row(&icon("yes", "ok"), &title, &used, &end), hint)
             }
