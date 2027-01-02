@@ -185,3 +185,33 @@ with the system image of 2026.12.15 handed over in memory.
   was not read, and the cause is not found. Its two network cards were as
   Debian had them (the public one first).
 - The machine was deleted after.
+
+## Twenty machines with no disk, by one pass (2027-01-01)
+
+`scripts/try-cluster --blank 20`, on the workstation (16 cores, 125 GB of
+memory): one box on a stick and 20 machines with no disk, each a virtual
+machine with 2 GB, on a network of their own. The script does what an
+Owner does: it names the box, presses "Let machines start from this
+box", and makes a pass for 20. Then the 20 are switched on together.
+
+- **All 20 were in the cluster 64 seconds after they were switched on**,
+  with no yes for any of them, each listed as "no disk, work only". The
+  first came in after 40 seconds, and 17 were in 9 seconds after it. Each
+  had asked the network where to start, fetched the system from the box
+  (227 MB), checked it against the release keys and started it from
+  memory.
+- From the command to that moment: 77 seconds, the box's own start and
+  setting up included.
+- Then the box and the 20 did the short sum together, and the answer was
+  right: 1.2 seconds, against 12.7 for the box alone. There are 21
+  machines on 16 cores here, so that number says that the work was
+  shared out, and nothing about what 20 real machines would do.
+- With 3 machines: 15 seconds from switching them on.
+- What the first try found: of three machines that came in at the same
+  moment, only one did, since each had picked the same name. A machine
+  that finds its name taken now takes the next (`accept_one`,
+  `crates/pipeos/src/boxes/mod.rs`), and `scripts/check-cluster` starts
+  two at once.
+
+Not tried: real machines by the tens. The box hands the system to each
+over the office's network, so 20 real machines fetch 4.5 GB from one box.

@@ -587,28 +587,41 @@ impl Boxes {
         // the very box whose digits were shown, and no other at its address
         let mut talk = self.open(new.at, |who| *who == new.known_by)?;
         let (ed25519, ml_dsa_87) = new.known_by.as_text();
-        let name = {
-            let state = held(&self.state);
-            let taken: BTreeSet<&str> = state
-                .members
-                .now()
-                .into_iter()
-                .map(|(_, member)| member.name.as_str())
-                .collect();
-            let free = (2_u32..).map(|number| format!("box-{number}"));
-            free.into_iter()
-                .find(|name| !taken.contains(name.as_str()))
-                .unwrap_or_default()
-        };
         let keys = Authority { ed25519, ml_dsa_87 };
         let no_disk = new.no_disk;
         let by_pass = shown.is_some();
-        self.change(&Request::AddMember {
-            name,
-            keys,
-            no_disk,
-            pass: shown,
-        })?;
+        // several machines that come in by a pass come in at the same
+        // moment, each asked by a thread of its own, and two may find the
+        // same name free (2027-01-01: of three, one came in). The one that
+        // is told so takes the next, from the list as it is by then
+        let taken = cluster::NotDone::NameTaken.to_string();
+        let mut tries = 0;
+        loop {
+            let name = {
+                let state = held(&self.state);
+                let taken: BTreeSet<&str> = state
+                    .members
+                    .now()
+                    .into_iter()
+                    .map(|(_, member)| member.name.as_str())
+                    .collect();
+                let free = (2_u32..).map(|number| format!("box-{number}"));
+                free.into_iter()
+                    .find(|name| !taken.contains(name.as_str()))
+                    .unwrap_or_default()
+            };
+            let add = Request::AddMember {
+                name,
+                keys: keys.clone(),
+                no_disk,
+                pass: shown.clone(),
+            };
+            tries += 1;
+            match self.change(&add) {
+                Err(why) if why == taken && tries < 200 => {}
+                done => break done?,
+            }
+        }
         let told = if by_pass {
             // the list, and not the authority: that is for boxes an Owner chose
             let members = held(&self.state).members.clone();

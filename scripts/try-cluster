@@ -4,7 +4,7 @@ found the record gaps between primes together: the whole of the demo (#545, #548
 It is for trying by hand, and is not a check: scripts/check-cluster goes
 through the same on every pull request with no virtual machine.
 
-usage: scripts/try-cluster [--look [--one] [--internet]] [--team KEYS] [--drive N] [IMAGE]
+usage: scripts/try-cluster [--look [--one] [--internet]] [--team KEYS] [--drive N] [--blank N] [IMAGE]
 
 Each machine starts from a stick of its own, as a box does, and is on one
 network with the others and with this script, which gives out the addresses
@@ -40,6 +40,14 @@ pipe.online with which each box gets its own name there (or
 PIPE_RELAY_TOKEN=, one name's key, which makes the boxes one name). Nothing
 of it is printed. The boxes reach the internet, as with --internet.
 
+With --blank N there is one box with a stick, and N machines with no disk
+(#746): the script claims the box, lets machines start from it and makes a
+pass for N; then the N machines are switched on, ask the network where to
+start from, and come in by the pass with no yes for each. It prints how long
+that took from the switching on, and then has the box and the N find the
+record gaps together. With --look as well, Firefox opens on the cluster
+after, until it is closed. Each machine takes 2 GB of this computer's memory.
+
 Needs what scripts/check-start needs, and user namespaces or root.
 """
 import fcntl
@@ -63,7 +71,10 @@ import urllib.parse
 import urllib.request
 
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-BOXES = [1] if "--one" in sys.argv else [1, 2, 3, 4]
+BLANK = int(sys.argv[sys.argv.index("--blank") + 1]) if "--blank" in sys.argv[:-1] else 0
+BOXES = [1] if "--one" in sys.argv or BLANK else [1, 2, 3, 4]
+# the machines with no disk, numbered on from the box
+BLANKS = list(range(2, 2 + BLANK))
 US = "10.9.0.1"
 # with --internet: the router, and the name server it gives
 ROUTER, NAMES = "10.9.0.2", "10.9.0.3"
@@ -76,11 +87,11 @@ began = time.monotonic()
 
 
 def address(number):
-    return f"10.9.0.1{number}"
+    return f"10.9.0.{10 + number}"
 
 
 def mac(number):
-    return f"52:54:00:00:00:0{number}"
+    return f"52:54:00:00:00:{number:02x}"
 
 
 def say(what):
@@ -137,6 +148,18 @@ def prepare(image):
         os.mkdir(f"{work}/tools")
         for package in glob.glob(f"{os.path.dirname(image)}/tool-packages/*.apk"):
             subprocess.run(["tar", "-xzf", package, "-C", f"{work}/tools"], check=True, stderr=subprocess.DEVNULL)
+        if BLANK:
+            # a box hands out its system only with the signature file that
+            # follows it in its slot: signed here with the trial's keys,
+            # which the image carries (scripts/build-trial)
+            os.mkdir(f"{work}/signed")
+            shutil.copy(image, f"{work}/signed/pipeos.squashfs")
+            os.symlink(f"{os.path.dirname(image)}/tool-packages", f"{work}/signed/tool-packages")
+            seed = lambda name: open(f"{HERE}/image/trial-keys/{name}.seed").read().strip()
+            keys = {"PIPEOS_RELEASE_KEY_ED25519": seed("ed25519"), "PIPEOS_RELEASE_KEY_ML_DSA_87": seed("ml-dsa-87")}
+            subprocess.run([f"{os.path.dirname(image)}/pipeos-sign", "sign", "image", f"{work}/signed/pipeos.squashfs"],
+                           check=True, stdout=subprocess.DEVNULL, env={**os.environ, **keys})
+            image = f"{work}/signed/pipeos.squashfs"
         for number in BOXES:
             # room for what a box fetches when it reaches the internet: Claude
             # Code alone is some 300 MB, and a stick's data is 64 MB otherwise
@@ -173,7 +196,7 @@ def make_network(work):
     ip("link", "add", "switch", "type", "bridge")
     ip("addr", "add", f"{US}/24", "dev", "switch")
     ip("link", "set", "switch", "up")
-    for number in BOXES:
+    for number in BOXES + BLANKS:
         ip("tuntap", "add", f"box{number}", "mode", "tap")
         ip("link", "set", f"box{number}", "master", "switch", "up")
     threading.Thread(target=give_addresses, daemon=True).start()
@@ -225,7 +248,7 @@ def give_addresses():
             if asked[at] == 53:
                 wanted = asked[at + 2]
             at += 2 + asked[at + 1]
-        if number not in BOXES or wanted not in (1, 3):
+        if number not in BOXES + BLANKS or wanted not in (1, 3):
             continue
         kind = 2 if wanted == 1 else 5
         answer = (struct.pack("!4B", 2, 1, 6, 0) + asked[4:8] + bytes(8) + socket.inet_aton(address(number)) + us
@@ -266,6 +289,14 @@ class Box:
     def switch_on(self):
         self.starts += 1
         self.log = f"{self.work}/box{self.number}-{self.starts}.log"
+        if self.number in BLANKS:
+            # no disk: its firmware asks the network where to start from
+            self.machine = subprocess.Popen(
+                [f"{HERE}/scripts/try-in-vm", "--tools", f"{self.work}/tools",
+                 "--no-disk", f"tap:box{self.number}:{mac(self.number)}",
+                 "--until", "nothing ends this", "--deadline", "86400", self.log],
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            return
         self.machine = subprocess.Popen(
             [f"{HERE}/scripts/try-in-vm", "--tools", f"{self.work}/tools", "--tap", f"box{self.number}", mac(self.number),
              *(["--decoy", DRIVE_FILE] if DRIVE == str(self.number) else []),
@@ -335,6 +366,37 @@ def demo(boxes):
     pulled = time.monotonic()
     new = wait_for("another box answers to pipeos.local", 60, lambda: (found := who_is("pipeos")) and found != old and found)
     say(f"the box that answered to pipeos.local lost its power, and {', '.join(new)} does after {time.monotonic() - pulled:.0f} seconds")
+    return ", right" in line
+
+
+def blank(box, machines):
+    """One box, and machines with no disk that come in by a pass (#746)."""
+    wait_for("the box shows its setup page", 180, lambda: "Name this box" in box.page("/"))
+    box.page("/setup/name", name="desk")
+    box.page("/setup/you", name="Sam", password=PASSWORD)
+    box.page("/cluster/start-others", on="yes")
+    wait_for("machines may start from the box", 60, lambda: "Machines may start from this box" in box.page("/"))
+    box.page("/cluster/pass", machines=str(len(machines)), hours="1")
+    wait_for("the box has a pass", 60, lambda: f"A pass for {len(machines)} machines" in box.page("/"))
+    say(f"the box has an Owner, starts machines, and has a pass for {len(machines)}")
+    on = time.monotonic()
+    for machine in machines:
+        machine.switch_on()
+    say(f"{len(machines)} machines with no disk are switched on")
+    seen = 0
+
+    def came_in():
+        nonlocal seen
+        now = len(re.findall("work only", box.page("/cluster")))
+        if now != seen:
+            seen = now
+            say(f"{now} of {len(machines)} are in the cluster")
+        return now == len(machines)
+    wait_for("every machine in the cluster", 1800, came_in)
+    took = time.monotonic() - on
+    say(f"{len(machines)} machines with no disk came in by the pass, with no yes for each: {took:.0f} seconds from switching them on")
+    line = wait_for("a short measurement", 900, measure(box, 10_000_000_000)).group(1)
+    say(f"the box, then the box and the {len(machines)}: " + line)
     return ", right" in line
 
 
@@ -475,7 +537,14 @@ def inside(work, looks):
     for box in boxes:
         box.switch_on()
     say("four boxes are switched on" if len(boxes) > 1 else "the box is switched on")
-    done = team(boxes, TEAM) if TEAM else look(work) if looks else demo(boxes)
+    if BLANK:
+        machines = [Box(work, number) for number in BLANKS]
+        done = blank(boxes[0], machines)
+        boxes += machines
+        if looks:
+            look(work)
+    else:
+        done = team(boxes, TEAM) if TEAM else look(work) if looks else demo(boxes)
     for box in boxes:
         if box.machine.poll() is None:
             box.machine.terminate()
@@ -493,6 +562,10 @@ if __name__ == "__main__":
         if DRIVE not in map(str, BOXES):
             sys.exit(__doc__)
         del given[given.index("--drive"):given.index("--drive") + 2]
+    if "--blank" in given[:-1]:
+        if not 1 <= BLANK <= 100:
+            sys.exit(__doc__)
+        del given[given.index("--blank"):given.index("--blank") + 2]
     images = [word for word in given if word not in ("--look", "--one", "--internet")]
     if len(images) > 1 or any(word.startswith("-") for word in images):
         sys.exit(__doc__)
