@@ -221,6 +221,13 @@ fn words(page: &str) -> String {
                     ));
                 }
             }
+            // a choice is sent as its value, which is not what is shown for
+            // it: a box is chosen by what it is, and shown by its name
+            "option" => {
+                if let Some(value) = said("value") {
+                    line.push_str(&format!("  choice {value}: "));
+                }
+            }
             "/form" => line.push(']'),
             _ => {}
         }
@@ -262,10 +269,10 @@ mod tests {
 
     #[test]
     fn a_page_is_shown_as_its_words_and_what_its_forms_take() {
-        let page = r#"<html><style>p{}</style><h1>Cluster</h1><p>Three <b>boxes</b> &amp; one</p><form method="post" action="/cluster/team"><input type="hidden" name="go" value="on"><button>Make a team</button></form>"#;
+        let page = r#"<html><style>p{}</style><h1>Cluster</h1><p>Three <b>boxes</b> &amp; one</p><form method="post" action="/cluster/team"><input type="hidden" name="go" value="on"><button>Make a team</button></form><select name="id"><option value="ab12">box-2</option></select>"#;
         assert_eq!(
             super::words(page),
-            "Cluster\nThree boxes & one\n[press /cluster/team\nfield go=on\nMake a team\n]\n"
+            "Cluster\nThree boxes & one\n[press /cluster/team\nfield go=on\nMake a team\n]\nfield id\nchoice ab12: box-2\n"
         );
         assert_eq!(
             super::typed(&["text=a b&c".into(), "n=1".into()]).unwrap(),

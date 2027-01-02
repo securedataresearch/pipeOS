@@ -234,3 +234,11 @@ stick, on its built-in port. box-1 starts machines.
   page said so. From 2026.12.16 a machine with no disk can be.
 - The four boxes went from 2026.12.15 to 2026.12.16 by "Update every
   box" on box-1 in 3 minutes 20 seconds.
+- **Not understood:** during that update the fifth box, a member by a
+  click since the morning, was lost: afterwards it was on box-1's page as
+  a new machine waiting, under another identity and still on 2026.12.15,
+  so it had started again at some moment. In virtual machines the same
+  does not happen: a machine with no disk that was accepted by a click
+  stayed a member, without starting again, while the box it started from
+  lost its power and came back, for the four minutes watched
+  (2027-01-01).
