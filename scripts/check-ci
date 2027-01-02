@@ -96,7 +96,7 @@ run
 ran docs && ran always && skipped code && last "2 checks run, 0 failed, 1 skipped" && r=ok || r=no
 row "a change to a check runs that check, and not one it is no input of" "$r"
 
-for touched in scripts/ci.sh .github/workflows/release-next.yml; do
+for touched in scripts/ci.sh; do
     fresh
     mkdir -p "$t/repo/$(dirname "$touched")"; echo "# more" >> "$t/repo/$touched"
     g add -A; g commit -q -m touched

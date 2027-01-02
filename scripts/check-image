@@ -148,7 +148,7 @@ grep -qx 'pipeos-assistant:x:801:801:the assistant:/var/empty:/sbin/nologin' "$t
     && grep -qx 'pipeos-assistant:!::0:::::' "$t/x/etc/shadow" && [ "$(grep -c ':801:' "$t/x/etc/passwd")" = 1 ] && r=ok || r=no
 row "it has a user for the assistant, number 801, with no password and no shell, who is not the one pipeosd answers" "$r"
 
-# both release keys are in it (#360): signed by the release workflow's own
+# both release keys are in it (#360): signed by the release's own
 # script, with the secrets those keys belong to, the image checks against
 # the keys it carries itself; with another secret there is nothing to publish
 sign() { PIPEOS_RELEASE_KEY_ED25519=$1 PIPEOS_RELEASE_KEY_ML_DSA_87=$2 scripts/sign-release "$a" >"$t/sign.log" 2>&1; }

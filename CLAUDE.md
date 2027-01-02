@@ -66,9 +66,13 @@ belongs to the whole repository, not to a branch.
   that fails by chance is fixed when it fails, and prints enough when it
   does to show why.
 - An issue is edited once, at the merge: the lines ticked, and the number.
-- **Before a release's tag:** `sh scripts/ci.sh --all` on `next` here, and
-  `scripts/rehearse-release VERSION`, which runs every step of GitHub's release workflow with the
-  trial's keys and publishes nothing.
+- **A release:** `changes/VERSION` merged, `sh scripts/ci.sh --all` on
+  `next` here, and `scripts/rehearse-release VERSION`, which runs every
+  step with the trial's keys and publishes nothing. Then Sam runs
+  `scripts/release VERSION` and types the passphrase of the release keys:
+  it tags, builds, signs, publishes and puts the version on the list.
+  Running it is the yes (since 2027-01-01). Nothing at GitHub builds or
+  signs, and nobody else holds the keys.
 - `scripts/check-image` builds the real system image and
   `scripts/check-start` starts it in virtual machines. They need
   `newuidmap` (Debian package `uidmap`) or root, `qemu-system-x86_64`

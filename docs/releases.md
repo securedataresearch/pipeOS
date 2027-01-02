@@ -149,41 +149,64 @@ bring many services and start none of them.
 
 ## From a tag to a signed file
 
-Decided on 2026-12-11 (#454), built for #360:
-`.github/workflows/release-next.yml`.
+Decided on 2027-01-01 (#454): **a release is built and signed on one
+workstation, by `scripts/release VERSION`, and nothing at GitHub builds or
+signs.** Whoever runs it types the passphrase of the release keys, and
+running it is the yes to the release.
 
-1. A tag, `v2027.03`, is pushed on a commit that is on `next`.
-2. The release workflow starts from that tag on one of GitHub's hosted
-   builders. Nothing else starts it.
-3. It runs `scripts/build-release` on the tag, which gives the system image.
-4. It signs the image twice: once with the Ed25519 release key and once with
-   the ML-DSA-87 release key. Both keys are repository secrets, and only
-   this step is given them (`scripts/sign-release`).
-5. It checks both signatures against the public keys the image carries, and
-   stops if either fails.
-6. It publishes the image and its two signatures as a pre-release that is
+1. It refuses unless the checkout is `next` as it is at GitHub, with
+   nothing changed; the long checks last passed here on that very commit;
+   and `changes/VERSION` is there.
+2. It asks for the passphrase and opens the file with the two secrets.
+   They are kept in the program's memory and handed to step 5 alone.
+3. It tags the commit, `v2027.03`, and pushes the tag.
+4. It runs `scripts/build-release` on the tag, which gives the system
+   image.
+5. It signs the image twice, once with the Ed25519 release key and once
+   with the ML-DSA-87 release key (`scripts/sign-release`), checks both
+   signatures against the public keys the image carries, and stops if
+   either fails.
+6. It publishes the image and its signatures as a pre-release that is
    never marked latest (`scripts/check-release-channel`).
+7. It signs the next version list, with the release on it, and pushes
+   that to the branch `version-list`.
 
-The steps between the tag and the publishing are listed once, in
-`scripts/release-steps`, and the workflow runs that list. Before a tag is
-pushed, `scripts/rehearse-release VERSION` runs the same list on a
-workstation, on a scratch tag with the trial's keys and the real packages
-(a few minutes): a step that cannot work is found there, and not at
-GitHub after the tag (2026-12-24, when a step that nothing here had run on
-the real packages stopped a release). It publishes nothing.
+Stopped half way, it is run again with the same words: a tag, a release
+or a list that is there already is left as it is.
 
-- The version list (#456) and add-on bundles (#444) will be signed the same
-  way. The format of a signature, with its algorithm identifier,
-  is in "The signature file" below.
-- Who can therefore ship: anyone who can push a workflow to the repository
-  or change its secrets can sign a release. Access to the repository is as
-  sensitive as the keys (`docs/core.md` section 9).
+Steps 4 and 5 are listed once, in `scripts/release-steps`. Before a
+release, `scripts/rehearse-release VERSION` runs the same list on a
+scratch tag with the trial's keys and the real packages (a few minutes):
+a step that cannot work is found there, and not after the tag
+(2026-12-24, when a step that nothing here had run on the real packages
+stopped a release). It publishes nothing. `scripts/check-release`
+compares `scripts/release` with the list.
+
+- **Who can ship: whoever has the file with the secrets and its
+  passphrase, and nobody else.** Somebody who controls the repository at
+  GitHub, or everything GitHub runs, can publish files and change the
+  version list's branch. No box accepts either: nothing there can sign.
+  What they can do is keep a box from hearing of a new release, and a box
+  says so when its list is a year old.
 - A box installs nothing for which either signature fails (#360), and
   nothing its Owner has not asked for (#376).
+- Until 2026.12.16 GitHub's hosted builders built and signed each release
+  from the tag, with both keys as repository secrets (decided 2026-12-11,
+  #454; superseded 2026-12-30 and 2027-01-01). Those keys were replaced
+  ("When a release key is replaced").
 
 ## The release keys
 
-Built for #360. The keys were made once, on 2026-12-15, on Sam's machine.
+Built for #360. The first keys were made on 2026-12-15, on Sam's machine,
+and were repository secrets at GitHub. They were replaced in January 2027
+by a pair that never was (#454, #506).
+
+- **Where the secrets are:** both in one file on the workstation that
+  makes the releases, `~/pipeos-release-keys/keys.gpg`, encrypted under a
+  passphrase (GnuPG, AES-256), with one copy on a stick kept apart from
+  that computer. The same machine uses both, for the minutes of a release.
+  Lost with no copy, or the passphrase forgotten, and no release can be
+  signed: new keys, and a stick written by the installer for every box.
 
 - There are two, one Ed25519 and one ML-DSA-87. Each is a secret of 32
   bytes, from which the whole key is worked out, and a public key.
@@ -192,12 +215,13 @@ Built for #360. The keys were made once, on 2026-12-15, on Sam's machine.
   in hexadecimal. In the repository they are under `image/system`, so they
   are in the tagged commit like every other file of the image, and
   `scripts/assemble-image` makes no image without both.
-- `scripts/make-release-keys` makes them: the public keys into the
-  repository, the secrets into a directory outside it, to be put into the
-  repository's secrets as `PIPEOS_RELEASE_KEY_ED25519` and
-  `PIPEOS_RELEASE_KEY_ML_DSA_87`. It refuses when the repository already
-  has keys: a box trusts the keys its image carries and no others, so new
-  ones in their place would lock it out of every later release (#506).
+- `scripts/make-release-keys` made the first ones, and refuses when the
+  repository already has keys: a box trusts the keys its image carries and
+  no others, so new ones in their place would lock it out of every later
+  release. `scripts/make-release-keys --replace FILE` makes a new pair for
+  a repository that has keys: the secrets into FILE, encrypted, and the
+  public keys in the image moved to `before/` with the new ones in their
+  place ("When a release key is replaced").
 - `pipeos-sign`, built with the release and not put in the image, signs a
   file with the two secrets (`sign`) and checks one against a directory of
   public keys by a box's own rules (`check`). Those are steps 4 and 5
@@ -295,6 +319,11 @@ installs nothing and says which line failed:
 4. **Both** signatures verify, each against a public key the running image
    carries for that algorithm.
 
+`pipeos update FILE` takes `FILE.sig` beside the image, refuses the image
+by these four rules before it writes anything, writes the signature file
+into the slot straight after the image, and reads both back from the stick
+and checks them again (`scripts/check-update`).
+
 - `key` is a hint for people and for telling which key to try when a key
   is being replaced. It is never what makes a signature trusted.
 - A new algorithm is a new `algorithm` name and, with it, a new `format`
@@ -379,17 +408,17 @@ own. That a box is the lab's is no part of a backup.
 seen. A box fetches the two files once a day (`pipeos look --daily`, with the
 image's `curl`) and installs nothing.
 
-**Who publishes.** A release is tagged, and put on the list, when Sam says
-"ship it": one tag and one change of the list for each time it is said
-(2026-12-22). Every box that carries the release keys is offered what is on
+**Who publishes.** A release is tagged, and put on the list, when Sam runs
+`scripts/release VERSION` and types the passphrase: one tag and one change
+of the list for each run (2027-01-01; before that, for each "ship it",
+2026-12-22). Every box that carries the release keys is offered what is on
 the list it reads.
 
-**How it is made.** `.github/workflows/version-list.yml` signs the next one
-with `scripts/next-version-list`: on the 1st of each month with the same
-versions, for both lists, or by hand with one added to a list or withdrawn
-from it. A release is not offered to
-any box until it is added. GitHub starts such workflows only from the default
-branch, which is `next`.
+**How it is made.** `scripts/release` signs the next one with
+`scripts/next-version-list`: with a release, that release added;
+`scripts/release --list`, the same versions, at least once a year;
+`scripts/release --withdraw VERSION`, one taken off; each with `--lab` for
+the lab's list. A release is not offered to any box until it is added.
 
 ## What is new in a release
 
@@ -446,13 +475,4 @@ written in the release's notes (#381):
 - That an M920q starts from this stick, and that its firmware lets GRUB
   save its settings (#404).
 - Firmware for the M920q (#404).
-- The release workflow on GitHub's builders. When it exists it publishes a
-  pre-release that is never marked latest (`CLAUDE.md`,
-  `scripts/check-release-channel`).
-- The release workflow's signing (#360, #454), as "From a tag to a signed
-  file" above describes it. What a box does with a signature is built:
-  `pipeos update FILE` takes `FILE.sig` beside the image, refuses the image
-  by the four rules above before it writes anything, writes the signature
-  file into the slot straight after the image, and reads both back from
-  the stick and checks them again (`scripts/check-update`).
 - The installer as a release file (#426).

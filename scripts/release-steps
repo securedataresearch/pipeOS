@@ -1,9 +1,9 @@
 #!/bin/sh
 # The steps from a tag to the files of a release, in their order, in one
-# place: GitHub's workflow (.github/workflows/release-next.yml) and the
-# rehearsal here (scripts/rehearse-release) both run these and no others, so
-# a step added for the one is run by the other. scripts/check-release
-# compares the workflow with this list.
+# place: a release (scripts/release) and the rehearsal of one
+# (scripts/rehearse-release) both run these and no others, so a step added
+# for the one is run by the other. scripts/check-release compares
+# scripts/release with this list.
 #
 #   scripts/release-steps                    the steps, in their order
 #   scripts/release-steps STEP TAG OUT       one of them
@@ -16,8 +16,8 @@
 # rehearsal name their scratch repository); the others take none.
 #
 # Nothing here publishes. sign is the only step that reads the two secrets,
-# PIPEOS_RELEASE_KEY_ED25519 and PIPEOS_RELEASE_KEY_ML_DSA_87, and the
-# workflow gives them to that step alone.
+# PIPEOS_RELEASE_KEY_ED25519 and PIPEOS_RELEASE_KEY_ML_DSA_87, and
+# scripts/release gives them to that step alone.
 set -eu
 steps="build sign"
 if [ $# -eq 0 ]; then echo "$steps"; exit; fi

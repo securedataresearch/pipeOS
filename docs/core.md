@@ -692,18 +692,22 @@ remove it.
   and had a flaw in signature checking in 2026, RUSTSEC-2026-0077). The
   choice is looked at again at each release. No Rust replacement is being
   built by us.
-- **Release keys.** Both keys, Ed25519 and ML-DSA-87, are repository
-  secrets on GitHub, and the release workflow signs with them on GitHub's
-  hosted builders (Sam, 2026-12-11, #454; #380 said the same on 2026-12-07).
-  The steps are in `docs/releases.md`. Both signatures are required on every
-  release, for the post-quantum reason: a release stays genuine if either
-  algorithm is broken. The keys are not held apart. Both sit in the same
-  place, so anyone who can push a workflow to the repository, or change its
-  secrets, can sign a release that every box accepts as genuine. What they
-  cannot do is make a box install it: an update waits for the Owner (#376).
-  Withdrawn the same day: the Ed25519 key on a separate device that it
-  cannot be copied off, and the ML-DSA key as an encrypted file on the build
-  machine. A hosted builder cannot reach either.
+- **Release keys.** Both keys, Ed25519 and ML-DSA-87, are in one encrypted
+  file on the workstation that makes the releases, with one copy on a
+  stick kept apart from it; a release is built and signed there, by
+  `scripts/release`, under a passphrase typed at each one (Sam,
+  2027-01-01, #454). The steps are in `docs/releases.md`. Both signatures
+  are required on every release, for the post-quantum reason: a release
+  stays genuine if either algorithm is broken. The keys are not held
+  apart: whoever has that file and its passphrase can sign a release that
+  every box accepts as genuine. Nobody at GitHub can: somebody who
+  controls the repository or what GitHub runs can publish files, which no
+  box accepts. Nor can a signed release make a box install it: an update
+  waits for the Owner (#376).
+  Superseded: both keys as repository secrets, with GitHub's hosted
+  builders signing (2026-12-07, #380; 2026-12-11, #454). Withdrawn on
+  2026-12-11 and not taken up again: the Ed25519 key on a separate device
+  that it cannot be copied off.
 
 - **Two keys per box.** Each box holds an Ed25519 and an ML-DSA-87 key and
   proves both to the box at the other end. The ML-DSA-87 key makes the

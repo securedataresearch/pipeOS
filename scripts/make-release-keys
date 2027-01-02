@@ -3,6 +3,7 @@
 # on his own machine).
 #
 #   scripts/make-release-keys SECRETS
+#   scripts/make-release-keys --replace FILE
 #
 # SECRETS is a new directory, outside this repository, for the two secrets:
 # SECRETS/ed25519.seed and SECRETS/ml-dsa-87.seed. Each goes into the
@@ -17,12 +18,52 @@
 # Refused when the image already has release keys. A box in use trusts the
 # keys its image carries and no others, so new keys in their place would
 # lock every such box out of every later release. Replacing a key is its own
-# piece of work (#506).
+# piece of work (#506), and the second form is it.
+#
+# With --replace a new pair is made for a repository that has keys
+# (docs/releases.md, "When a release key is replaced"). The two secrets go
+# into FILE, outside this repository, encrypted under a passphrase that is
+# asked for here and typed by whoever runs this: they are on no disk in the
+# clear, are printed nowhere and are sent nowhere. The public keys in the
+# image become the pair before, and the new ones take their place: the
+# next release, signed with the old pair, hands over. The one after
+# (with before/ taken out again) is signed with the new pair
+# (scripts/release).
 set -eu
-[ $# -eq 1 ] || { echo "usage: scripts/make-release-keys SECRETS" >&2; exit 2; }
 no() { echo "make-release-keys: refused: $*" >&2; exit 1; }
 cd "$(dirname "$0")/.."
 public=image/system/etc/pipeos/release-keys
+if [ "${1:-}" = --replace ]; then
+    [ $# -eq 2 ] || { echo "usage: scripts/make-release-keys --replace FILE" >&2; exit 2; }
+    [ -s "$public/ed25519" ] && [ -s "$public/ml-dsa-87" ] || no "$public has no keys to replace"
+    [ ! -e "$public/before" ] || no "$public/before is there: a pair is being replaced already"
+    [ ! -e "$2" ] || no "$2 is already there"
+    mkdir -p "$(dirname "$2")"
+    file=$(cd "$(dirname "$2")" && pwd)/$(basename "$2")
+    case $file in "$PWD"/*) no "$2 is inside this repository: the secrets must not be where they can be committed" ;; esac
+    # made where nothing reaches a disk: this user's own memory-backed folder
+    [ -d "${XDG_RUNTIME_DIR:-}" ] || no "there is no folder in memory for this user (XDG_RUNTIME_DIR)"
+    made=$(mktemp -d "$XDG_RUNTIME_DIR/release-keys.XXXXXX")
+    trap 'rm -rf "$made"' EXIT
+    CARGO_NET_OFFLINE=true cargo run --quiet --locked --release -p release --bin pipeos-sign -- keys "$made/new" >/dev/null
+    echo "make-release-keys: choose a passphrase for the new keys. It is asked for at every release."
+    printf 'ed25519 %s\nml-dsa-87 %s\n' "$(cat "$made/new/ed25519.seed")" "$(cat "$made/new/ml-dsa-87.seed")" \
+        | gpg --quiet --symmetric --cipher-algo AES256 --no-symkey-cache --output "$file" \
+        || no "the secrets were not encrypted, and nothing was changed"
+    chmod 0600 "$file"
+    mkdir "$public/before"
+    mv "$public/ed25519" "$public/ml-dsa-87" "$public/before/"
+    cp "$made/new/ed25519" "$made/new/ml-dsa-87" "$public/"
+    cat <<SAID
+make-release-keys: the new public keys are in $public, and the pair
+before them in $public/before. Commit both.
+The secrets are in $file, encrypted. Copy that file to a stick and keep
+the stick apart from this computer: without the file and its passphrase
+no release can be signed, and every box would need a new stick.
+SAID
+    exit 0
+fi
+[ $# -eq 1 ] || { echo "usage: scripts/make-release-keys SECRETS" >&2; exit 2; }
 [ ! -e "$public" ] || no "$public is already there: this repository has its release keys"
 [ ! -e "$1" ] || no "$1 is already there"
 mkdir -p "$(dirname "$1")"

@@ -227,9 +227,9 @@ the list itself says how new it is.
   for longer, so a release that was withdrawn can be offered to it for up
   to a year, if the box has not seen a newer list.
 - So the list is signed again at least once a year, even when there is no
-  release. A scheduled workflow does it on the 1st of each month: the same
-  versions, the next number, new dates. A failed run shows as a failed run
-  (Sam, 2026-12-12).
+  release: `scripts/release --list`, on the workstation that holds the
+  release keys, gives the same versions, the next number and new dates
+  (`docs/releases.md`).
 - **A box whose clock cannot be trusted uses a floor** (Sam, 2026-12-12). It
   never takes the date to be earlier than its running image's build date, or
   than the signing date of the newest list it has accepted, and a list is
