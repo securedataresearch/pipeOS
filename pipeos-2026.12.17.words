@@ -1,0 +1,1 @@
+{"format":1,"version":"2026.12.17","changes":["pipeOS releases are now signed with new keys. This version teaches a box to trust them.","Install it on every box: a box that skips it is offered no later version."]}
