@@ -537,7 +537,8 @@ get 1 /cluster >/dev/null; grep -q '<h2>The cluster is working</h2>' "$t/page" &
 within 90 grep -qs '"nightly"' "$t/box1/data/state/heard-jobs" || echo "the first box has not heard of box-4's job"
 gone=$(date +%s)
 switch_off "$fourth"
-within 240 measured && grep -q '4,118,054,813 primes and 40 record gaps' "$t/page" && grep -q 'stopped answering' "$t/page" || { r=no; get 1 /cluster; }
+within 240 measured && grep -q '4,118,054,813 primes and 40 record gaps' "$t/page" && grep -q 'stopped answering' "$t/page" \
+    || { r=no; echo "after $(($(date +%s) - gone)) s:"; sed 's/<[^>]*>/ /g' "$t/page" | tr -s ' \n' ' ' | grep -o 'Measuring.\{0,300\}\|Right: it is.\{0,200\}\|stopped answering' || true; }
 row "a box is switched off in the middle of a measurement, which is still right, and goes after everything else" "$r"
 within 40 page_has 1 / 'is not answering' 1 && get 1 /cluster >/dev/null && grep -q 'Not answering' "$t/page" && r=ok || r=no
 row "a box that stops answering is shown so, and stays in the list" "$r"
