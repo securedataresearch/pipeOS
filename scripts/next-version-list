@@ -6,7 +6,7 @@
 # SIGN is the pipeos-sign program. DIR holds the list in use, version-list
 # and version-list.sig, or nothing if there has never been one. They are
 # replaced by the next: the same versions, the next number, today's date and
-# 90 more days. `add` puts a release on it, and IMAGE must have its
+# 365 more days. `add` puts a release on it, and IMAGE must have its
 # signature file beside it; `withdraw` takes one off. What is new in an added
 # release, pipeos-VERSION.words, is taken from beside IMAGE (IMAGE's name with
 # .words for .squashfs) into DIR, for both lists' boxes to fetch.

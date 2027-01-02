@@ -372,6 +372,7 @@ mod tests {
         let keys = Keys {
             ed25519: signing[0].public_key(),
             ml_dsa_87: signing[1].public_key(),
+            before: None,
         };
         let mut image = vec![7; 8192];
         image[..slots::IMAGE_BEGINS.len()].copy_from_slice(slots::IMAGE_BEGINS);
@@ -541,6 +542,7 @@ mod tests {
             keys: Keys {
                 ed25519: signing[0].public_key(),
                 ml_dsa_87: signing[1].public_key(),
+                before: None,
             },
             boot_partition: &boot,
             installer: true,

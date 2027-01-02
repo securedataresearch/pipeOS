@@ -208,6 +208,37 @@ Built for #360. The keys were made once, on 2026-12-15, on Sam's machine.
   cannot carry them by mistake: step 5 checks the real signature against
   the keys in the image, and stops.
 
+## When a release key is replaced
+
+Decided on 2027-01-01 (#506). A box trusts the keys in the image it runs,
+so new keys reach a box in a release, and that release is signed with the
+old ones.
+
+1. **The release that hands over** is signed with the old pair. It
+   carries the new pair as its release keys, and the old pair beside them,
+   in `/etc/pipeos/release-keys/before/`. A box on it accepts what either
+   pair signed: both signatures by the one pair or both by the other,
+   never one of each.
+2. **The release after it** is signed with the new pair and carries that
+   pair alone. A box on it refuses whatever the old pair signed.
+3. **The version list** is signed with the old pair until every box is on
+   the release that hands over, and with the new pair from then on.
+
+- Why the release that hands over carries both: a machine with no disk
+  checks the system it fetches from a box against the keys in the start-up
+  image, and that release's own image is signed with the old pair. The
+  start-up image carries the pair before too (`scripts/assemble-image`).
+- **A box that missed the release that hands over** cannot read a list
+  signed with the new pair, and is offered nothing more. The way over is a
+  stick written by the installer. Every box that ran pipeOS when the keys
+  of 2026-12-15 were replaced was in one office (Sam, 2027-01-01), so no
+  list was kept signed with the old pair for others.
+- Between the two releases the old pair still signs what a box accepts.
+  They go out one after the other.
+- `scripts/check-update` has the row: a box on the release that hands
+  over takes what either pair signed, and on the release after, what the
+  old pair signed is refused and nothing is written.
+
 ## The signature file
 
 Set here for #360. One format for everything that is signed: the image, the

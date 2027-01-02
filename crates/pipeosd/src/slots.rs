@@ -307,6 +307,7 @@ mod tests {
         Keys {
             ed25519: ed25519.public_key(),
             ml_dsa_87: ml_dsa_87.public_key(),
+            before: None,
         }
     }
 
