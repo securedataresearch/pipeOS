@@ -23,9 +23,10 @@ use crate::Version;
 /// The format number this code reads.
 const FORMAT: u32 = 1;
 
-/// How many days a list is good for (Sam, 2026-12-11). It is signed again
-/// each month, so two months may be missed.
-const GOOD_FOR: u64 = 90;
+/// How many days a list is good for: a year (Sam, 2027-01-01), since a
+/// person signs each one on the workstation that holds the keys. It was 90
+/// days while GitHub signed one each month (2026-12-11).
+const GOOD_FOR: u64 = 365;
 
 /// A day, as the list writes it: `2027-03-02`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]

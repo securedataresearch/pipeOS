@@ -115,7 +115,7 @@ sums() { sha256sum "$t"/dev/sd* | grep -v "/$1\$" | sha256sum; }
 on_slot() { # on_slot a|b: a pipeosd on a box that started the second disk's slot
     echo "console=ttyS0 pipeos.disk=2222BBBB-01 pipeos.slot=$1 panic=10" > "$t/cmdline"
     start "$(id -u)" --dev-root "$t/dev" --command-line "$t/cmdline" --boot-dir "$t/boot" \
-        --release-keys "$PWD/image/trial-keys"
+        --release-keys "${carried:-$PWD/image/trial-keys}"
 }
 # the stick's first partition, with GRUB's settings file as grub-editenv made it
 made=crates/release/tests/grubenv
@@ -154,6 +154,35 @@ ask update "$t/unsigned"; said="$said$rc$out
     && echo "$said" | grep -q 'rule 4: the ml-dsa-87 signature' \
     && [ "$(sums none)" = "$before" ] && [ ! -e "$t/restarts" ] && r=ok || { r=no; echo "$said"; }
 row "update FILE: an image with either signature missing or wrong is refused and nothing is written" "$r"
+# a release key is replaced (#506; docs/releases.md). The trial's keys are
+# the old pair here. The release that hands over carries a new pair, and
+# the old one as the pair before: a box on it takes what either signed.
+# The release after carries the new pair alone. (That a box on the old pair
+# takes what the old pair signed, as the release that hands over is, is the
+# first row above.)
+stop
+"$bin/pipeos-sign" keys "$t/new-keys" >/dev/null
+mkdir -p "$t/hands-over/before" "$t/after"
+cp "$t/new-keys/ed25519" "$t/new-keys/ml-dsa-87" "$t/hands-over/"
+cp "$t/new-keys/ed25519" "$t/new-keys/ml-dsa-87" "$t/after/"
+cp image/trial-keys/ed25519 image/trial-keys/ml-dsa-87 "$t/hands-over/before/"
+cp "$t/image" "$t/by-new"
+sign "$t/by-new" "$(cat "$t/new-keys/ed25519.seed")" "$(cat "$t/new-keys/ml-dsa-87.seed")"
+said=
+for signed in by-new image; do
+    carried=$t/hands-over; fresh a
+    ask update "$t/$signed"; said="$said$rc "
+    restarted || said="$said(no restart) "
+    stop
+done
+carried=$t/after; fresh a
+before=$(sums none)
+ask update "$t/image"
+[ "$said" = "0 0 " ] && echo "$rc$out" | grep -q '^1pipeos: refused: .* is not a signed release: rule 4: ' \
+    && [ "$(sums none)" = "$before" ] && [ ! -e "$t/restarts" ] && r=ok || { r=no; echo "$said/ $rc$out"; }
+row "a box on the release that hands over to new keys takes what either pair signed; on the release after, what the old pair signed is refused and nothing is written" "$r"
+stop
+carried=''; fresh a
 # GRUB's file gone: the try is taken back out of the copy, and nothing restarts
 rm "$grubenv"
 ask update "$t/image"
@@ -284,7 +313,7 @@ stop
 today=$(day now)
 [ "$said" = "updates   2027.04 is newer, by the list of $today
 updates   none newer, by the list of $today
-" ] && [ "$added" = no ] && grep -q "^{\"format\":1,\"number\":3,\"signed\":\"$today\",\"stale-after\":\"$(day '+90 days')\",\"versions\":\\[\\]}\$" "$t/published/version-list" \
+" ] && [ "$added" = no ] && grep -q "^{\"format\":1,\"number\":3,\"signed\":\"$today\",\"stale-after\":\"$(day '+365 days')\",\"versions\":\\[\\]}\$" "$t/published/version-list" \
     && r=ok || { r=no; echo "$said"; cat "$t/published/version-list"; }
 row "a release put on the published list is offered to a box that fetches it, one taken off is not, and one that is not well signed cannot be put on" "$r"
 

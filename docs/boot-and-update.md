@@ -220,10 +220,13 @@ the list itself says how new it is.
   however well it is signed. The highest number accepted is kept in the
   saved state, and neither going back (#377) nor restoring saved state lets
   it go down.
-- **A list is stale 90 days after it is signed** (Sam, 2026-12-11). A stale
-  list is not used to offer an update, and the Updates page and the health
-  check say the list is out of date.
-- So the list is signed again at least every 90 days, even when there is no
+- **A list is stale a year after it is signed** (Sam, 2027-01-01; it was
+  90 days from 2026-12-11). A stale list is not used to offer an update,
+  and the Updates page and the health check say the list is out of date.
+  The cost of a year: a box that is handed an old list goes on taking it
+  for longer, so a release that was withdrawn can be offered to it for up
+  to a year, if the box has not seen a newer list.
+- So the list is signed again at least once a year, even when there is no
   release. A scheduled workflow does it on the 1st of each month: the same
   versions, the next number, new dates. A failed run shows as a failed run
   (Sam, 2026-12-12).

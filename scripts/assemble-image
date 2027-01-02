@@ -139,6 +139,11 @@ cp "$root/bin/busybox" "$startup/bin/busybox"
 install -m 0755 "$out/pipeos-check" "$startup/bin/pipeos-check"
 mkdir "$startup/keys"
 install -m 0644 "$root/etc/pipeos/release-keys/ed25519" "$root/etc/pipeos/release-keys/ml-dsa-87" "$startup/keys/"
+# and, in the one release that hands over to new keys, the pair before (#506)
+if [ -d "$root/etc/pipeos/release-keys/before" ]; then
+    mkdir "$startup/keys/before"
+    install -m 0644 "$root/etc/pipeos/release-keys/before/ed25519" "$root/etc/pipeos/release-keys/before/ml-dsa-87" "$startup/keys/before/"
+fi
 cp -P "$root/lib/ld-musl-x86_64.so.1" "$root/lib/libc.musl-x86_64.so.1" "$startup/lib/"
 kernel=$(ls "$root/lib/modules")
 [ -f "$root/lib/modules/$kernel/modules.dep" ] || no "expected one kernel in the image, found: $kernel"

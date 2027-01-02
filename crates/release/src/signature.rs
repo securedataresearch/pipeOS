@@ -82,6 +82,11 @@ pub struct Keys {
     pub ed25519: Vec<u8>,
     /// The ML-DSA-87 release key.
     pub ml_dsa_87: Vec<u8>,
+    /// The pair these replaced, while a box is on the one release that
+    /// hands over from them (docs/releases.md, "When a release key is
+    /// replaced"): what either pair signed is accepted. No image after
+    /// that release carries it.
+    pub before: Option<Box<Keys>>,
 }
 
 impl Keys {
@@ -89,13 +94,26 @@ impl Keys {
     /// named as the algorithm is, holding the key in hexadecimal.
     pub const IN_THE_IMAGE: &'static str = "/etc/pipeos/release-keys";
 
-    /// Reads the two keys from a directory laid out as [`Self::IN_THE_IMAGE`].
+    /// The directory, inside that one, of the pair before.
+    pub const BEFORE: &'static str = "before";
+
+    /// Reads the two keys from a directory laid out as [`Self::IN_THE_IMAGE`],
+    /// and the pair before them if the directory holds one.
     ///
     /// # Errors
     ///
     /// When either file cannot be read or is not a key of its algorithm's
     /// length in hexadecimal.
     pub fn read(directory: &Path) -> io::Result<Self> {
+        let mut keys = Self::pair(directory)?;
+        let before = directory.join(Self::BEFORE);
+        if before.is_dir() {
+            keys.before = Some(Box::new(Self::pair(&before)?));
+        }
+        Ok(keys)
+    }
+
+    fn pair(directory: &Path) -> io::Result<Self> {
         let key = |algorithm: Algorithm| {
             let path = directory.join(algorithm.name());
             let not_a_key = || {
@@ -113,6 +131,7 @@ impl Keys {
         Ok(Self {
             ed25519: key(Algorithm::Ed25519)?,
             ml_dsa_87: key(Algorithm::MlDsa87)?,
+            before: None,
         })
     }
 
@@ -279,6 +298,17 @@ impl SignatureFile {
     /// When rule 4 does not hold (either signature does not verify against
     /// its key in `keys`), or rule 3 (the length or the SHA-512 differs).
     pub fn check(&self, keys: &Keys, size: u64, sha512: &[u8; 64]) -> Result<(), Refused> {
+        match (self.check_pair(keys, size, sha512), &keys.before) {
+            // both signatures by the pair before, and never one by each
+            (Err(Refused::DoesNotVerify(algorithm)), Some(before)) => match self.check_pair(before, size, sha512) {
+                Err(Refused::DoesNotVerify(_)) => Err(Refused::DoesNotVerify(algorithm)),
+                checked => checked,
+            },
+            (checked, _) => checked,
+        }
+    }
+
+    fn check_pair(&self, keys: &Keys, size: u64, sha512: &[u8; 64]) -> Result<(), Refused> {
         let lines = signed_lines(self.purpose, self.size, &self.sha512);
         for (algorithm, signature) in Algorithm::BOTH.into_iter().zip(&self.signatures) {
             if !crypto::verify(algorithm, keys.of(algorithm), lines.as_bytes(), signature) {
@@ -408,6 +438,7 @@ mod tests {
         Keys {
             ed25519: ed25519.public_key(),
             ml_dsa_87: ml_dsa_87.public_key(),
+            before: None,
         }
     }
 
@@ -461,6 +492,43 @@ mod tests {
             read.check(&other, size, &sha512),
             Err(Refused::DoesNotVerify(Algorithm::MlDsa87))
         );
+    }
+
+    #[test]
+    fn what_the_pair_before_signed_is_accepted_only_while_a_box_carries_that_pair() {
+        let (json, size, sha512) = written();
+        let read = SignatureFile::parse(json.to_string().as_bytes(), Purpose::Image).unwrap();
+        let new = |seed: u8| {
+            Algorithm::BOTH.map(|algorithm| SigningKey::from_seed(algorithm, &[seed; 32]).unwrap().public_key())
+        };
+        let [ed25519, ml_dsa_87] = new(7);
+        let mut carried = Keys {
+            ed25519,
+            ml_dsa_87,
+            before: None,
+        };
+        // the release after the hand-over: the new pair alone
+        assert!(matches!(
+            read.check(&carried, size, &sha512),
+            Err(Refused::DoesNotVerify(_))
+        ));
+        // the hand-over: the pair that signed it is the pair before
+        carried.before = Some(Box::new(keys()));
+        assert_eq!(read.check(&carried, size, &sha512), Ok(()));
+        assert_eq!(
+            read.check(&carried, size + 1, &sha512),
+            Err(Refused::NotTheFile("length"))
+        );
+        // one signature by each pair is by neither
+        let mut mixed = keys();
+        mixed.ml_dsa_87.clone_from(&carried.ml_dsa_87);
+        let mut before = keys();
+        before.ed25519.clone_from(&carried.ed25519);
+        mixed.before = Some(Box::new(before));
+        assert!(matches!(
+            read.check(&mixed, size, &sha512),
+            Err(Refused::DoesNotVerify(_))
+        ));
     }
 
     #[test]
